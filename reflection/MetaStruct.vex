@@ -1,0 +1,245 @@
+#package core.reflection
+
+#import vex.lang.Slice
+#import core.lang.Str
+#import core.oop.VexspokeType
+#import core.reflection.MetaField
+
+/**
+ * Metadata descriptor for a named, ordered entity layout of MetaField records.
+ *
+ * Stores a struct name, an entity row byte stride, and a growable list of
+ * MetaField descriptors. Used standalone for plain structs or attached as the
+ * layout of a MetaClass.
+ *
+ * @field name     struct identifier
+ * @field fields   growable slice of MetaField descriptors
+ * @field count    number of active fields
+ * @field capacity allocated field slot capacity
+ * @field size     entity row byte stride (0 if unknown)
+ */
+final class MetaStruct {
+    final u32 INDEX_NONE = (u32) 0xFFFFFFFF;
+    final u32 SEED_CAPACITY = (u32) 8;
+
+    struct {
+        string name,
+        []MetaField fields,
+        u32 count,
+        u32 capacity,
+        u32 size
+    }
+
+    /**
+     * Constructs an empty unnamed MetaStruct.
+     */
+    construct() {
+        self.name = "";
+        self.fields = Slice.alloc<MetaField>(0);
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+        self.size = (u32) 0;
+    }
+
+    /**
+     * Constructs an empty MetaStruct with the given name.
+     *
+     * @param name struct identifier
+     */
+    construct(string name) {
+        self.name = name;
+        self.fields = Slice.alloc<MetaField>(0);
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+        self.size = (u32) 0;
+    }
+
+    /**
+     * Releases the backing MetaField slice and resets counts to zero.
+     *
+     * @param self MetaStruct instance
+     */
+    fn close(self) {
+        if (self.fields.len > 0) {
+            Slice.free(self.fields);
+            self.fields = Slice.alloc<MetaField>(0);
+        }
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+    }
+
+    /**
+     * Returns the 64-bit reflection type identifier for MetaStruct.
+     *
+     * @param self MetaStruct instance
+     * @return encoded 64-bit type id
+     */
+    u64 kind(self) {
+        return VexspokeType.make((u8) 0x02, VexspokeType.ID_REFLECT_STRUCT, false);
+    }
+
+    /**
+     * Returns true if typeId matches MetaStruct's type identifier.
+     *
+     * @param self   MetaStruct instance
+     * @param typeId candidate 64-bit type id
+     * @return true if typeId matches
+     */
+    bool check(self, u64 typeId) {
+        return MetaStruct.kind(self) == typeId;
+    }
+
+    /**
+     * Appends a MetaField descriptor to this struct and returns its index.
+     *
+     * @param self  MetaStruct instance
+     * @param field MetaField descriptor to append
+     * @return new field index, or MetaStruct.INDEX_NONE on failure
+     */
+    u32 add(self, MetaField field) {
+        if (self.count >= self.capacity) {
+            u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : MetaStruct.SEED_CAPACITY;
+            []MetaField grown = Slice.alloc<MetaField>((bytes) next);
+            for (u32 i = 0; i < self.count; i++) {
+                grown[(bytes) i] = self.fields[(bytes) i];
+            }
+            if (self.fields.len > 0) {
+                Slice.free(self.fields);
+            }
+            self.fields = grown;
+            self.capacity = next;
+        }
+        u32 index = self.count;
+        self.fields[(bytes) index] = field;
+        self.count = self.count + (u32) 1;
+        return index;
+    }
+
+    /**
+     * Returns the MetaField at index, or a default empty MetaField if out of range.
+     *
+     * @param self  MetaStruct instance
+     * @param index field index
+     * @return MetaField at index
+     */
+    MetaField get(self, u32 index) {
+        if (index >= self.count) {
+            return MetaField();
+        }
+        return self.fields[(bytes) index];
+    }
+
+    /**
+     * Visits every field in order, passing (field, index, userdata) to visitor.
+     *
+     * @param self     MetaStruct instance
+     * @param visitor  visitor callback
+     * @param userdata opaque context pointer
+     */
+    fn forEach(self, fn(MetaField, u32, any) visitor, any userdata) {
+        if (visitor == null) {
+            return;
+        }
+        for (u32 i = 0; i < self.count; i++) {
+            visitor(self.fields[(bytes) i], i, userdata);
+        }
+    }
+
+    /**
+     * Sets the struct name.
+     *
+     * @param self MetaStruct instance
+     * @param name new struct identifier
+     * @return true if set
+     */
+    bool setName(self, string name) {
+        self.name = name;
+        return true;
+    }
+
+    /**
+     * Returns the struct name.
+     *
+     * @param self MetaStruct instance
+     * @return struct identifier
+     */
+    string getName(self) {
+        return self.name;
+    }
+
+    /**
+     * Sets the entity row byte stride.
+     *
+     * @param self MetaStruct instance
+     * @param size row byte stride
+     */
+    fn setSize(self, u32 size) {
+        self.size = size;
+    }
+
+    /**
+     * Returns the entity row byte stride (0 if unknown).
+     *
+     * @param self MetaStruct instance
+     * @return row byte stride
+     */
+    u32 getSize(self) {
+        return self.size;
+    }
+
+    /**
+     * Returns the number of fields in this struct.
+     *
+     * @param self MetaStruct instance
+     * @return field count
+     */
+    u32 count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true if this struct has zero fields.
+     *
+     * @param self MetaStruct instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.count == (u32) 0;
+    }
+
+    /**
+     * Writes a concise string representation into dest.
+     *
+     * @param self MetaStruct instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toString(self, Str dest) {
+        Str.put(dest, "MetaStruct(");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ", count=");
+        Str.putU64(dest, (u64) self.count);
+        Str.put(dest, ", size=");
+        Str.putU64(dest, (u64) self.size);
+        Str.put(dest, ")");
+        return !dest.truncated;
+    }
+
+    /**
+     * Writes a by-name field dump into dest.
+     *
+     * @param self MetaStruct instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toStringStruct(self, Str dest) {
+        Str.put(dest, "MetaStruct { name=");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ", count=");
+        Str.putU64(dest, (u64) self.count);
+        Str.put(dest, ", size=");
+        Str.putU64(dest, (u64) self.size);
+        Str.put(dest, " }");
+        return !dest.truncated;
+    }
+}
