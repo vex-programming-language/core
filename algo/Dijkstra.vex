@@ -1,0 +1,357 @@
+#package core.algo
+
+#import vex.lang.Slice
+
+/**
+ * Single-source shortest-path graph solver using a binary min-heap.
+ *
+ * Stores a directed weighted graph in forward-star adjacency slices
+ * (head, edgeTarget, edgeWeight, edgeNext) so edge arrays grow on demand
+ * without nested slice allocations. Call close(self) to release owned slices.
+ *
+ * @field nodeCount    fixed number of nodes in the graph
+ * @field edgeCount    number of directed edges added
+ * @field edgeCapacity allocated edge capacity
+ * @field head         per-node head edge index (0xFFFFFFFF if none)
+ * @field edgeTarget   destination node index per edge
+ * @field edgeWeight   edge traversal weight
+ * @field edgeNext     next edge index in node adjacency list (0xFFFFFFFF if end)
+ */
+final class Dijkstra {
+    final f32 DIJKSTRA_INFINITY = 1.0e30;
+    final u32 DIJKSTRA_NONE = 0xFFFFFFFF;
+
+    struct {
+        u32 nodeCount,
+        u32 edgeCount,
+        u32 edgeCapacity,
+        []u32 head,
+        []u32 edgeTarget,
+        []f32 edgeWeight,
+        []u32 edgeNext
+    }
+
+    /**
+     * Constructs a Dijkstra graph with nodeCount nodes and zero initial edges.
+     *
+     * @param nodeCount number of vertices in the graph
+     */
+    construct(u32 nodeCount) {
+        self.nodeCount = nodeCount;
+        self.edgeCount = 0;
+        self.edgeCapacity = 0;
+        self.head = Slice.alloc<u32>((bytes) nodeCount);
+        for (u32 i = 0; i < nodeCount; i++) {
+            self.head[(bytes) i] = DIJKSTRA_NONE;
+        }
+        self.edgeTarget = Slice.alloc<u32>(0);
+        self.edgeWeight = Slice.alloc<f32>(0);
+        self.edgeNext = Slice.alloc<u32>(0);
+    }
+
+    /**
+     * Releases all slices owned by this Dijkstra graph.
+     *
+     * @param self graph instance
+     */
+    fn close(self) {
+        Slice.free(self.head);
+        Slice.free(self.edgeTarget);
+        Slice.free(self.edgeWeight);
+        Slice.free(self.edgeNext);
+        self.head = Slice.alloc<u32>(0);
+        self.edgeTarget = Slice.alloc<u32>(0);
+        self.edgeWeight = Slice.alloc<f32>(0);
+        self.edgeNext = Slice.alloc<u32>(0);
+        self.nodeCount = 0;
+        self.edgeCount = 0;
+        self.edgeCapacity = 0;
+    }
+
+    /**
+     * Doubles the edge pool capacity when full.
+     *
+     * @param self graph instance
+     */
+    private fn growEdges(self) {
+        u32 newCap = (self.edgeCapacity == 0) ? 16 : self.edgeCapacity * 2;
+        bytes nCap = (bytes) newCap;
+        []u32 nextTarget = Slice.alloc<u32>(nCap);
+        []f32 nextWeight = Slice.alloc<f32>(nCap);
+        []u32 nextNext = Slice.alloc<u32>(nCap);
+        for (u32 i = 0; i < self.edgeCount; i++) {
+            bytes idx = (bytes) i;
+            nextTarget[idx] = self.edgeTarget[idx];
+            nextWeight[idx] = self.edgeWeight[idx];
+            nextNext[idx] = self.edgeNext[idx];
+        }
+        Slice.free(self.edgeTarget);
+        Slice.free(self.edgeWeight);
+        Slice.free(self.edgeNext);
+        self.edgeTarget = nextTarget;
+        self.edgeWeight = nextWeight;
+        self.edgeNext = nextNext;
+        self.edgeCapacity = newCap;
+    }
+
+    /**
+     * Adds a directed weighted edge from -> to.
+     *
+     * @param self   graph instance
+     * @param from   source node index
+     * @param to     destination node index
+     * @param weight edge cost
+     * @return true if added, false if node indices are out of range
+     */
+    bool addEdge(self, u32 from, u32 to, f32 weight) {
+        if (from >= self.nodeCount || to >= self.nodeCount) {
+            return false;
+        }
+        if (self.edgeCount >= self.edgeCapacity) {
+            Dijkstra.growEdges(self);
+        }
+        u32 e = self.edgeCount;
+        bytes eb = (bytes) e;
+        bytes fb = (bytes) from;
+        self.edgeTarget[eb] = to;
+        self.edgeWeight[eb] = weight;
+        self.edgeNext[eb] = self.head[fb];
+        self.head[fb] = e;
+        self.edgeCount = e + 1;
+        return true;
+    }
+
+    /**
+     * Adds an undirected weighted edge between a and b.
+     *
+     * @param self   graph instance
+     * @param a      first node index
+     * @param b      second node index
+     * @param weight edge cost
+     * @return true if both directed edges were added
+     */
+    bool addBiEdge(self, u32 a, u32 b, f32 weight) {
+        bool ok1 = Dijkstra.addEdge(self, a, b, weight);
+        bool ok2 = Dijkstra.addEdge(self, b, a, weight);
+        return ok1 && ok2;
+    }
+
+    /**
+     * Pushes a (node, dist) pair onto the binary min-heap.
+     *
+     * @param qNodes    heap node index slice
+     * @param qDists    heap distance slice
+     * @param qSize     single-element slice holding current heap size
+     * @param qCapacity maximum heap capacity
+     * @param node      graph node index
+     * @param dist      tentative distance
+     */
+    private fn minQPush([]u32 qNodes, []f32 qDists, []u32 qSize, u32 qCapacity, u32 node, f32 dist) {
+        u32 sz = qSize[0];
+        if (sz >= qCapacity) {
+            return;
+        }
+        u32 i = sz;
+        qSize[0] = sz + 1;
+        qNodes[(bytes) i] = node;
+        qDists[(bytes) i] = dist;
+
+        while (i > 0) {
+            u32 parent = (i - 1) / 2;
+            bytes ib = (bytes) i;
+            bytes pb = (bytes) parent;
+            if (qDists[ib] < qDists[pb]) {
+                u32 tmpN = qNodes[ib];
+                f32 tmpD = qDists[ib];
+                qNodes[ib] = qNodes[pb];
+                qDists[ib] = qDists[pb];
+                qNodes[pb] = tmpN;
+                qDists[pb] = tmpD;
+                i = parent;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Pops the minimum-distance node from the binary min-heap.
+     *
+     * @param qNodes  heap node index slice
+     * @param qDists  heap distance slice
+     * @param qSize   single-element slice holding current heap size
+     * @param outNode single-element slice receiving popped node index
+     * @return true if an element was popped, false if heap was empty
+     */
+    private bool minQPop([]u32 qNodes, []f32 qDists, []u32 qSize, []u32 outNode) {
+        u32 sz = qSize[0];
+        if (sz == 0) {
+            return false;
+        }
+        outNode[0] = qNodes[0];
+        sz = sz - 1;
+        qSize[0] = sz;
+        if (sz > 0) {
+            qNodes[0] = qNodes[(bytes) sz];
+            qDists[0] = qDists[(bytes) sz];
+            u32 i = 0;
+            while (true) {
+                u32 left = 2 * i + 1;
+                u32 right = 2 * i + 2;
+                u32 smallest = i;
+                if (left < sz && qDists[(bytes) left] < qDists[(bytes) smallest]) {
+                    smallest = left;
+                }
+                if (right < sz && qDists[(bytes) right] < qDists[(bytes) smallest]) {
+                    smallest = right;
+                }
+                if (smallest != i) {
+                    bytes ib = (bytes) i;
+                    bytes sb = (bytes) smallest;
+                    u32 tmpN = qNodes[ib];
+                    f32 tmpD = qDists[ib];
+                    qNodes[ib] = qNodes[sb];
+                    qDists[ib] = qDists[sb];
+                    qNodes[sb] = tmpN;
+                    qDists[sb] = tmpD;
+                    i = smallest;
+                } else {
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Computes the shortest path from startNode to goalNode.
+     *
+     * Writes up to maxPathNodes node indices into outPath in start-to-goal order
+     * and writes the total path cost into outTotalDistance[0] if non-empty.
+     *
+     * @param self             graph instance
+     * @param startNode        source vertex index
+     * @param goalNode         target vertex index
+     * @param outPath          destination slice for path node indices
+     * @param maxPathNodes     maximum nodes to write into outPath
+     * @param outTotalDistance optional slice (len >= 1) receiving total distance
+     * @return number of nodes written to outPath, or 0 if unreachable or invalid
+     */
+    bytes shortestPath(
+        self,
+        u32 startNode,
+        u32 goalNode,
+        []u32 outPath,
+        bytes maxPathNodes,
+        []f32 outTotalDistance
+    ) {
+        u32 n = self.nodeCount;
+        if (n == 0 || maxPathNodes == 0 || outPath.len < maxPathNodes) {
+            return 0;
+        }
+        if (startNode >= n || goalNode >= n) {
+            return 0;
+        }
+
+        bytes nb = (bytes) n;
+        u32 qCap = n * 4 + 16;
+        []f32 dist = Slice.alloc<f32>(nb);
+        []u32 prev = Slice.alloc<u32>(nb);
+        []bool visited = Slice.alloc<bool>(nb);
+        []u32 qNodes = Slice.alloc<u32>((bytes) qCap);
+        []f32 qDists = Slice.alloc<f32>((bytes) qCap);
+        []u32 qSize = Slice.alloc<u32>(1);
+        []u32 popNode = Slice.alloc<u32>(1);
+
+        for (u32 i = 0; i < n; i++) {
+            bytes ib = (bytes) i;
+            dist[ib] = DIJKSTRA_INFINITY;
+            prev[ib] = DIJKSTRA_NONE;
+            visited[ib] = false;
+        }
+
+        dist[(bytes) startNode] = 0.0;
+        qSize[0] = 0;
+        Dijkstra.minQPush(qNodes, qDists, qSize, qCap, startNode, 0.0);
+
+        while (qSize[0] > 0) {
+            if (!Dijkstra.minQPop(qNodes, qDists, qSize, popNode)) {
+                break;
+            }
+            u32 u = popNode[0];
+            bytes ub = (bytes) u;
+            if (visited[ub]) {
+                continue;
+            }
+            visited[ub] = true;
+            if (u == goalNode) {
+                break;
+            }
+            u32 e = self.head[ub];
+            while (e != DIJKSTRA_NONE) {
+                bytes eb = (bytes) e;
+                u32 v = self.edgeTarget[eb];
+                f32 w = self.edgeWeight[eb];
+                bytes vb = (bytes) v;
+                if (!visited[vb] && dist[ub] + w < dist[vb]) {
+                    dist[vb] = dist[ub] + w;
+                    prev[vb] = u;
+                    Dijkstra.minQPush(qNodes, qDists, qSize, qCap, v, dist[vb]);
+                }
+                e = self.edgeNext[eb];
+            }
+        }
+
+        bytes count = 0;
+        if (dist[(bytes) goalNode] < DIJKSTRA_INFINITY) {
+            if (outTotalDistance.len > 0) {
+                outTotalDistance[0] = dist[(bytes) goalNode];
+            }
+            []u32 tempPath = Slice.alloc<u32>(1024);
+            bytes pathLen = 0;
+            u32 curr = goalNode;
+            while (curr != DIJKSTRA_NONE && pathLen < 1024) {
+                tempPath[pathLen] = curr;
+                pathLen++;
+                if (curr == startNode) {
+                    break;
+                }
+                curr = prev[(bytes) curr];
+            }
+            count = (pathLen < maxPathNodes) ? pathLen : maxPathNodes;
+            for (bytes i = 0; i < count; i++) {
+                outPath[i] = tempPath[pathLen - 1 - i];
+            }
+            Slice.free(tempPath);
+        }
+
+        Slice.free(dist);
+        Slice.free(prev);
+        Slice.free(visited);
+        Slice.free(qNodes);
+        Slice.free(qDists);
+        Slice.free(qSize);
+        Slice.free(popNode);
+        return count;
+    }
+
+    /**
+     * Returns the number of nodes in the graph.
+     *
+     * @param self graph instance
+     * @return node count
+     */
+    u32 getNodeCount(self) {
+        return self.nodeCount;
+    }
+
+    /**
+     * Returns the number of directed edges in the graph.
+     *
+     * @param self graph instance
+     * @return edge count
+     */
+    u32 getEdgeCount(self) {
+        return self.edgeCount;
+    }
+}

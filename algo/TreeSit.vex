@@ -1,0 +1,473 @@
+#package core.algo
+
+#import vex.lang.Slice
+
+/**
+ * Flat AST tree-sitter graph structure with pre-order, post-order, and span queries.
+ *
+ * Stores syntax tree nodes in dynamically grown structure-of-arrays slices
+ * with parent, first-child, and doubly-linked sibling indices (-1 for null).
+ * Symbol names are borrowed strings. Call close(self) to release owned slices.
+ *
+ * @field nodeId          node identifier array
+ * @field nodeKind        grammar kind tag per node
+ * @field nodeSymbolName  borrowed symbol name per node
+ * @field spanStartByte   span inclusive start byte offset
+ * @field spanEndByte     span inclusive end byte offset
+ * @field spanStartRow    span start row
+ * @field spanStartCol    span start column
+ * @field spanEndRow      span end row
+ * @field spanEndCol      span end column
+ * @field nodeParent      parent node index (-1 if root)
+ * @field nodeFirstChild  first child node index (-1 if leaf)
+ * @field nodeNextSibling next sibling node index (-1 if last)
+ * @field nodePrevSibling previous sibling node index (-1 if first)
+ * @field nodeChildCount  direct child count per node
+ * @field nodePayload     optional caller payload per node
+ * @field nodeCount       number of allocated nodes
+ * @field nodeCapacity    allocated node slice capacity
+ * @field root            root node index (-1 if empty)
+ */
+final class TreeSit {
+    struct {
+        []u32 nodeId,
+        []u16 nodeKind,
+        []string nodeSymbolName,
+        []u32 spanStartByte,
+        []u32 spanEndByte,
+        []u32 spanStartRow,
+        []u32 spanStartCol,
+        []u32 spanEndRow,
+        []u32 spanEndCol,
+        []i32 nodeParent,
+        []i32 nodeFirstChild,
+        []i32 nodeNextSibling,
+        []i32 nodePrevSibling,
+        []u32 nodeChildCount,
+        []any nodePayload,
+        u32 nodeCount,
+        u32 nodeCapacity,
+        i32 root
+    }
+
+    /**
+     * Constructs a TreeSit with default initial capacity of 16 nodes.
+     */
+    construct() {
+        bytes cap = 16;
+        self.nodeId = Slice.alloc<u32>(cap);
+        self.nodeKind = Slice.alloc<u16>(cap);
+        self.nodeSymbolName = Slice.alloc<string>(cap);
+        self.spanStartByte = Slice.alloc<u32>(cap);
+        self.spanEndByte = Slice.alloc<u32>(cap);
+        self.spanStartRow = Slice.alloc<u32>(cap);
+        self.spanStartCol = Slice.alloc<u32>(cap);
+        self.spanEndRow = Slice.alloc<u32>(cap);
+        self.spanEndCol = Slice.alloc<u32>(cap);
+        self.nodeParent = Slice.alloc<i32>(cap);
+        self.nodeFirstChild = Slice.alloc<i32>(cap);
+        self.nodeNextSibling = Slice.alloc<i32>(cap);
+        self.nodePrevSibling = Slice.alloc<i32>(cap);
+        self.nodeChildCount = Slice.alloc<u32>(cap);
+        self.nodePayload = Slice.alloc<any>(cap);
+        self.nodeCount = 0;
+        self.nodeCapacity = 16;
+        self.root = -1;
+    }
+
+    /**
+     * Constructs a TreeSit with at least initialCapacity node capacity.
+     *
+     * @param initialCapacity requested initial node capacity (clamped to >= 16)
+     */
+    construct(u32 initialCapacity) {
+        u32 c = (initialCapacity < 16) ? 16 : initialCapacity;
+        bytes cap = (bytes) c;
+        self.nodeId = Slice.alloc<u32>(cap);
+        self.nodeKind = Slice.alloc<u16>(cap);
+        self.nodeSymbolName = Slice.alloc<string>(cap);
+        self.spanStartByte = Slice.alloc<u32>(cap);
+        self.spanEndByte = Slice.alloc<u32>(cap);
+        self.spanStartRow = Slice.alloc<u32>(cap);
+        self.spanStartCol = Slice.alloc<u32>(cap);
+        self.spanEndRow = Slice.alloc<u32>(cap);
+        self.spanEndCol = Slice.alloc<u32>(cap);
+        self.nodeParent = Slice.alloc<i32>(cap);
+        self.nodeFirstChild = Slice.alloc<i32>(cap);
+        self.nodeNextSibling = Slice.alloc<i32>(cap);
+        self.nodePrevSibling = Slice.alloc<i32>(cap);
+        self.nodeChildCount = Slice.alloc<u32>(cap);
+        self.nodePayload = Slice.alloc<any>(cap);
+        self.nodeCount = 0;
+        self.nodeCapacity = c;
+        self.root = -1;
+    }
+
+    /**
+     * Releases all slices owned by this TreeSit.
+     *
+     * @param self TreeSit instance
+     */
+    fn close(self) {
+        Slice.free(self.nodeId);
+        Slice.free(self.nodeKind);
+        Slice.free(self.nodeSymbolName);
+        Slice.free(self.spanStartByte);
+        Slice.free(self.spanEndByte);
+        Slice.free(self.spanStartRow);
+        Slice.free(self.spanStartCol);
+        Slice.free(self.spanEndRow);
+        Slice.free(self.spanEndCol);
+        Slice.free(self.nodeParent);
+        Slice.free(self.nodeFirstChild);
+        Slice.free(self.nodeNextSibling);
+        Slice.free(self.nodePrevSibling);
+        Slice.free(self.nodeChildCount);
+        Slice.free(self.nodePayload);
+        self.nodeId = Slice.alloc<u32>(0);
+        self.nodeKind = Slice.alloc<u16>(0);
+        self.nodeSymbolName = Slice.alloc<string>(0);
+        self.spanStartByte = Slice.alloc<u32>(0);
+        self.spanEndByte = Slice.alloc<u32>(0);
+        self.spanStartRow = Slice.alloc<u32>(0);
+        self.spanStartCol = Slice.alloc<u32>(0);
+        self.spanEndRow = Slice.alloc<u32>(0);
+        self.spanEndCol = Slice.alloc<u32>(0);
+        self.nodeParent = Slice.alloc<i32>(0);
+        self.nodeFirstChild = Slice.alloc<i32>(0);
+        self.nodeNextSibling = Slice.alloc<i32>(0);
+        self.nodePrevSibling = Slice.alloc<i32>(0);
+        self.nodeChildCount = Slice.alloc<u32>(0);
+        self.nodePayload = Slice.alloc<any>(0);
+        self.nodeCount = 0;
+        self.nodeCapacity = 0;
+        self.root = -1;
+    }
+
+    /**
+     * Doubles node capacity when full.
+     *
+     * @param self TreeSit instance
+     */
+    private fn growNodes(self) {
+        u32 newCap = (self.nodeCapacity == 0) ? 16 : self.nodeCapacity * 2;
+        bytes nCap = (bytes) newCap;
+        []u32 nId = Slice.alloc<u32>(nCap);
+        []u16 nKind = Slice.alloc<u16>(nCap);
+        []string nSym = Slice.alloc<string>(nCap);
+        []u32 nSB = Slice.alloc<u32>(nCap);
+        []u32 nEB = Slice.alloc<u32>(nCap);
+        []u32 nSR = Slice.alloc<u32>(nCap);
+        []u32 nSC = Slice.alloc<u32>(nCap);
+        []u32 nER = Slice.alloc<u32>(nCap);
+        []u32 nEC = Slice.alloc<u32>(nCap);
+        []i32 nPar = Slice.alloc<i32>(nCap);
+        []i32 nFC = Slice.alloc<i32>(nCap);
+        []i32 nNS = Slice.alloc<i32>(nCap);
+        []i32 nPS = Slice.alloc<i32>(nCap);
+        []u32 nCC = Slice.alloc<u32>(nCap);
+        []any nPay = Slice.alloc<any>(nCap);
+
+        for (u32 i = 0; i < self.nodeCount; i++) {
+            bytes idx = (bytes) i;
+            nId[idx] = self.nodeId[idx];
+            nKind[idx] = self.nodeKind[idx];
+            nSym[idx] = self.nodeSymbolName[idx];
+            nSB[idx] = self.spanStartByte[idx];
+            nEB[idx] = self.spanEndByte[idx];
+            nSR[idx] = self.spanStartRow[idx];
+            nSC[idx] = self.spanStartCol[idx];
+            nER[idx] = self.spanEndRow[idx];
+            nEC[idx] = self.spanEndCol[idx];
+            nPar[idx] = self.nodeParent[idx];
+            nFC[idx] = self.nodeFirstChild[idx];
+            nNS[idx] = self.nodeNextSibling[idx];
+            nPS[idx] = self.nodePrevSibling[idx];
+            nCC[idx] = self.nodeChildCount[idx];
+            nPay[idx] = self.nodePayload[idx];
+        }
+
+        Slice.free(self.nodeId);
+        Slice.free(self.nodeKind);
+        Slice.free(self.nodeSymbolName);
+        Slice.free(self.spanStartByte);
+        Slice.free(self.spanEndByte);
+        Slice.free(self.spanStartRow);
+        Slice.free(self.spanStartCol);
+        Slice.free(self.spanEndRow);
+        Slice.free(self.spanEndCol);
+        Slice.free(self.nodeParent);
+        Slice.free(self.nodeFirstChild);
+        Slice.free(self.nodeNextSibling);
+        Slice.free(self.nodePrevSibling);
+        Slice.free(self.nodeChildCount);
+        Slice.free(self.nodePayload);
+
+        self.nodeId = nId;
+        self.nodeKind = nKind;
+        self.nodeSymbolName = nSym;
+        self.spanStartByte = nSB;
+        self.spanEndByte = nEB;
+        self.spanStartRow = nSR;
+        self.spanStartCol = nSC;
+        self.spanEndRow = nER;
+        self.spanEndCol = nEC;
+        self.nodeParent = nPar;
+        self.nodeFirstChild = nFC;
+        self.nodeNextSibling = nNS;
+        self.nodePrevSibling = nPS;
+        self.nodeChildCount = nCC;
+        self.nodePayload = nPay;
+        self.nodeCapacity = newCap;
+    }
+
+    /**
+     * Appends a node to the tree and links it under parentIdx.
+     *
+     * @param self       TreeSit instance
+     * @param parentIdx  parent node index, or -1 for root
+     * @param kind       grammar kind tag
+     * @param symbolName borrowed symbol name
+     * @param startByte  span start byte offset
+     * @param endByte    span end byte offset
+     * @param startRow   span start row
+     * @param startCol   span start column
+     * @param endRow     span end row
+     * @param endCol     span end column
+     * @return index of the newly added node
+     */
+    i32 addNode(
+        self,
+        i32 parentIdx,
+        u16 kind,
+        string symbolName,
+        u32 startByte, u32 endByte,
+        u32 startRow, u32 startCol,
+        u32 endRow, u32 endCol
+    ) {
+        if (self.nodeCount >= self.nodeCapacity) {
+            TreeSit.growNodes(self);
+        }
+        i32 newIdx = (i32) self.nodeCount;
+        self.nodeCount = self.nodeCount + 1;
+        bytes n = (bytes) newIdx;
+
+        self.nodeId[n] = (u32) newIdx;
+        self.nodeKind[n] = kind;
+        self.nodeSymbolName[n] = symbolName;
+        self.spanStartByte[n] = startByte;
+        self.spanEndByte[n] = endByte;
+        self.spanStartRow[n] = startRow;
+        self.spanStartCol[n] = startCol;
+        self.spanEndRow[n] = endRow;
+        self.spanEndCol[n] = endCol;
+        self.nodeParent[n] = parentIdx;
+        self.nodeFirstChild[n] = -1;
+        self.nodeNextSibling[n] = -1;
+        self.nodePrevSibling[n] = -1;
+        self.nodeChildCount[n] = 0;
+        self.nodePayload[n] = (any) 0;
+
+        if (parentIdx < 0) {
+            if (self.root < 0) {
+                self.root = newIdx;
+            }
+        } else if ((u32) parentIdx < self.nodeCount - 1) {
+            bytes p = (bytes) parentIdx;
+            if (self.nodeFirstChild[p] < 0) {
+                self.nodeFirstChild[p] = newIdx;
+            } else {
+                i32 curr = self.nodeFirstChild[p];
+                while (self.nodeNextSibling[(bytes) curr] >= 0) {
+                    curr = self.nodeNextSibling[(bytes) curr];
+                }
+                self.nodeNextSibling[(bytes) curr] = newIdx;
+                self.nodePrevSibling[n] = curr;
+            }
+            self.nodeChildCount[p] = self.nodeChildCount[p] + 1;
+        }
+        return newIdx;
+    }
+
+    /**
+     * Recursively visits nodes in pre-order.
+     *
+     * @param self     TreeSit instance
+     * @param nodeIdx  current node index
+     * @param depth    current depth from root
+     * @param visitor  callback returning true to continue
+     * @param userData caller context passed to visitor
+     * @return true if traversal completed without early stop
+     */
+    private bool walkPreorderRec(
+        self,
+        i32 nodeIdx,
+        i32 depth,
+        bool fn(TreeSit, i32, i32, any) visitor,
+        any userData
+    ) {
+        if (nodeIdx < 0 || (u32) nodeIdx >= self.nodeCount) {
+            return true;
+        }
+        if (!visitor(self, nodeIdx, depth, userData)) {
+            return false;
+        }
+        i32 child = self.nodeFirstChild[(bytes) nodeIdx];
+        while (child >= 0) {
+            if (!TreeSit.walkPreorderRec(self, child, depth + 1, visitor, userData)) {
+                return false;
+            }
+            child = self.nodeNextSibling[(bytes) child];
+        }
+        return true;
+    }
+
+    /**
+     * Walks the tree in pre-order starting from root.
+     *
+     * @param self     TreeSit instance
+     * @param visitor  callback taking (tree, nodeIdx, depth, userData)
+     * @param userData caller context passed to visitor
+     * @return true if traversal completed, false if empty, null visitor, or stopped
+     */
+    bool walkPreorder(self, bool fn(TreeSit, i32, i32, any) visitor, any userData) {
+        if (visitor == null || self.root < 0) {
+            return false;
+        }
+        return TreeSit.walkPreorderRec(self, self.root, 0, visitor, userData);
+    }
+
+    /**
+     * Recursively visits nodes in post-order.
+     *
+     * @param self     TreeSit instance
+     * @param nodeIdx  current node index
+     * @param depth    current depth from root
+     * @param visitor  callback returning true to continue
+     * @param userData caller context passed to visitor
+     * @return true if traversal completed without early stop
+     */
+    private bool walkPostorderRec(
+        self,
+        i32 nodeIdx,
+        i32 depth,
+        bool fn(TreeSit, i32, i32, any) visitor,
+        any userData
+    ) {
+        if (nodeIdx < 0 || (u32) nodeIdx >= self.nodeCount) {
+            return true;
+        }
+        i32 child = self.nodeFirstChild[(bytes) nodeIdx];
+        while (child >= 0) {
+            if (!TreeSit.walkPostorderRec(self, child, depth + 1, visitor, userData)) {
+                return false;
+            }
+            child = self.nodeNextSibling[(bytes) child];
+        }
+        return visitor(self, nodeIdx, depth, userData);
+    }
+
+    /**
+     * Walks the tree in post-order starting from root.
+     *
+     * @param self     TreeSit instance
+     * @param visitor  callback taking (tree, nodeIdx, depth, userData)
+     * @param userData caller context passed to visitor
+     * @return true if traversal completed, false if empty, null visitor, or stopped
+     */
+    bool walkPostorder(self, bool fn(TreeSit, i32, i32, any) visitor, any userData) {
+        if (visitor == null || self.root < 0) {
+            return false;
+        }
+        return TreeSit.walkPostorderRec(self, self.root, 0, visitor, userData);
+    }
+
+    /**
+     * Finds the deepest node whose byte span contains byteOffset.
+     *
+     * @param self       TreeSit instance
+     * @param byteOffset target byte offset
+     * @return node index of deepest matching node, or -1 if none
+     */
+    i32 findByByte(self, u32 byteOffset) {
+        if (self.root < 0) {
+            return -1;
+        }
+        i32 curr = self.root;
+        i32 bestMatch = -1;
+        while (curr >= 0) {
+            bytes c = (bytes) curr;
+            if (byteOffset >= self.spanStartByte[c] && byteOffset <= self.spanEndByte[c]) {
+                bestMatch = curr;
+                curr = self.nodeFirstChild[c];
+            } else {
+                curr = self.nodeNextSibling[c];
+            }
+        }
+        return bestMatch;
+    }
+
+    /**
+     * Counts all nodes matching the given grammar kind.
+     *
+     * @param self TreeSit instance
+     * @param kind grammar kind tag
+     * @return matching node count
+     */
+    u32 countKind(self, u16 kind) {
+        u32 count = 0;
+        for (u32 i = 0; i < self.nodeCount; i++) {
+            if (self.nodeKind[(bytes) i] == kind) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Returns the total number of nodes in the tree.
+     *
+     * @param self TreeSit instance
+     * @return node count
+     */
+    u32 getNodeCount(self) {
+        return self.nodeCount;
+    }
+
+    /**
+     * Returns the root node index, or -1 if empty.
+     *
+     * @param self TreeSit instance
+     * @return root node index
+     */
+    i32 getRoot(self) {
+        return self.root;
+    }
+
+    /**
+     * Sets the caller payload on node idx.
+     *
+     * @param self    TreeSit instance
+     * @param idx     node index
+     * @param payload caller payload
+     */
+    fn setPayload(self, i32 idx, any payload) {
+        if (idx >= 0 && (u32) idx < self.nodeCount) {
+            self.nodePayload[(bytes) idx] = payload;
+        }
+    }
+
+    /**
+     * Returns the caller payload on node idx, or null any if out of range.
+     *
+     * @param self TreeSit instance
+     * @param idx  node index
+     * @return stored payload
+     */
+    any getPayload(self, i32 idx) {
+        if (idx >= 0 && (u32) idx < self.nodeCount) {
+            return self.nodePayload[(bytes) idx];
+        }
+        return (any) 0;
+    }
+}
