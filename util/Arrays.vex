@@ -1,0 +1,229 @@
+#package core.util
+
+/**
+ * In-place array utilities: quicksort, binary search, byte fill, and slice copy.
+ *
+ * Pure procedural utility operating on caller-owned slices with no hidden
+ * allocations or mutable global state.
+ */
+final class Arrays {
+    /**
+     * Exchanges two elements in an i32 slice.
+     *
+     * @param data target slice
+     * @param i    first index
+     * @param j    second index
+     */
+    private fn swapInt([]i32 data, bytes i, bytes j) {
+        if (i == j) {
+            return;
+        }
+        i32 temp = data[i];
+        data[i] = data[j];
+        data[j] = temp;
+    }
+
+    /**
+     * Partitions an inclusive i32 range around its final element as pivot.
+     *
+     * @param data target slice
+     * @param low  inclusive lower bound
+     * @param high inclusive upper bound
+     * @return final pivot index
+     */
+    private bytes partitionInt([]i32 data, bytes low, bytes high) {
+        i32 pivot = data[high];
+        bytes i = low;
+        for (bytes j = low; j < high; j++) {
+            if (data[j] <= pivot) {
+                swapInt(data, i, j);
+                i++;
+            }
+        }
+        swapInt(data, i, high);
+        return i;
+    }
+
+    /**
+     * Recursively sorts an inclusive i32 range in place.
+     *
+     * @param data target slice
+     * @param low  inclusive lower bound
+     * @param high inclusive upper bound
+     */
+    private fn quicksortInt([]i32 data, bytes low, bytes high) {
+        if (low >= high) {
+            return;
+        }
+        bytes pi = partitionInt(data, low, high);
+        if (pi > low) {
+            quicksortInt(data, low, pi - 1);
+        }
+        if (pi < high) {
+            quicksortInt(data, pi + 1, high);
+        }
+    }
+
+    /**
+     * Exchanges two elements in an i64 slice.
+     *
+     * @param data target slice
+     * @param i    first index
+     * @param j    second index
+     */
+    private fn swapLong([]i64 data, bytes i, bytes j) {
+        if (i == j) {
+            return;
+        }
+        i64 temp = data[i];
+        data[i] = data[j];
+        data[j] = temp;
+    }
+
+    /**
+     * Partitions an inclusive i64 range around its final element as pivot.
+     *
+     * @param data target slice
+     * @param low  inclusive lower bound
+     * @param high inclusive upper bound
+     * @return final pivot index
+     */
+    private bytes partitionLong([]i64 data, bytes low, bytes high) {
+        i64 pivot = data[high];
+        bytes i = low;
+        for (bytes j = low; j < high; j++) {
+            if (data[j] <= pivot) {
+                swapLong(data, i, j);
+                i++;
+            }
+        }
+        swapLong(data, i, high);
+        return i;
+    }
+
+    /**
+     * Recursively sorts an inclusive i64 range in place.
+     *
+     * @param data target slice
+     * @param low  inclusive lower bound
+     * @param high inclusive upper bound
+     */
+    private fn quicksortLong([]i64 data, bytes low, bytes high) {
+        if (low >= high) {
+            return;
+        }
+        bytes pi = partitionLong(data, low, high);
+        if (pi > low) {
+            quicksortLong(data, low, pi - 1);
+        }
+        if (pi < high) {
+            quicksortLong(data, pi + 1, high);
+        }
+    }
+
+    /**
+     * Sorts the supplied i32 slice in ascending order in place.
+     *
+     * @param data slice to sort
+     */
+    fn sortInt([]i32 data) {
+        if (data.len <= 1) {
+            return;
+        }
+        quicksortInt(data, 0, data.len - 1);
+    }
+
+    /**
+     * Sorts the supplied i64 slice in ascending order in place.
+     *
+     * @param data slice to sort
+     */
+    fn sortLong([]i64 data) {
+        if (data.len <= 1) {
+            return;
+        }
+        quicksortLong(data, 0, data.len - 1);
+    }
+
+    /**
+     * Searches an ascending i32 slice; returns the matching index or
+     * -(insertion point + 1) when not found.
+     *
+     * @param data sorted i32 slice
+     * @param key  value to search for
+     * @return element index if found, or negative insertion-point encoding
+     */
+    i64 binarySearchInt([]i32 data, i32 key) {
+        bytes low = 0;
+        bytes high = data.len;
+        while (low < high) {
+            bytes mid = low + (high - low) / 2;
+            i32 midVal = data[mid];
+            if (midVal < key) {
+                low = mid + 1;
+            } else if (midVal > key) {
+                high = mid;
+            } else {
+                return (i64) mid;
+            }
+        }
+        return -(i64) (low + 1);
+    }
+
+    /**
+     * Searches an ascending i64 slice; returns the matching index or
+     * -(insertion point + 1) when not found.
+     *
+     * @param data sorted i64 slice
+     * @param key  value to search for
+     * @return element index if found, or negative insertion-point encoding
+     */
+    i64 binarySearchLong([]i64 data, i64 key) {
+        bytes low = 0;
+        bytes high = data.len;
+        while (low < high) {
+            bytes mid = low + (high - low) / 2;
+            i64 midVal = data[mid];
+            if (midVal < key) {
+                low = mid + 1;
+            } else if (midVal > key) {
+                high = mid;
+            } else {
+                return (i64) mid;
+            }
+        }
+        return -(i64) (low + 1);
+    }
+
+    /**
+     * Fills every byte of the target slice with value.
+     *
+     * @param data  byte slice to overwrite
+     * @param value byte value to write
+     */
+    fn fill([]u8 data, u8 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            data[i] = value;
+        }
+    }
+
+    /**
+     * Copies up to count bytes from src into dest.
+     *
+     * @param src   source byte slice
+     * @param dest  destination byte slice
+     * @param count number of bytes to copy
+     */
+    fn copy([]u8 src, []u8 dest, bytes count) {
+        bytes limit = count;
+        if (src.len < limit) {
+            limit = src.len;
+        }
+        if (dest.len < limit) {
+            limit = dest.len;
+        }
+        for (bytes i = 0; i < limit; i++) {
+            dest[i] = src[i];
+        }
+    }
+}
