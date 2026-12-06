@@ -1,0 +1,231 @@
+#package core.lang
+
+#import vex.math.Math
+
+/**
+ * Integer-precision 2D position in native hardware pixel space.
+ *
+ * All coordinates are 32-bit signed integers with top-left origin (+Y down),
+ * matching backing-store and screen pixel orientation. Distance calculations
+ * widen to 64-bit signed integers to prevent overflow.
+ *
+ * @field x horizontal pixel position
+ * @field y vertical pixel position (Y-down)
+ */
+class Point {
+    struct {
+        public i32 x,
+        public i32 y
+    }
+
+    /**
+     * Constructs a Point at the origin (0, 0).
+     */
+    construct() {
+        self.x = 0;
+        self.y = 0;
+    }
+
+    /**
+     * Constructs a Point at the specified pixel coordinates.
+     *
+     * @param x horizontal pixel position
+     * @param y vertical pixel position
+     */
+    construct(i32 x, i32 y) {
+        self.x = x;
+        self.y = y;
+    }
+
+    /**
+     * Sets the horizontal pixel position.
+     *
+     * @param self point instance
+     * @param x    new horizontal pixel position
+     */
+    fn setX(self, i32 x) {
+        self.x = x;
+    }
+
+    /**
+     * Sets the vertical pixel position.
+     *
+     * @param self point instance
+     * @param y    new vertical pixel position
+     */
+    fn setY(self, i32 y) {
+        self.y = y;
+    }
+
+    /**
+     * Sets both horizontal and vertical pixel positions.
+     *
+     * @param self point instance
+     * @param x    new horizontal pixel position
+     * @param y    new vertical pixel position
+     */
+    fn set(self, i32 x, i32 y) {
+        self.x = x;
+        self.y = y;
+    }
+
+    /**
+     * Returns the horizontal pixel position.
+     *
+     * @param self point instance
+     * @return horizontal pixel position
+     */
+    i32 getX(self) {
+        return self.x;
+    }
+
+    /**
+     * Returns the vertical pixel position.
+     *
+     * @param self point instance
+     * @return vertical pixel position
+     */
+    i32 getY(self) {
+        return self.y;
+    }
+
+    /**
+     * Copies this point's coordinates into dest.
+     *
+     * @param self source point
+     * @param dest destination point
+     */
+    fn copy(self, Point dest) {
+        dest.x = self.x;
+        dest.y = self.y;
+    }
+
+    /**
+     * Adds this point and b, storing the result in dest.
+     *
+     * @param self first operand
+     * @param b    second operand
+     * @param dest destination point
+     */
+    fn add(self, Point b, Point dest) {
+        dest.x = self.x + b.x;
+        dest.y = self.y + b.y;
+    }
+
+    /**
+     * Subtracts b from this point, storing the result in dest.
+     *
+     * @param self first operand
+     * @param b    second operand
+     * @param dest destination point
+     */
+    fn sub(self, Point b, Point dest) {
+        dest.x = self.x - b.x;
+        dest.y = self.y - b.y;
+    }
+
+    /**
+     * Scales this point by scalar, storing the result in dest.
+     *
+     * @param self   source point
+     * @param scalar integer scale factor
+     * @param dest   destination point
+     */
+    fn scale(self, i32 scalar, Point dest) {
+        dest.x = self.x * scalar;
+        dest.y = self.y * scalar;
+    }
+
+    /**
+     * Negates this point's coordinates into dest.
+     *
+     * @param self source point
+     * @param dest destination point
+     */
+    fn negate(self, Point dest) {
+        dest.x = -self.x;
+        dest.y = -self.y;
+    }
+
+    /**
+     * Computes the component-wise minimum of this point and b into dest.
+     *
+     * @param self first operand
+     * @param b    second operand
+     * @param dest destination point
+     */
+    fn min(self, Point b, Point dest) {
+        dest.x = (self.x < b.x) ? self.x : b.x;
+        dest.y = (self.y < b.y) ? self.y : b.y;
+    }
+
+    /**
+     * Computes the component-wise maximum of this point and b into dest.
+     *
+     * @param self first operand
+     * @param b    second operand
+     * @param dest destination point
+     */
+    fn max(self, Point b, Point dest) {
+        dest.x = (self.x > b.x) ? self.x : b.x;
+        dest.y = (self.y > b.y) ? self.y : b.y;
+    }
+
+    /**
+     * Returns the squared Euclidean distance between this point and b.
+     *
+     * @param self first point
+     * @param b    second point
+     * @return squared distance as i64
+     */
+    i64 distanceSquared(self, Point b) {
+        i64 dx = (i64) self.x - (i64) b.x;
+        i64 dy = (i64) self.y - (i64) b.y;
+        return dx * dx + dy * dy;
+    }
+
+    /**
+     * Returns the Manhattan (L1) distance between this point and b.
+     *
+     * @param self first point
+     * @param b    second point
+     * @return Manhattan distance as i64
+     */
+    i64 manhattanDistance(self, Point b) {
+        i64 dx = (i64) self.x - (i64) b.x;
+        i64 dy = (i64) self.y - (i64) b.y;
+        if (dx < 0) {
+            dx = -dx;
+        }
+        if (dy < 0) {
+            dy = -dy;
+        }
+        return dx + dy;
+    }
+
+    /**
+     * Returns the Euclidean distance between this point and b.
+     *
+     * @param self first point
+     * @param b    second point
+     * @return Euclidean distance as f64
+     */
+    f64 distance(self, Point b) {
+        i64 sq = Point.distanceSquared(self, b);
+        if (sq == 0) {
+            return 0.0;
+        }
+        return Math.sqrt((f64) sq);
+    }
+
+    /**
+     * Returns true when this point and b have identical coordinates.
+     *
+     * @param self first point
+     * @param b    second point
+     * @return true if x and y match
+     */
+    bool equals(self, Point b) {
+        return self.x == b.x && self.y == b.y;
+    }
+}

@@ -1,0 +1,382 @@
+#package core.lang
+
+/**
+ * Axis-aligned rectangle in native hardware pixel space.
+ *
+ * Uses top-left origin with +Y down and f32 coordinates for sub-pixel layout
+ * precision. A rectangle is empty when width <= 0 or height <= 0. Predicates
+ * treat touching edges as contained.
+ *
+ * @field x      top-left x in native pixels
+ * @field y      top-left y in native pixels (Y-down)
+ * @field width  extent along +X in native pixels
+ * @field height extent along +Y in native pixels
+ */
+class Rectangle {
+    struct {
+        public f32 x,
+        public f32 y,
+        public f32 width,
+        public f32 height
+    }
+
+    /**
+     * Constructs an empty Rectangle at the origin (0, 0, 0, 0).
+     */
+    construct() {
+        self.x = (f32) 0.0;
+        self.y = (f32) 0.0;
+        self.width = (f32) 0.0;
+        self.height = (f32) 0.0;
+    }
+
+    /**
+     * Constructs a Rectangle with explicit bounds.
+     *
+     * @param x      top-left x coordinate
+     * @param y      top-left y coordinate
+     * @param width  horizontal extent
+     * @param height vertical extent
+     */
+    construct(f32 x, f32 y, f32 width, f32 height) {
+        self.x = x;
+        self.y = y;
+        self.width = width;
+        self.height = height;
+    }
+
+    /**
+     * Sets the top-left x coordinate.
+     *
+     * @param self rectangle instance
+     * @param x    new x coordinate
+     */
+    fn setX(self, f32 x) {
+        self.x = x;
+    }
+
+    /**
+     * Sets the top-left y coordinate.
+     *
+     * @param self rectangle instance
+     * @param y    new y coordinate
+     */
+    fn setY(self, f32 y) {
+        self.y = y;
+    }
+
+    /**
+     * Sets the horizontal extent.
+     *
+     * @param self  rectangle instance
+     * @param width new width
+     */
+    fn setWidth(self, f32 width) {
+        self.width = width;
+    }
+
+    /**
+     * Sets the vertical extent.
+     *
+     * @param self   rectangle instance
+     * @param height new height
+     */
+    fn setHeight(self, f32 height) {
+        self.height = height;
+    }
+
+    /**
+     * Sets all four bounds of the rectangle.
+     *
+     * @param self   rectangle instance
+     * @param x      top-left x coordinate
+     * @param y      top-left y coordinate
+     * @param width  horizontal extent
+     * @param height vertical extent
+     */
+    fn set(self, f32 x, f32 y, f32 width, f32 height) {
+        self.x = x;
+        self.y = y;
+        self.width = width;
+        self.height = height;
+    }
+
+    /**
+     * Returns the top-left x coordinate.
+     *
+     * @param self rectangle instance
+     * @return x coordinate
+     */
+    f32 getX(self) {
+        return self.x;
+    }
+
+    /**
+     * Returns the top-left y coordinate.
+     *
+     * @param self rectangle instance
+     * @return y coordinate
+     */
+    f32 getY(self) {
+        return self.y;
+    }
+
+    /**
+     * Returns the horizontal extent.
+     *
+     * @param self rectangle instance
+     * @return width
+     */
+    f32 getWidth(self) {
+        return self.width;
+    }
+
+    /**
+     * Returns the vertical extent.
+     *
+     * @param self rectangle instance
+     * @return height
+     */
+    f32 getHeight(self) {
+        return self.height;
+    }
+
+    /**
+     * Returns the left edge coordinate (x).
+     *
+     * @param self rectangle instance
+     * @return left edge x
+     */
+    f32 getLeft(self) {
+        return self.x;
+    }
+
+    /**
+     * Returns the top edge coordinate (y).
+     *
+     * @param self rectangle instance
+     * @return top edge y
+     */
+    f32 getTop(self) {
+        return self.y;
+    }
+
+    /**
+     * Returns the right edge coordinate (x + width).
+     *
+     * @param self rectangle instance
+     * @return right edge x
+     */
+    f32 getRight(self) {
+        return self.x + self.width;
+    }
+
+    /**
+     * Returns the bottom edge coordinate (y + height).
+     *
+     * @param self rectangle instance
+     * @return bottom edge y
+     */
+    f32 getBottom(self) {
+        return self.y + self.height;
+    }
+
+    /**
+     * Copies this rectangle's bounds into dest.
+     *
+     * @param self source rectangle
+     * @param dest destination rectangle
+     */
+    fn copy(self, Rectangle dest) {
+        dest.x = self.x;
+        dest.y = self.y;
+        dest.width = self.width;
+        dest.height = self.height;
+    }
+
+    /**
+     * Translates this rectangle by (dx, dy) into dest.
+     *
+     * @param self source rectangle
+     * @param dx   horizontal offset
+     * @param dy   vertical offset
+     * @param dest destination rectangle
+     */
+    fn translate(self, f32 dx, f32 dy, Rectangle dest) {
+        dest.x = self.x + dx;
+        dest.y = self.y + dy;
+        dest.width = self.width;
+        dest.height = self.height;
+    }
+
+    /**
+     * Expands this rectangle outward by dx horizontally and dy vertically on each side into dest.
+     *
+     * @param self source rectangle
+     * @param dx   horizontal expansion per side
+     * @param dy   vertical expansion per side
+     * @param dest destination rectangle
+     */
+    fn inflate(self, f32 dx, f32 dy, Rectangle dest) {
+        dest.x = self.x - dx;
+        dest.y = self.y - dy;
+        dest.width = self.width + dx + dx;
+        dest.height = self.height + dy + dy;
+    }
+
+    /**
+     * Insets this rectangle by (l, t, r, b) clamped to non-negative dimensions into dest.
+     *
+     * @param self source rectangle
+     * @param l    left inset
+     * @param t    top inset
+     * @param r    right inset
+     * @param b    bottom inset
+     * @param dest destination rectangle
+     */
+    fn inset(self, f32 l, f32 t, f32 r, f32 b, Rectangle dest) {
+        dest.x = self.x + l;
+        dest.y = self.y + t;
+        dest.width = self.width - l - r;
+        dest.height = self.height - t - b;
+        if (dest.width < (f32) 0.0) {
+            dest.width = (f32) 0.0;
+        }
+        if (dest.height < (f32) 0.0) {
+            dest.height = (f32) 0.0;
+        }
+    }
+
+    /**
+     * Computes the intersection of this rectangle and b into dest (empty if disjoint).
+     *
+     * @param self first rectangle
+     * @param b    second rectangle
+     * @param dest destination rectangle
+     */
+    fn intersection(self, Rectangle b, Rectangle dest) {
+        f32 l = (self.x > b.x) ? self.x : b.x;
+        f32 t = (self.y > b.y) ? self.y : b.y;
+        f32 rA = self.x + self.width;
+        f32 rB = b.x + b.width;
+        f32 bA = self.y + self.height;
+        f32 bB = b.y + b.height;
+        f32 r = (rA < rB) ? rA : rB;
+        f32 bot = (bA < bB) ? bA : bB;
+        if (r <= l || bot <= t) {
+            dest.x = (f32) 0.0;
+            dest.y = (f32) 0.0;
+            dest.width = (f32) 0.0;
+            dest.height = (f32) 0.0;
+            return;
+        }
+        dest.x = l;
+        dest.y = t;
+        dest.width = r - l;
+        dest.height = bot - t;
+    }
+
+    /**
+     * Computes the bounding union of this rectangle and b into dest.
+     *
+     * @param self first rectangle
+     * @param b    second rectangle
+     * @param dest destination rectangle
+     */
+    fn merge(self, Rectangle b, Rectangle dest) {
+        f32 l = (self.x < b.x) ? self.x : b.x;
+        f32 t = (self.y < b.y) ? self.y : b.y;
+        f32 rA = self.x + self.width;
+        f32 rB = b.x + b.width;
+        f32 bA = self.y + self.height;
+        f32 bB = b.y + b.height;
+        f32 r = (rA > rB) ? rA : rB;
+        f32 bot = (bA > bB) ? bA : bB;
+        dest.x = l;
+        dest.y = t;
+        dest.width = r - l;
+        dest.height = bot - t;
+    }
+
+    /**
+     * Returns true when width <= 0 or height <= 0.
+     *
+     * @param self rectangle instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.width <= (f32) 0.0 || self.height <= (f32) 0.0;
+    }
+
+    /**
+     * Returns true when point (px, py) lies inside or on the boundary of this rectangle.
+     *
+     * @param self rectangle instance
+     * @param px   point x coordinate
+     * @param py   point y coordinate
+     * @return true if contained
+     */
+    bool containsPoint(self, f32 px, f32 py) {
+        if (px < self.x || py < self.y) {
+            return false;
+        }
+        if (px > self.x + self.width || py > self.y + self.height) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when inner lies completely within or on the boundary of this rectangle.
+     *
+     * @param self  outer rectangle
+     * @param inner inner rectangle
+     * @return true if inner is contained
+     */
+    bool containsRect(self, Rectangle inner) {
+        if (inner.x < self.x || inner.y < self.y) {
+            return false;
+        }
+        if (inner.x + inner.width > self.x + self.width) {
+            return false;
+        }
+        if (inner.y + inner.height > self.y + self.height) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when this rectangle and b have non-empty overlap.
+     *
+     * @param self first rectangle
+     * @param b    second rectangle
+     * @return true if rectangles intersect
+     */
+    bool intersects(self, Rectangle b) {
+        if (self.x + self.width <= b.x) {
+            return false;
+        }
+        if (b.x + b.width <= self.x) {
+            return false;
+        }
+        if (self.y + self.height <= b.y) {
+            return false;
+        }
+        if (b.y + b.height <= self.y) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when this rectangle and b have identical bounds.
+     *
+     * @param self first rectangle
+     * @param b    second rectangle
+     * @return true if all four bounds match
+     */
+    bool equals(self, Rectangle b) {
+        return self.x == b.x && self.y == b.y && self.width == b.width && self.height == b.height;
+    }
+}

@@ -1,0 +1,218 @@
+#package core.lang
+
+#import vex.lang.Chars
+#import vex.lang.Slice
+
+/**
+ * Bounded string builder that caps every write at capacity and flags truncation.
+ *
+ * Reserves one byte for the NUL terminator so the backing buffer is always
+ * valid UTF-8 C-string data. Any write that exceeds remaining room truncates
+ * cleanly and sets truncated to true.
+ *
+ * @field dest      backing UTF-8 byte slice
+ * @field cap       total capacity including NUL terminator
+ * @field len       bytes written so far excluding terminator
+ * @field truncated true if any write was cut short
+ */
+final class Str {
+    struct {
+        []utf8 dest,
+        bytes cap,
+        bytes len,
+        bool truncated
+    }
+
+    /**
+     * Constructs a bounded Str with an arena-allocated buffer of cap bytes.
+     *
+     * @param cap total byte capacity including NUL terminator
+     */
+    construct(bytes cap) {
+        self.dest = Slice.alloc<utf8>(cap);
+        self.cap = cap;
+        self.len = 0;
+        self.truncated = false;
+        if (cap > 0) {
+            self.dest[0] = (utf8) 0;
+        }
+    }
+
+    /**
+     * Constructs a bounded Str wrapping an existing byte slice of cap bytes.
+     *
+     * @param dest destination byte slice
+     * @param cap  total byte capacity including NUL terminator
+     */
+    construct([]utf8 dest, bytes cap) {
+        bytes effectiveCap = (dest.len < cap) ? dest.len : cap;
+        self.dest = dest;
+        self.cap = effectiveCap;
+        self.len = 0;
+        self.truncated = false;
+        if (effectiveCap > 0) {
+            self.dest[0] = (utf8) 0;
+        }
+    }
+
+    /**
+     * Returns remaining writable byte capacity excluding the reserved terminator.
+     *
+     * @param self bounded string builder
+     * @return writable bytes remaining
+     */
+    private bytes room(self) {
+        if (self.cap == 0) {
+            return 0;
+        }
+        if (self.len < self.cap - 1) {
+            return self.cap - 1 - self.len;
+        }
+        return 0;
+    }
+
+    /**
+     * Appends a single UTF-8 byte, flagging truncation if full.
+     *
+     * @param self bounded string builder
+     * @param c    UTF-8 byte to append
+     */
+    fn putc(self, utf8 c) {
+        if (self.cap == 0 || self.len + 1 >= self.cap) {
+            self.truncated = true;
+            return;
+        }
+        self.dest[self.len] = c;
+        self.len = self.len + 1;
+        self.dest[self.len] = (utf8) 0;
+    }
+
+    /**
+     * Appends an immutable UTF-8 string, truncating and flagging if it exceeds capacity.
+     *
+     * @param self bounded string builder
+     * @param text string to append
+     */
+    fn put(self, string text) {
+        bytes n = text.len;
+        bytes r = Str.room(self);
+        if (n > r) {
+            n = r;
+            self.truncated = true;
+        }
+        for (bytes i = 0; i < n; i++) {
+            self.dest[self.len + i] = text[i];
+        }
+        if (n > 0) {
+            self.len = self.len + n;
+            self.dest[self.len] = (utf8) 0;
+        }
+    }
+
+    /**
+     * Appends text wrapped in double quotes with standard escape sequences.
+     *
+     * @param self bounded string builder
+     * @param text string to quote and append
+     */
+    fn putQuoted(self, string text) {
+        Str.putc(self, (utf8) '"');
+        bytes n = text.len;
+        for (bytes i = 0; i < n; i++) {
+            utf8 ch = text[i];
+            if (ch == (utf8) '\n') {
+                Str.put(self, "\\n");
+            } else if (ch == (utf8) '\t') {
+                Str.put(self, "\\t");
+            } else if (ch == (utf8) '\r') {
+                Str.put(self, "\\r");
+            } else if (ch == (utf8) '"') {
+                Str.put(self, "\\\"");
+            } else if (ch == (utf8) '\\') {
+                Str.put(self, "\\\\");
+            } else {
+                Str.putc(self, ch);
+            }
+        }
+        Str.putc(self, (utf8) '"');
+    }
+
+    /**
+     * Appends an unsigned 64-bit integer formatted in base 10.
+     *
+     * @param self bounded string builder
+     * @param v    unsigned integer value
+     */
+    fn putU64(self, u64 v) {
+        if (v == 0) {
+            Str.putc(self, (utf8) '0');
+            return;
+        }
+        []utf8 digits = Slice.alloc<utf8>(24);
+        bytes count = 0;
+        u64 cur = v;
+        while (cur > 0) {
+            u64 rem = cur % 10;
+            digits[count] = (utf8) ((u8) '0' + (u8) rem);
+            count = count + 1;
+            cur = cur / 10;
+        }
+        while (count > 0) {
+            count = count - 1;
+            Str.putc(self, digits[count]);
+        }
+    }
+
+    /**
+     * Appends a signed 64-bit integer formatted in base 10.
+     *
+     * @param self bounded string builder
+     * @param v    signed integer value
+     */
+    fn putI64(self, i64 v) {
+        if (v < 0) {
+            Str.putc(self, (utf8) '-');
+            u64 mag = (u64) (-(v + 1)) + 1;
+            Str.putU64(self, mag);
+            return;
+        }
+        Str.putU64(self, (u64) v);
+    }
+
+    /**
+     * Returns true if any write exceeded capacity and was truncated.
+     *
+     * @param self bounded string builder
+     * @return true if truncated
+     */
+    bool isTruncated(self) {
+        return self.truncated;
+    }
+
+    /**
+     * Returns the number of bytes written excluding the NUL terminator.
+     *
+     * @param self bounded string builder
+     * @return byte length written
+     */
+    bytes length(self) {
+        return self.len;
+    }
+
+    /**
+     * Materializes the written buffer as an immutable string.
+     *
+     * @param self bounded string builder
+     * @return immutable string copy of written bytes
+     */
+    string cstr(self) {
+        if (self.len == 0) {
+            return "";
+        }
+        chars out = Chars.alloc(self.len);
+        for (bytes i = 0; i < self.len; i++) {
+            out[i] = self.dest[i];
+        }
+        return Chars.toString(out);
+    }
+}
