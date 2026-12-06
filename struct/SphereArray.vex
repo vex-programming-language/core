@@ -1,0 +1,368 @@
+#package core.struct
+
+#import vex.lang.Slice
+
+/**
+ * 3D spherical voxel matrix evaluated via the 3D Pythagorean Theorem.
+ *
+ * Encapsulates a cubic bounding grid of size (2 * radius + 1)^3 where only
+ * voxels satisfying (gx - r)^2 + (gy - r)^2 + (gz - r)^2 <= r^2 (or
+ * center-relative dx^2 + dy^2 + dz^2 <= r^2) are valid and accessible.
+ *
+ * @field radius      sphere radius in voxels
+ * @field diameter    bounding cube edge length (2 * radius + 1)
+ * @field stride      voxel size in bytes
+ * @field activeCount number of valid voxels inside the sphere
+ * @field capacity    total bounding cube voxels (diameter^3)
+ * @field data        flat contiguous backing byte buffer
+ */
+class SphereArray {
+    struct {
+        i32 radius,
+        i32 diameter,
+        bytes stride,
+        bytes activeCount,
+        bytes capacity,
+        []u8 data
+    }
+
+    /**
+     * Constructs a SphereArray with the given radius and per-voxel byte stride.
+     *
+     * @param radius sphere radius in voxels (negative produces an empty array)
+     * @param stride voxel size in bytes
+     */
+    construct(i32 radius, bytes stride) {
+        if (radius < 0) {
+            self.radius = 0;
+            self.diameter = 0;
+            self.stride = stride;
+            self.activeCount = 0;
+            self.capacity = 0;
+            self.data = Slice.alloc<u8>(0);
+        } else {
+            i32 diameter = 2 * radius + 1;
+            bytes d = (bytes) diameter;
+            bytes totalVoxels = d * d * d;
+            self.radius = radius;
+            self.diameter = diameter;
+            self.stride = stride;
+            self.capacity = totalVoxels;
+            self.data = Slice.alloc<u8>(totalVoxels * stride);
+
+            i64 rSq = (i64) radius * (i64) radius;
+            bytes active = 0;
+            for (i32 gz = 0; gz < diameter; gz++) {
+                i64 dz = (i64) gz - (i64) radius;
+                i64 dzSq = dz * dz;
+                for (i32 gy = 0; gy < diameter; gy++) {
+                    i64 dy = (i64) gy - (i64) radius;
+                    i64 dyzSq = dzSq + dy * dy;
+                    if (dyzSq > rSq) {
+                        continue;
+                    }
+                    for (i32 gx = 0; gx < diameter; gx++) {
+                        i64 dx = (i64) gx - (i64) radius;
+                        if (dyzSq + dx * dx <= rSq) {
+                            active = active + 1;
+                        }
+                    }
+                }
+            }
+            self.activeCount = active;
+        }
+    }
+
+    /**
+     * Computes the linear voxel index for grid coordinates (gx, gy, gz).
+     *
+     * @param gx       x coordinate in [0, diameter - 1]
+     * @param gy       y coordinate in [0, diameter - 1]
+     * @param gz       z coordinate in [0, diameter - 1]
+     * @param diameter bounding cube edge length
+     * @return linear voxel index
+     */
+    private bytes linearIndex(i32 gx, i32 gy, i32 gz, i32 diameter) {
+        bytes d = (bytes) diameter;
+        return ((bytes) gz * d * d) + ((bytes) gy * d) + (bytes) gx;
+    }
+
+    /**
+     * Returns the sphere radius in voxels.
+     *
+     * @param self SphereArray instance
+     * @return radius in voxels
+     */
+    i32 radius(self) {
+        return self.radius;
+    }
+
+    /**
+     * Returns the bounding cube edge length (2 * radius + 1).
+     *
+     * @param self SphereArray instance
+     * @return diameter in voxels
+     */
+    i32 diameter(self) {
+        return self.diameter;
+    }
+
+    /**
+     * Returns the number of valid voxels satisfying dx^2 + dy^2 + dz^2 <= radius^2.
+     *
+     * @param self SphereArray instance
+     * @return valid voxel count
+     */
+    bytes validVoxelCount(self) {
+        return self.activeCount;
+    }
+
+    /**
+     * Returns the per-voxel stride in bytes.
+     *
+     * @param self SphereArray instance
+     * @return voxel stride in bytes
+     */
+    bytes stride(self) {
+        return self.stride;
+    }
+
+    /**
+     * Computes squared 3D Euclidean distance from center for offset (dx, dy, dz).
+     *
+     * @param dx x offset from center
+     * @param dy y offset from center
+     * @param dz z offset from center
+     * @return dx^2 + dy^2 + dz^2
+     */
+    i64 distanceSquaredOffset(i32 dx, i32 dy, i32 dz) {
+        i64 x = (i64) dx;
+        i64 y = (i64) dy;
+        i64 z = (i64) dz;
+        return x * x + y * y + z * z;
+    }
+
+    /**
+     * Computes squared 3D Euclidean distance from center for grid coordinates.
+     *
+     * @param self SphereArray instance
+     * @param gx   x coordinate in [0, diameter - 1]
+     * @param gy   y coordinate in [0, diameter - 1]
+     * @param gz   z coordinate in [0, diameter - 1]
+     * @return squared distance from center, or -1 if uninitialized
+     */
+    i64 distanceSquaredGrid(self, i32 gx, i32 gy, i32 gz) {
+        if (self.diameter <= 0) {
+            return (i64) (-1);
+        }
+        i64 dx = (i64) gx - (i64) self.radius;
+        i64 dy = (i64) gy - (i64) self.radius;
+        i64 dz = (i64) gz - (i64) self.radius;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    /**
+     * Reports whether center-relative offset (dx, dy, dz) lies inside the sphere.
+     *
+     * @param self SphereArray instance
+     * @param dx   x offset in [-radius, radius]
+     * @param dy   y offset in [-radius, radius]
+     * @param dz   z offset in [-radius, radius]
+     * @return true if inside the sphere
+     */
+    bool containsOffset(self, i32 dx, i32 dy, i32 dz) {
+        if (self.diameter <= 0) {
+            return false;
+        }
+        i32 r = self.radius;
+        if (dx < -r || dx > r || dy < -r || dy > r || dz < -r || dz > r) {
+            return false;
+        }
+        i64 distSq = SphereArray.distanceSquaredOffset(dx, dy, dz);
+        i64 rSq = (i64) r * (i64) r;
+        return distSq <= rSq;
+    }
+
+    /**
+     * Reports whether grid coordinates (gx, gy, gz) lie inside the sphere.
+     *
+     * @param self SphereArray instance
+     * @param gx   x coordinate in [0, diameter - 1]
+     * @param gy   y coordinate in [0, diameter - 1]
+     * @param gz   z coordinate in [0, diameter - 1]
+     * @return true if inside bounds and inside the sphere
+     */
+    bool containsGrid(self, i32 gx, i32 gy, i32 gz) {
+        i32 d = self.diameter;
+        if (d <= 0 || gx < 0 || gx >= d || gy < 0 || gy >= d || gz < 0 || gz >= d) {
+            return false;
+        }
+        i64 distSq = SphereArray.distanceSquaredGrid(self, gx, gy, gz);
+        i64 rSq = (i64) self.radius * (i64) self.radius;
+        return distSq <= rSq;
+    }
+
+    /**
+     * Returns a byte slice view for the voxel at (gx, gy, gz), or empty slice if invalid.
+     *
+     * @param self SphereArray instance
+     * @param gx   x coordinate in [0, diameter - 1]
+     * @param gy   y coordinate in [0, diameter - 1]
+     * @param gz   z coordinate in [0, diameter - 1]
+     * @return slice of length stride, or empty slice
+     */
+    []u8 slotGrid(self, i32 gx, i32 gy, i32 gz) {
+        if (!SphereArray.containsGrid(self, gx, gy, gz) || self.stride == 0) {
+            return self.data[0..0];
+        }
+        bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
+        bytes start = idx * self.stride;
+        return self.data[start .. start + self.stride];
+    }
+
+    /**
+     * Returns a byte slice view for the voxel at offset (dx, dy, dz), or empty slice if invalid.
+     *
+     * @param self SphereArray instance
+     * @param dx   x offset in [-radius, radius]
+     * @param dy   y offset in [-radius, radius]
+     * @param dz   z offset in [-radius, radius]
+     * @return slice of length stride, or empty slice
+     */
+    []u8 slotOffset(self, i32 dx, i32 dy, i32 dz) {
+        if (self.diameter <= 0) {
+            return self.data[0..0];
+        }
+        i32 r = self.radius;
+        return SphereArray.slotGrid(self, dx + r, dy + r, dz + r);
+    }
+
+    /**
+     * Copies voxel bytes at grid coordinates (gx, gy, gz) into dest.
+     *
+     * @param self SphereArray instance
+     * @param gx   x coordinate in [0, diameter - 1]
+     * @param gy   y coordinate in [0, diameter - 1]
+     * @param gz   z coordinate in [0, diameter - 1]
+     * @param dest destination byte slice of length >= stride
+     * @return true if valid and copied
+     */
+    bool getGrid(self, i32 gx, i32 gy, i32 gz, []u8 dest) {
+        if (dest.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
+            return false;
+        }
+        bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
+        bytes start = idx * self.stride;
+        for (bytes i = 0; i < self.stride; i++) {
+            dest[i] = self.data[start + i];
+        }
+        return true;
+    }
+
+    /**
+     * Copies voxel bytes from src into grid coordinates (gx, gy, gz).
+     *
+     * @param self SphereArray instance
+     * @param gx   x coordinate in [0, diameter - 1]
+     * @param gy   y coordinate in [0, diameter - 1]
+     * @param gz   z coordinate in [0, diameter - 1]
+     * @param src  source byte slice of length >= stride
+     * @return true if valid and stored
+     */
+    bool setGrid(self, i32 gx, i32 gy, i32 gz, []u8 src) {
+        if (src.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
+            return false;
+        }
+        bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
+        bytes start = idx * self.stride;
+        for (bytes i = 0; i < self.stride; i++) {
+            self.data[start + i] = src[i];
+        }
+        return true;
+    }
+
+    /**
+     * Copies voxel bytes at center-relative offset (dx, dy, dz) into dest.
+     *
+     * @param self SphereArray instance
+     * @param dx   x offset in [-radius, radius]
+     * @param dy   y offset in [-radius, radius]
+     * @param dz   z offset in [-radius, radius]
+     * @param dest destination byte slice of length >= stride
+     * @return true if valid and copied
+     */
+    bool getOffset(self, i32 dx, i32 dy, i32 dz, []u8 dest) {
+        if (self.diameter <= 0) {
+            return false;
+        }
+        i32 r = self.radius;
+        return SphereArray.getGrid(self, dx + r, dy + r, dz + r, dest);
+    }
+
+    /**
+     * Copies voxel bytes from src into center-relative offset (dx, dy, dz).
+     *
+     * @param self SphereArray instance
+     * @param dx   x offset in [-radius, radius]
+     * @param dy   y offset in [-radius, radius]
+     * @param dz   z offset in [-radius, radius]
+     * @param src  source byte slice of length >= stride
+     * @return true if valid and stored
+     */
+    bool setOffset(self, i32 dx, i32 dy, i32 dz, []u8 src) {
+        if (self.diameter <= 0) {
+            return false;
+        }
+        i32 r = self.radius;
+        return SphereArray.setGrid(self, dx + r, dy + r, dz + r, src);
+    }
+
+    /**
+     * Invokes callback for every valid voxel inside the sphere.
+     *
+     * @param self     SphereArray instance
+     * @param callback per-voxel callback receiving (gx, gy, gz, dx, dy, dz, byteOffset, userData)
+     * @param userData opaque caller context passed to callback
+     */
+    fn forEach(self, fn(i32, i32, i32, i32, i32, i32, bytes, any) callback, any userData) {
+        if (callback == null || self.diameter <= 0) {
+            return;
+        }
+        i32 r = self.radius;
+        i32 d = self.diameter;
+        i64 rSq = (i64) r * (i64) r;
+        for (i32 gz = 0; gz < d; gz++) {
+            i32 dz = gz - r;
+            i64 dzSq = (i64) dz * (i64) dz;
+            for (i32 gy = 0; gy < d; gy++) {
+                i32 dy = gy - r;
+                i64 dyzSq = dzSq + ((i64) dy * (i64) dy);
+                if (dyzSq > rSq) {
+                    continue;
+                }
+                for (i32 gx = 0; gx < d; gx++) {
+                    i32 dx = gx - r;
+                    if (dyzSq + ((i64) dx * (i64) dx) <= rSq) {
+                        bytes idx = SphereArray.linearIndex(gx, gy, gz, d);
+                        bytes start = idx * self.stride;
+                        callback(gx, gy, gz, dx, dy, dz, start, userData);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Releases the backing byte slice back to the active arena.
+     *
+     * @param self SphereArray instance
+     */
+    fn close(self) {
+        Slice.free(self.data);
+        self.data = Slice.alloc<u8>(0);
+        self.radius = 0;
+        self.diameter = 0;
+        self.activeCount = 0;
+        self.capacity = 0;
+    }
+}
