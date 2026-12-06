@@ -1,6 +1,5 @@
 #package core.math
 
-#import vex.lang.Slice
 
 /**
  * Defines and resolves the 12 canonical 3D coordinate frames formed by the
@@ -35,8 +34,8 @@ class CoordFrame {
     final u32 FRAME_COUNT = 12;
 
     struct {
-        []u8 axis,
-        []i8 sign
+        u8[] axis,
+        i8[] sign
     }
 
     /**
@@ -50,11 +49,11 @@ class CoordFrame {
      * @param s2 sign multiplier (+1 or -1) for Z
      */
     construct(u8 a0, u8 a1, u8 a2, i8 s0, i8 s1, i8 s2) {
-        self.axis = Slice.alloc<u8>(3);
+        self.axis = u8[3];
         self.axis[0] = a0;
         self.axis[1] = a1;
         self.axis[2] = a2;
-        self.sign = Slice.alloc<i8>(3);
+        self.sign = i8[3];
         self.sign[0] = s0;
         self.sign[1] = s1;
         self.sign[2] = s2;
@@ -160,17 +159,17 @@ class CoordFrame {
      * @param v    3-element f32 vector slice [x, y, z]
      * @return transformed 3-element f32 vector slice
      */
-    []f32 transferVec3f(Frame from, Frame to, []f32 v) {
+    f32[] transferVec3f(Frame from, Frame to, f32[] v) {
         if (from == to || v.len < 3) {
             return v;
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
-        []f32 semantic = Slice.alloc<f32>(3);
+        f32[] semantic = f32[3];
         for (bytes i = 0; i < 3; i++) {
             semantic[(bytes) bf.axis[i]] = v[i] * (f32) bf.sign[i];
         }
-        []f32 out = Slice.alloc<f32>(3);
+        f32[] out = f32[3];
         out[0] = semantic[(bytes) bt.axis[0]] * (f32) bt.sign[0];
         out[1] = semantic[(bytes) bt.axis[1]] * (f32) bt.sign[1];
         out[2] = semantic[(bytes) bt.axis[2]] * (f32) bt.sign[2];
@@ -186,17 +185,17 @@ class CoordFrame {
      * @param v    3-element f64 vector slice [x, y, z]
      * @return transformed 3-element f64 vector slice
      */
-    []f64 transferVec3d(Frame from, Frame to, []f64 v) {
+    f64[] transferVec3d(Frame from, Frame to, f64[] v) {
         if (from == to || v.len < 3) {
             return v;
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
-        []f64 semantic = Slice.alloc<f64>(3);
+        f64[] semantic = f64[3];
         for (bytes i = 0; i < 3; i++) {
             semantic[(bytes) bf.axis[i]] = v[i] * (f64) bf.sign[i];
         }
-        []f64 out = Slice.alloc<f64>(3);
+        f64[] out = f64[3];
         out[0] = semantic[(bytes) bt.axis[0]] * (f64) bt.sign[0];
         out[1] = semantic[(bytes) bt.axis[1]] * (f64) bt.sign[1];
         out[2] = semantic[(bytes) bt.axis[2]] * (f64) bt.sign[2];

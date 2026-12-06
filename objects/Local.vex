@@ -1,6 +1,5 @@
 #package core.objects
 
-#import vex.lang.Slice
 
 /**
  * Thread-local variable slot table indexed by thread id.
@@ -13,7 +12,7 @@
  */
 final class Local {
     struct {
-        []u64 slots,
+        u64[] slots,
         bytes slotCap
     }
 
@@ -21,7 +20,7 @@ final class Local {
      * Constructs an empty Local slot table.
      */
     construct() {
-        self.slots = Slice.alloc<u64>(0);
+        self.slots = u64[0];
         self.slotCap = 0;
     }
 
@@ -38,7 +37,7 @@ final class Local {
         while (newCap < need) {
             newCap = newCap * 2;
         }
-        []u64 nb = Slice.alloc<u64>(newCap);
+        u64[] nb = u64[newCap];
         for (bytes i = 0; i < self.slotCap; i++) {
             nb[i] = self.slots[i];
         }

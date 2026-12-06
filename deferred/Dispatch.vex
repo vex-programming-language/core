@@ -1,6 +1,5 @@
 #package core.deferred
 
-#import vex.lang.Slice
 #import vex.re.SpinLock
 
 /**
@@ -28,10 +27,10 @@ class Dispatch {
     struct {
         SpinLock lock,
         SpinLock drainGate,
-        []Dispatch itemSlots,
+        Dispatch[] itemSlots,
         bytes count,
         bytes cap,
-        []Dispatch batchSlots,
+        Dispatch[] batchSlots,
         bytes batchCap,
         atomic bool draining,
         atomic bytes pendingCount,
@@ -46,10 +45,10 @@ class Dispatch {
     construct() {
         self.lock = SpinLock();
         self.drainGate = SpinLock();
-        self.itemSlots = Slice.alloc<Dispatch>(0);
+        self.itemSlots = Dispatch[0];
         self.count = 0;
         self.cap = 0;
-        self.batchSlots = Slice.alloc<Dispatch>(0);
+        self.batchSlots = Dispatch[0];
         self.batchCap = 0;
         self.draining = (atomic) false;
         self.pendingCount = (atomic) ((bytes) 0);
@@ -65,10 +64,10 @@ class Dispatch {
      * @param userdata borrowed opaque userdata
      */
     construct(fn(any) callback, any userdata) {
-        self.itemSlots = Slice.alloc<Dispatch>(0);
+        self.itemSlots = Dispatch[0];
         self.count = 0;
         self.cap = 0;
-        self.batchSlots = Slice.alloc<Dispatch>(0);
+        self.batchSlots = Dispatch[0];
         self.batchCap = 0;
         self.draining = (atomic) false;
         self.pendingCount = (atomic) ((bytes) 0);
@@ -105,11 +104,11 @@ class Dispatch {
         }
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 8;
-            []Dispatch nextSlots = Slice.alloc<Dispatch>(nextCap);
+            Dispatch[] nextSlots = Dispatch[nextCap];
             for (bytes i = 0; i < self.count; i++) {
                 nextSlots[i] = self.itemSlots[i];
             }
-            Slice.free(self.itemSlots);
+            deconstruct(self.itemSlots);
             self.itemSlots = nextSlots;
             self.cap = nextCap;
         }
@@ -143,7 +142,7 @@ class Dispatch {
         }
         bytes n = self.count;
         if (n != 0) {
-            []Dispatch snapSlots = self.itemSlots;
+            Dispatch[] snapSlots = self.itemSlots;
             bytes snapCap = self.cap;
 
             self.itemSlots = self.batchSlots;
@@ -198,10 +197,10 @@ class Dispatch {
             Dispatch slot = self.itemSlots[i];
             deconstruct(slot);
         }
-        Slice.free(self.itemSlots);
-        Slice.free(self.batchSlots);
-        self.itemSlots = Slice.alloc<Dispatch>(0);
-        self.batchSlots = Slice.alloc<Dispatch>(0);
+        deconstruct(self.itemSlots);
+        deconstruct(self.batchSlots);
+        self.itemSlots = Dispatch[0];
+        self.batchSlots = Dispatch[0];
         self.count = 0;
         self.cap = 0;
         self.batchCap = 0;

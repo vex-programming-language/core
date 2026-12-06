@@ -1,6 +1,5 @@
 #package core.algo
 
-#import vex.lang.Slice
 
 /**
  * Single-source shortest-path graph solver using a binary min-heap.
@@ -25,10 +24,10 @@ final class Dijkstra {
         u32 nodeCount,
         u32 edgeCount,
         u32 edgeCapacity,
-        []u32 head,
-        []u32 edgeTarget,
-        []f32 edgeWeight,
-        []u32 edgeNext
+        u32[] head,
+        u32[] edgeTarget,
+        f32[] edgeWeight,
+        u32[] edgeNext
     }
 
     /**
@@ -40,13 +39,13 @@ final class Dijkstra {
         self.nodeCount = nodeCount;
         self.edgeCount = 0;
         self.edgeCapacity = 0;
-        self.head = Slice.alloc<u32>((bytes) nodeCount);
+        self.head = u32[(bytes) nodeCount];
         for (u32 i = 0; i < nodeCount; i++) {
             self.head[(bytes) i] = DIJKSTRA_NONE;
         }
-        self.edgeTarget = Slice.alloc<u32>(0);
-        self.edgeWeight = Slice.alloc<f32>(0);
-        self.edgeNext = Slice.alloc<u32>(0);
+        self.edgeTarget = u32[0];
+        self.edgeWeight = f32[0];
+        self.edgeNext = u32[0];
     }
 
     /**
@@ -55,14 +54,14 @@ final class Dijkstra {
      * @param self graph instance
      */
     fn close(self) {
-        Slice.free(self.head);
-        Slice.free(self.edgeTarget);
-        Slice.free(self.edgeWeight);
-        Slice.free(self.edgeNext);
-        self.head = Slice.alloc<u32>(0);
-        self.edgeTarget = Slice.alloc<u32>(0);
-        self.edgeWeight = Slice.alloc<f32>(0);
-        self.edgeNext = Slice.alloc<u32>(0);
+        deconstruct(self.head);
+        deconstruct(self.edgeTarget);
+        deconstruct(self.edgeWeight);
+        deconstruct(self.edgeNext);
+        self.head = u32[0];
+        self.edgeTarget = u32[0];
+        self.edgeWeight = f32[0];
+        self.edgeNext = u32[0];
         self.nodeCount = 0;
         self.edgeCount = 0;
         self.edgeCapacity = 0;
@@ -76,18 +75,18 @@ final class Dijkstra {
     private fn growEdges(self) {
         u32 newCap = (self.edgeCapacity == 0) ? 16 : self.edgeCapacity * 2;
         bytes nCap = (bytes) newCap;
-        []u32 nextTarget = Slice.alloc<u32>(nCap);
-        []f32 nextWeight = Slice.alloc<f32>(nCap);
-        []u32 nextNext = Slice.alloc<u32>(nCap);
+        u32[] nextTarget = u32[nCap];
+        f32[] nextWeight = f32[nCap];
+        u32[] nextNext = u32[nCap];
         for (u32 i = 0; i < self.edgeCount; i++) {
             bytes idx = (bytes) i;
             nextTarget[idx] = self.edgeTarget[idx];
             nextWeight[idx] = self.edgeWeight[idx];
             nextNext[idx] = self.edgeNext[idx];
         }
-        Slice.free(self.edgeTarget);
-        Slice.free(self.edgeWeight);
-        Slice.free(self.edgeNext);
+        deconstruct(self.edgeTarget);
+        deconstruct(self.edgeWeight);
+        deconstruct(self.edgeNext);
         self.edgeTarget = nextTarget;
         self.edgeWeight = nextWeight;
         self.edgeNext = nextNext;
@@ -146,7 +145,7 @@ final class Dijkstra {
      * @param node      graph node index
      * @param dist      tentative distance
      */
-    private fn minQPush([]u32 qNodes, []f32 qDists, []u32 qSize, u32 qCapacity, u32 node, f32 dist) {
+    private fn minQPush(u32[] qNodes, f32[] qDists, u32[] qSize, u32 qCapacity, u32 node, f32 dist) {
         u32 sz = qSize[0];
         if (sz >= qCapacity) {
             return;
@@ -183,7 +182,7 @@ final class Dijkstra {
      * @param outNode single-element slice receiving popped node index
      * @return true if an element was popped, false if heap was empty
      */
-    private bool minQPop([]u32 qNodes, []f32 qDists, []u32 qSize, []u32 outNode) {
+    private bool minQPop(u32[] qNodes, f32[] qDists, u32[] qSize, u32[] outNode) {
         u32 sz = qSize[0];
         if (sz == 0) {
             return false;
@@ -241,9 +240,9 @@ final class Dijkstra {
         self,
         u32 startNode,
         u32 goalNode,
-        []u32 outPath,
+        u32[] outPath,
         bytes maxPathNodes,
-        []f32 outTotalDistance
+        f32[] outTotalDistance
     ) {
         u32 n = self.nodeCount;
         if (n == 0 || maxPathNodes == 0 || outPath.len < maxPathNodes) {
@@ -255,13 +254,13 @@ final class Dijkstra {
 
         bytes nb = (bytes) n;
         u32 qCap = n * 4 + 16;
-        []f32 dist = Slice.alloc<f32>(nb);
-        []u32 prev = Slice.alloc<u32>(nb);
-        []bool visited = Slice.alloc<bool>(nb);
-        []u32 qNodes = Slice.alloc<u32>((bytes) qCap);
-        []f32 qDists = Slice.alloc<f32>((bytes) qCap);
-        []u32 qSize = Slice.alloc<u32>(1);
-        []u32 popNode = Slice.alloc<u32>(1);
+        f32[] dist = f32[nb];
+        u32[] prev = u32[nb];
+        bool[] visited = bool[nb];
+        u32[] qNodes = u32[(bytes) qCap];
+        f32[] qDists = f32[(bytes) qCap];
+        u32[] qSize = u32[1];
+        u32[] popNode = u32[1];
 
         for (u32 i = 0; i < n; i++) {
             bytes ib = (bytes) i;
@@ -307,7 +306,7 @@ final class Dijkstra {
             if (outTotalDistance.len > 0) {
                 outTotalDistance[0] = dist[(bytes) goalNode];
             }
-            []u32 tempPath = Slice.alloc<u32>(1024);
+            u32[] tempPath = u32[1024];
             bytes pathLen = 0;
             u32 curr = goalNode;
             while (curr != DIJKSTRA_NONE && pathLen < 1024) {
@@ -322,16 +321,16 @@ final class Dijkstra {
             for (bytes i = 0; i < count; i++) {
                 outPath[i] = tempPath[pathLen - 1 - i];
             }
-            Slice.free(tempPath);
+            deconstruct(tempPath);
         }
 
-        Slice.free(dist);
-        Slice.free(prev);
-        Slice.free(visited);
-        Slice.free(qNodes);
-        Slice.free(qDists);
-        Slice.free(qSize);
-        Slice.free(popNode);
+        deconstruct(dist);
+        deconstruct(prev);
+        deconstruct(visited);
+        deconstruct(qNodes);
+        deconstruct(qDists);
+        deconstruct(qSize);
+        deconstruct(popNode);
         return count;
     }
 

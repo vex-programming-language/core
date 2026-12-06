@@ -1,6 +1,5 @@
 #package core.struct
 
-#import vex.lang.Slice
 
 /**
  * Binary min-heap priority queue over (i32 item, f32 priority) pairs.
@@ -17,8 +16,8 @@
  */
 class MinHeap {
     struct {
-        []i32 items,
-        []f32 priorities,
+        i32[] items,
+        f32[] priorities,
         bytes size,
         bytes capacity,
         u64 exhaustionCount,
@@ -39,8 +38,8 @@ class MinHeap {
      */
     construct(bytes capacity) {
         bytes slots = capacity + 1;
-        self.items = Slice.alloc<i32>(slots);
-        self.priorities = Slice.alloc<f32>(slots);
+        self.items = i32[slots];
+        self.priorities = f32[slots];
         self.size = 0;
         self.capacity = capacity;
         self.exhaustionCount = (u64) 0;
@@ -206,10 +205,10 @@ class MinHeap {
      * @param self heap instance
      */
     fn close(self) {
-        Slice.free(self.items);
-        Slice.free(self.priorities);
-        self.items = Slice.alloc<i32>(0);
-        self.priorities = Slice.alloc<f32>(0);
+        deconstruct(self.items);
+        deconstruct(self.priorities);
+        self.items = i32[0];
+        self.priorities = f32[0];
         self.size = 0;
         self.capacity = 0;
     }

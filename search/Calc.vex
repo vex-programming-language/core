@@ -1,6 +1,5 @@
 #package core.search
 
-#import vex.lang.Slice
 #import core.math.StrictMath
 
 /**
@@ -413,7 +412,7 @@ class Calc {
      * @param outValue 1-element slice receiving the computed f64 result
      * @return true on success, false on error
      */
-    bool eval(string expr, []f64 outValue) {
+    bool eval(string expr, f64[] outValue) {
         if (expr == null || outValue.len == 0) {
             return false;
         }
@@ -439,16 +438,16 @@ class Calc {
      * @param outValue 1-element slice receiving the computed f32 result
      * @return true on success, false on error
      */
-    bool evalFloat(string expr, []f32 outValue) {
+    bool evalFloat(string expr, f32[] outValue) {
         if (outValue.len == 0) {
             return false;
         }
-        []f64 buf = Slice.alloc<f64>(1);
+        f64[] buf = f64[1];
         bool ok = Calc.eval(expr, buf);
         if (ok) {
             outValue[0] = (f32) buf[0];
         }
-        Slice.free(buf);
+        deconstruct(buf);
         return ok;
     }
 
@@ -460,12 +459,12 @@ class Calc {
      * @return computed value or fallback
      */
     f64 evalWithFallback(string expr, f64 fallback) {
-        []f64 buf = Slice.alloc<f64>(1);
+        f64[] buf = f64[1];
         f64 result = fallback;
         if (Calc.eval(expr, buf)) {
             result = buf[0];
         }
-        Slice.free(buf);
+        deconstruct(buf);
         return result;
     }
 }

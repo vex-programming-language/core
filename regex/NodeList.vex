@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 
 /**
  * Flat, index-addressed AST node array for regex parsing and compilation.
@@ -39,14 +38,14 @@ final class NodeList {
     final u8 KIND_GROUP = (u8) 12;
 
     struct {
-        []u8 kinds,
-        []u8 litBytes,
-        []u32 a,
-        []u32 b,
-        []u32 repMin,
-        []u32 repMax,
-        []u32 group,
-        []u32 clsIndex,
+        u8[] kinds,
+        u8[] litBytes,
+        u32[] a,
+        u32[] b,
+        u32[] repMin,
+        u32[] repMax,
+        u32[] group,
+        u32[] clsIndex,
         u32 count,
         u32 capacity
     }
@@ -55,14 +54,14 @@ final class NodeList {
      * Constructs an empty NodeList with zero allocated capacity.
      */
     construct() {
-        self.kinds = Slice.alloc<u8>(0);
-        self.litBytes = Slice.alloc<u8>(0);
-        self.a = Slice.alloc<u32>(0);
-        self.b = Slice.alloc<u32>(0);
-        self.repMin = Slice.alloc<u32>(0);
-        self.repMax = Slice.alloc<u32>(0);
-        self.group = Slice.alloc<u32>(0);
-        self.clsIndex = Slice.alloc<u32>(0);
+        self.kinds = u8[0];
+        self.litBytes = u8[0];
+        self.a = u32[0];
+        self.b = u32[0];
+        self.repMin = u32[0];
+        self.repMax = u32[0];
+        self.group = u32[0];
+        self.clsIndex = u32[0];
         self.count = (u32) 0;
         self.capacity = (u32) 0;
     }
@@ -74,36 +73,36 @@ final class NodeList {
      */
     fn close(self) {
         if (self.kinds.len > 0) {
-            Slice.free(self.kinds);
-            self.kinds = Slice.alloc<u8>(0);
+            deconstruct(self.kinds);
+            self.kinds = u8[0];
         }
         if (self.litBytes.len > 0) {
-            Slice.free(self.litBytes);
-            self.litBytes = Slice.alloc<u8>(0);
+            deconstruct(self.litBytes);
+            self.litBytes = u8[0];
         }
         if (self.a.len > 0) {
-            Slice.free(self.a);
-            self.a = Slice.alloc<u32>(0);
+            deconstruct(self.a);
+            self.a = u32[0];
         }
         if (self.b.len > 0) {
-            Slice.free(self.b);
-            self.b = Slice.alloc<u32>(0);
+            deconstruct(self.b);
+            self.b = u32[0];
         }
         if (self.repMin.len > 0) {
-            Slice.free(self.repMin);
-            self.repMin = Slice.alloc<u32>(0);
+            deconstruct(self.repMin);
+            self.repMin = u32[0];
         }
         if (self.repMax.len > 0) {
-            Slice.free(self.repMax);
-            self.repMax = Slice.alloc<u32>(0);
+            deconstruct(self.repMax);
+            self.repMax = u32[0];
         }
         if (self.group.len > 0) {
-            Slice.free(self.group);
-            self.group = Slice.alloc<u32>(0);
+            deconstruct(self.group);
+            self.group = u32[0];
         }
         if (self.clsIndex.len > 0) {
-            Slice.free(self.clsIndex);
-            self.clsIndex = Slice.alloc<u32>(0);
+            deconstruct(self.clsIndex);
+            self.clsIndex = u32[0];
         }
         self.count = (u32) 0;
         self.capacity = (u32) 0;
@@ -121,14 +120,14 @@ final class NodeList {
         }
         u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : NodeList.SEED_CAPACITY;
         bytes ncap = (bytes) next;
-        []u8 nkinds = Slice.alloc<u8>(ncap);
-        []u8 nlit = Slice.alloc<u8>(ncap);
-        []u32 na = Slice.alloc<u32>(ncap);
-        []u32 nb = Slice.alloc<u32>(ncap);
-        []u32 nmin = Slice.alloc<u32>(ncap);
-        []u32 nmax = Slice.alloc<u32>(ncap);
-        []u32 ngrp = Slice.alloc<u32>(ncap);
-        []u32 ncls = Slice.alloc<u32>(ncap);
+        u8[] nkinds = u8[ncap];
+        u8[] nlit = u8[ncap];
+        u32[] na = u32[ncap];
+        u32[] nb = u32[ncap];
+        u32[] nmin = u32[ncap];
+        u32[] nmax = u32[ncap];
+        u32[] ngrp = u32[ncap];
+        u32[] ncls = u32[ncap];
         for (u32 i = 0; i < self.count; i++) {
             bytes idx = (bytes) i;
             nkinds[idx] = self.kinds[idx];
@@ -141,28 +140,28 @@ final class NodeList {
             ncls[idx] = self.clsIndex[idx];
         }
         if (self.kinds.len > 0) {
-            Slice.free(self.kinds);
+            deconstruct(self.kinds);
         }
         if (self.litBytes.len > 0) {
-            Slice.free(self.litBytes);
+            deconstruct(self.litBytes);
         }
         if (self.a.len > 0) {
-            Slice.free(self.a);
+            deconstruct(self.a);
         }
         if (self.b.len > 0) {
-            Slice.free(self.b);
+            deconstruct(self.b);
         }
         if (self.repMin.len > 0) {
-            Slice.free(self.repMin);
+            deconstruct(self.repMin);
         }
         if (self.repMax.len > 0) {
-            Slice.free(self.repMax);
+            deconstruct(self.repMax);
         }
         if (self.group.len > 0) {
-            Slice.free(self.group);
+            deconstruct(self.group);
         }
         if (self.clsIndex.len > 0) {
-            Slice.free(self.clsIndex);
+            deconstruct(self.clsIndex);
         }
         self.kinds = nkinds;
         self.litBytes = nlit;

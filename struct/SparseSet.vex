@@ -1,6 +1,5 @@
 #package core.struct
 
-#import vex.lang.Slice
 
 /**
  * ECS sparse set mapping sparse entity IDs to a tightly packed dense index.
@@ -24,9 +23,9 @@ class SparseSet {
         bytes maxEntities,
         bytes count,
         bytes stride,
-        []i32 dense,
-        []i32 sparse,
-        []u8 data,
+        i32[] dense,
+        i32[] sparse,
+        u8[] data,
         u64 exhaustionCount,
         bool exhaustionReported
     }
@@ -53,15 +52,15 @@ class SparseSet {
         self.maxEntities = maxEntities;
         self.count = 0;
         self.stride = stride;
-        self.dense = Slice.alloc<i32>(capacity);
-        self.sparse = Slice.alloc<i32>(maxEntities);
+        self.dense = i32[capacity];
+        self.sparse = i32[maxEntities];
         for (bytes i = 0; i < maxEntities; i++) {
             self.sparse[i] = -1;
         }
         if (stride > 0) {
-            self.data = Slice.alloc<u8>(capacity * stride);
+            self.data = u8[capacity * stride];
         } else {
-            self.data = Slice.alloc<u8>(0);
+            self.data = u8[0];
         }
         self.exhaustionCount = (u64) 0;
         self.exhaustionReported = false;
@@ -167,13 +166,13 @@ class SparseSet {
      * @param entityId entity identifier
      * @return component slot slice of length stride, or empty slice
      */
-    []u8 addSlot(self, i32 entityId) {
+    u8[] addSlot(self, i32 entityId) {
         if (!SparseSet.add(self, entityId) || self.stride == 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         bytes denseIndex = (bytes) self.sparse[(bytes) entityId];
         bytes start = denseIndex * self.stride;
-        return self.data[start .. start + self.stride];
+        return self.data[start, start + self.stride];
     }
 
     /**
@@ -214,16 +213,16 @@ class SparseSet {
      * @param entityId entity identifier
      * @return component slot slice of length stride, or empty slice
      */
-    []u8 getSlot(self, i32 entityId) {
+    u8[] getSlot(self, i32 entityId) {
         if (entityId < 0 || (bytes) entityId >= self.maxEntities || self.stride == 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         i32 denseIndex = self.sparse[(bytes) entityId];
         if (denseIndex == -1) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         bytes start = (bytes) denseIndex * self.stride;
-        return self.data[start .. start + self.stride];
+        return self.data[start, start + self.stride];
     }
 
     /**
@@ -234,11 +233,11 @@ class SparseSet {
      * @param dest     destination byte slice of length >= stride
      * @return true if entityId was present and dest had sufficient length
      */
-    bool get(self, i32 entityId, []u8 dest) {
+    bool get(self, i32 entityId, u8[] dest) {
         if (self.stride == 0 || dest.len < self.stride) {
             return false;
         }
-        []u8 slot = SparseSet.getSlot(self, entityId);
+        u8[] slot = SparseSet.getSlot(self, entityId);
         if (slot.len < self.stride) {
             return false;
         }
@@ -256,11 +255,11 @@ class SparseSet {
      * @param src      source byte slice of length >= stride
      * @return true if stored
      */
-    bool set(self, i32 entityId, []u8 src) {
+    bool set(self, i32 entityId, u8[] src) {
         if (self.stride == 0 || src.len < self.stride) {
             return false;
         }
-        []u8 slot = SparseSet.addSlot(self, entityId);
+        u8[] slot = SparseSet.addSlot(self, entityId);
         if (slot.len < self.stride) {
             return false;
         }
@@ -276,8 +275,8 @@ class SparseSet {
      * @param self sparse set instance
      * @return slice of live entity IDs
      */
-    []i32 denseEntities(self) {
-        return self.dense[0..self.count];
+    i32[] denseEntities(self) {
+        return self.dense[0, self.count];
     }
 
     /**
@@ -286,8 +285,8 @@ class SparseSet {
      * @param self sparse set instance
      * @return slice of live component bytes
      */
-    []u8 denseData(self) {
-        return self.data[0 .. self.count * self.stride];
+    u8[] denseData(self) {
+        return self.data[0, self.count * self.stride];
     }
 
     /**
@@ -296,12 +295,12 @@ class SparseSet {
      * @param self sparse set instance
      */
     fn close(self) {
-        Slice.free(self.dense);
-        Slice.free(self.sparse);
-        Slice.free(self.data);
-        self.dense = Slice.alloc<i32>(0);
-        self.sparse = Slice.alloc<i32>(0);
-        self.data = Slice.alloc<u8>(0);
+        deconstruct(self.dense);
+        deconstruct(self.sparse);
+        deconstruct(self.data);
+        self.dense = i32[0];
+        self.sparse = i32[0];
+        self.data = u8[0];
         self.count = 0;
         self.capacity = 0;
         self.maxEntities = 0;

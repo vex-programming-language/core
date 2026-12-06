@@ -1,6 +1,5 @@
 #package core.reflection
 
-#import vex.lang.Slice
 #import core.lang.Str
 #import core.oop.VexspokeType
 #import core.reflection.MetaMethod
@@ -30,7 +29,7 @@ final class MetaClass {
         any fn(any) ctor,
         MetaStruct layout,
         bool hasLayout,
-        []MetaMethod methods,
+        MetaMethod[] methods,
         u32 methodCount,
         u32 methodCapacity
     }
@@ -43,7 +42,7 @@ final class MetaClass {
         self.ctor = null;
         self.layout = MetaStruct();
         self.hasLayout = false;
-        self.methods = Slice.alloc<MetaMethod>(0);
+        self.methods = MetaMethod[0];
         self.methodCount = (u32) 0;
         self.methodCapacity = (u32) 0;
     }
@@ -58,7 +57,7 @@ final class MetaClass {
         self.ctor = null;
         self.layout = MetaStruct();
         self.hasLayout = false;
-        self.methods = Slice.alloc<MetaMethod>(0);
+        self.methods = MetaMethod[0];
         self.methodCount = (u32) 0;
         self.methodCapacity = (u32) 0;
     }
@@ -74,7 +73,7 @@ final class MetaClass {
         self.ctor = null;
         self.layout = layout;
         self.hasLayout = true;
-        self.methods = Slice.alloc<MetaMethod>(0);
+        self.methods = MetaMethod[0];
         self.methodCount = (u32) 0;
         self.methodCapacity = (u32) 0;
     }
@@ -91,7 +90,7 @@ final class MetaClass {
         self.ctor = ctor;
         self.layout = layout;
         self.hasLayout = true;
-        self.methods = Slice.alloc<MetaMethod>(0);
+        self.methods = MetaMethod[0];
         self.methodCount = (u32) 0;
         self.methodCapacity = (u32) 0;
     }
@@ -103,8 +102,8 @@ final class MetaClass {
      */
     fn close(self) {
         if (self.methods.len > 0) {
-            Slice.free(self.methods);
-            self.methods = Slice.alloc<MetaMethod>(0);
+            deconstruct(self.methods);
+            self.methods = MetaMethod[0];
         }
         self.methodCount = (u32) 0;
         self.methodCapacity = (u32) 0;
@@ -206,12 +205,12 @@ final class MetaClass {
     u32 addMethod(self, MetaMethod method) {
         if (self.methodCount >= self.methodCapacity) {
             u32 next = (self.methodCapacity > (u32) 0) ? (self.methodCapacity * (u32) 2) : MetaClass.SEED_CAPACITY;
-            []MetaMethod grown = Slice.alloc<MetaMethod>((bytes) next);
+            MetaMethod[] grown = MetaMethod[(bytes) next];
             for (u32 i = 0; i < self.methodCount; i++) {
                 grown[(bytes) i] = self.methods[(bytes) i];
             }
             if (self.methods.len > 0) {
-                Slice.free(self.methods);
+                deconstruct(self.methods);
             }
             self.methods = grown;
             self.methodCapacity = next;

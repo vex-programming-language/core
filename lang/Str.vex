@@ -1,7 +1,6 @@
 #package core.lang
 
 #import vex.lang.Chars
-#import vex.lang.Slice
 
 /**
  * Bounded string builder that caps every write at capacity and flags truncation.
@@ -17,7 +16,7 @@
  */
 final class Str {
     struct {
-        []utf8 dest,
+        utf8[] dest,
         bytes cap,
         bytes len,
         bool truncated
@@ -29,7 +28,7 @@ final class Str {
      * @param cap total byte capacity including NUL terminator
      */
     construct(bytes cap) {
-        self.dest = Slice.alloc<utf8>(cap);
+        self.dest = utf8[cap];
         self.cap = cap;
         self.len = 0;
         self.truncated = false;
@@ -44,7 +43,7 @@ final class Str {
      * @param dest destination byte slice
      * @param cap  total byte capacity including NUL terminator
      */
-    construct([]utf8 dest, bytes cap) {
+    construct(utf8[] dest, bytes cap) {
         bytes effectiveCap = (dest.len < cap) ? dest.len : cap;
         self.dest = dest;
         self.cap = effectiveCap;
@@ -148,7 +147,7 @@ final class Str {
             Str.putc(self, (utf8) '0');
             return;
         }
-        []utf8 digits = Slice.alloc<utf8>(24);
+        utf8[] digits = utf8[24];
         bytes count = 0;
         u64 cur = v;
         while (cur > 0) {
@@ -209,7 +208,7 @@ final class Str {
         if (self.len == 0) {
             return "";
         }
-        chars out = Chars.alloc(self.len);
+        chars out = chars(self.len);
         for (bytes i = 0; i < self.len; i++) {
             out[i] = self.dest[i];
         }

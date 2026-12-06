@@ -1,6 +1,5 @@
 #package core.nio
 
-#import vex.lang.Slice
 #import vex.re.ByteBuffer
 #import vex.re.MemoryArena
 
@@ -77,10 +76,10 @@ final class VexspokeMemory {
      * @param count number of bytes to allocate
      * @return allocated byte slice
      */
-    []u8 allocBytes(self, bytes count) {
+    u8[] allocBytes(self, bytes count) {
         MemoryArena a = VexspokeMemory.arena(self);
         push_context (a) {
-            return Slice.alloc<u8>(count);
+            return u8[count];
         }
     }
 

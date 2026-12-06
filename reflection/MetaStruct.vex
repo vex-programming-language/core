@@ -1,6 +1,5 @@
 #package core.reflection
 
-#import vex.lang.Slice
 #import core.lang.Str
 #import core.oop.VexspokeType
 #import core.reflection.MetaField
@@ -24,7 +23,7 @@ final class MetaStruct {
 
     struct {
         string name,
-        []MetaField fields,
+        MetaField[] fields,
         u32 count,
         u32 capacity,
         u32 size
@@ -35,7 +34,7 @@ final class MetaStruct {
      */
     construct() {
         self.name = "";
-        self.fields = Slice.alloc<MetaField>(0);
+        self.fields = MetaField[0];
         self.count = (u32) 0;
         self.capacity = (u32) 0;
         self.size = (u32) 0;
@@ -48,7 +47,7 @@ final class MetaStruct {
      */
     construct(string name) {
         self.name = name;
-        self.fields = Slice.alloc<MetaField>(0);
+        self.fields = MetaField[0];
         self.count = (u32) 0;
         self.capacity = (u32) 0;
         self.size = (u32) 0;
@@ -61,8 +60,8 @@ final class MetaStruct {
      */
     fn close(self) {
         if (self.fields.len > 0) {
-            Slice.free(self.fields);
-            self.fields = Slice.alloc<MetaField>(0);
+            deconstruct(self.fields);
+            self.fields = MetaField[0];
         }
         self.count = (u32) 0;
         self.capacity = (u32) 0;
@@ -99,12 +98,12 @@ final class MetaStruct {
     u32 add(self, MetaField field) {
         if (self.count >= self.capacity) {
             u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : MetaStruct.SEED_CAPACITY;
-            []MetaField grown = Slice.alloc<MetaField>((bytes) next);
+            MetaField[] grown = MetaField[(bytes) next];
             for (u32 i = 0; i < self.count; i++) {
                 grown[(bytes) i] = self.fields[(bytes) i];
             }
             if (self.fields.len > 0) {
-                Slice.free(self.fields);
+                deconstruct(self.fields);
             }
             self.fields = grown;
             self.capacity = next;

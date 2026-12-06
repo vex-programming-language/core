@@ -1,6 +1,5 @@
 #package core.struct
 
-#import vex.lang.Slice
 
 /**
  * 2D circular matrix evaluated via the Pythagorean Theorem.
@@ -23,7 +22,7 @@ class CircleArray {
         bytes stride,
         bytes activeCount,
         bytes capacity,
-        []u8 data
+        u8[] data
     }
 
     /**
@@ -39,7 +38,7 @@ class CircleArray {
             self.stride = stride;
             self.activeCount = 0;
             self.capacity = 0;
-            self.data = Slice.alloc<u8>(0);
+            self.data = u8[0];
         } else {
             i32 diameter = 2 * radius + 1;
             bytes totalCells = (bytes) diameter * (bytes) diameter;
@@ -47,7 +46,7 @@ class CircleArray {
             self.diameter = diameter;
             self.stride = stride;
             self.capacity = totalCells;
-            self.data = Slice.alloc<u8>(totalCells * stride);
+            self.data = u8[totalCells * stride];
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
@@ -181,13 +180,13 @@ class CircleArray {
      * @param gridY y coordinate in [0, diameter - 1]
      * @return slice of length stride, or empty slice
      */
-    []u8 slotGrid(self, i32 gridX, i32 gridY) {
+    u8[] slotGrid(self, i32 gridX, i32 gridY) {
         if (!CircleArray.containsGrid(self, gridX, gridY) || self.stride == 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         bytes index = (bytes) gridY * (bytes) self.diameter + (bytes) gridX;
         bytes start = index * self.stride;
-        return self.data[start .. start + self.stride];
+        return self.data[start, start + self.stride];
     }
 
     /**
@@ -198,9 +197,9 @@ class CircleArray {
      * @param dy   y offset in [-radius, radius]
      * @return slice of length stride, or empty slice
      */
-    []u8 slotOffset(self, i32 dx, i32 dy) {
+    u8[] slotOffset(self, i32 dx, i32 dy) {
         if (self.diameter <= 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         return CircleArray.slotGrid(self, dx + self.radius, dy + self.radius);
     }
@@ -214,7 +213,7 @@ class CircleArray {
      * @param dest  destination byte slice of length >= stride
      * @return true if valid and copied
      */
-    bool getGrid(self, i32 gridX, i32 gridY, []u8 dest) {
+    bool getGrid(self, i32 gridX, i32 gridY, u8[] dest) {
         if (dest.len < self.stride || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
         }
@@ -235,7 +234,7 @@ class CircleArray {
      * @param src   source byte slice of length >= stride
      * @return true if valid and stored
      */
-    bool setGrid(self, i32 gridX, i32 gridY, []u8 src) {
+    bool setGrid(self, i32 gridX, i32 gridY, u8[] src) {
         if (src.len < self.stride || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
         }
@@ -256,7 +255,7 @@ class CircleArray {
      * @param dest destination byte slice of length >= stride
      * @return true if valid and copied
      */
-    bool getOffset(self, i32 dx, i32 dy, []u8 dest) {
+    bool getOffset(self, i32 dx, i32 dy, u8[] dest) {
         if (self.diameter <= 0) {
             return false;
         }
@@ -272,7 +271,7 @@ class CircleArray {
      * @param src  source byte slice of length >= stride
      * @return true if valid and stored
      */
-    bool setOffset(self, i32 dx, i32 dy, []u8 src) {
+    bool setOffset(self, i32 dx, i32 dy, u8[] src) {
         if (self.diameter <= 0) {
             return false;
         }
@@ -313,8 +312,8 @@ class CircleArray {
      * @param self CircleArray instance
      */
     fn close(self) {
-        Slice.free(self.data);
-        self.data = Slice.alloc<u8>(0);
+        deconstruct(self.data);
+        self.data = u8[0];
         self.radius = 0;
         self.diameter = 0;
         self.activeCount = 0;

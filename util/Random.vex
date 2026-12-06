@@ -283,7 +283,7 @@ class Random {
      * @param totalWeight       sum of all weights in the pool
      * @return selected zero-based index
      */
-    bytes samplePool(self, []u32 cumulativeWeights, u32 totalWeight) {
+    bytes samplePool(self, u32[] cumulativeWeights, u32 totalWeight) {
         bytes count = cumulativeWeights.len;
         if (count == 0) {
             return 0;

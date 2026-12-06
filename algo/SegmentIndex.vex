@@ -1,6 +1,5 @@
 #package core.algo
 
-#import vex.lang.Slice
 #import vex.re.Hash
 
 /**
@@ -47,24 +46,24 @@ final class SegmentIndex {
         bool active,
         u32 entryCount,
         u32 entryCapacity,
-        []u8 entryNames,
-        []u32 entryNameLens,
-        []any entryPayloads,
-        []u32 entrySegCounts,
+        u8[] entryNames,
+        u32[] entryNameLens,
+        any[] entryPayloads,
+        u32[] entrySegCounts,
         bytes segCap,
         bytes segCount,
-        []u8 segKeys,
-        []u32 segKeyLens,
-        []u64 segHashes,
-        []u8 segStates,
-        []i32 segHead,
-        []i32 segTail,
-        []u32 segPostCount,
+        u8[] segKeys,
+        u32[] segKeyLens,
+        u64[] segHashes,
+        u8[] segStates,
+        i32[] segHead,
+        i32[] segTail,
+        u32[] segPostCount,
         u32 postCount,
         u32 postCapacity,
-        []u32 postEntry,
-        []u32 postPosition,
-        []i32 postNext
+        u32[] postEntry,
+        u32[] postPosition,
+        i32[] postNext
     }
 
     /**
@@ -78,20 +77,20 @@ final class SegmentIndex {
         self.active = true;
         self.entryCount = 0;
         self.entryCapacity = eCap;
-        self.entryNames = Slice.alloc<u8>((bytes) eCap * SEGMENT_NAME_BYTES);
-        self.entryNameLens = Slice.alloc<u32>((bytes) eCap);
-        self.entryPayloads = Slice.alloc<any>((bytes) eCap);
-        self.entrySegCounts = Slice.alloc<u32>((bytes) eCap);
+        self.entryNames = u8[(bytes) eCap * SEGMENT_NAME_BYTES];
+        self.entryNameLens = u32[(bytes) eCap];
+        self.entryPayloads = any[(bytes) eCap];
+        self.entrySegCounts = u32[(bytes) eCap];
 
         self.segCap = sCap;
         self.segCount = 0;
-        self.segKeys = Slice.alloc<u8>(sCap * SEGMENT_NAME_BYTES);
-        self.segKeyLens = Slice.alloc<u32>(sCap);
-        self.segHashes = Slice.alloc<u64>(sCap);
-        self.segStates = Slice.alloc<u8>(sCap);
-        self.segHead = Slice.alloc<i32>(sCap);
-        self.segTail = Slice.alloc<i32>(sCap);
-        self.segPostCount = Slice.alloc<u32>(sCap);
+        self.segKeys = u8[sCap * SEGMENT_NAME_BYTES];
+        self.segKeyLens = u32[sCap];
+        self.segHashes = u64[sCap];
+        self.segStates = u8[sCap];
+        self.segHead = i32[sCap];
+        self.segTail = i32[sCap];
+        self.segPostCount = u32[sCap];
         for (bytes i = 0; i < sCap; i++) {
             self.segHead[i] = -1;
             self.segTail[i] = -1;
@@ -99,9 +98,9 @@ final class SegmentIndex {
 
         self.postCount = 0;
         self.postCapacity = pCap;
-        self.postEntry = Slice.alloc<u32>((bytes) pCap);
-        self.postPosition = Slice.alloc<u32>((bytes) pCap);
-        self.postNext = Slice.alloc<i32>((bytes) pCap);
+        self.postEntry = u32[(bytes) pCap];
+        self.postPosition = u32[(bytes) pCap];
+        self.postNext = i32[(bytes) pCap];
     }
 
     /**
@@ -110,34 +109,34 @@ final class SegmentIndex {
      * @param self index instance
      */
     fn close(self) {
-        Slice.free(self.entryNames);
-        Slice.free(self.entryNameLens);
-        Slice.free(self.entryPayloads);
-        Slice.free(self.entrySegCounts);
-        Slice.free(self.segKeys);
-        Slice.free(self.segKeyLens);
-        Slice.free(self.segHashes);
-        Slice.free(self.segStates);
-        Slice.free(self.segHead);
-        Slice.free(self.segTail);
-        Slice.free(self.segPostCount);
-        Slice.free(self.postEntry);
-        Slice.free(self.postPosition);
-        Slice.free(self.postNext);
-        self.entryNames = Slice.alloc<u8>(0);
-        self.entryNameLens = Slice.alloc<u32>(0);
-        self.entryPayloads = Slice.alloc<any>(0);
-        self.entrySegCounts = Slice.alloc<u32>(0);
-        self.segKeys = Slice.alloc<u8>(0);
-        self.segKeyLens = Slice.alloc<u32>(0);
-        self.segHashes = Slice.alloc<u64>(0);
-        self.segStates = Slice.alloc<u8>(0);
-        self.segHead = Slice.alloc<i32>(0);
-        self.segTail = Slice.alloc<i32>(0);
-        self.segPostCount = Slice.alloc<u32>(0);
-        self.postEntry = Slice.alloc<u32>(0);
-        self.postPosition = Slice.alloc<u32>(0);
-        self.postNext = Slice.alloc<i32>(0);
+        deconstruct(self.entryNames);
+        deconstruct(self.entryNameLens);
+        deconstruct(self.entryPayloads);
+        deconstruct(self.entrySegCounts);
+        deconstruct(self.segKeys);
+        deconstruct(self.segKeyLens);
+        deconstruct(self.segHashes);
+        deconstruct(self.segStates);
+        deconstruct(self.segHead);
+        deconstruct(self.segTail);
+        deconstruct(self.segPostCount);
+        deconstruct(self.postEntry);
+        deconstruct(self.postPosition);
+        deconstruct(self.postNext);
+        self.entryNames = u8[0];
+        self.entryNameLens = u32[0];
+        self.entryPayloads = any[0];
+        self.entrySegCounts = u32[0];
+        self.segKeys = u8[0];
+        self.segKeyLens = u32[0];
+        self.segHashes = u64[0];
+        self.segStates = u8[0];
+        self.segHead = i32[0];
+        self.segTail = i32[0];
+        self.segPostCount = u32[0];
+        self.postEntry = u32[0];
+        self.postPosition = u32[0];
+        self.postNext = i32[0];
         self.active = false;
         self.entryCount = 0;
         self.entryCapacity = 0;
@@ -210,7 +209,7 @@ final class SegmentIndex {
      * @param cap   capacity of out in bytes
      * @return segment length, or -1 on invalid input or insufficient capacity
      */
-    i32 segment(string path, bytes index, []u8 out, bytes cap) {
+    i32 segment(string path, bytes index, u8[] out, bytes cap) {
         if (cap == 0 || out.len < cap) {
             return -1;
         }
@@ -251,7 +250,7 @@ final class SegmentIndex {
      * @param outBuf destination byte slice (len >= 24)
      * @return folded length (> 0), or 0 if invalid or longer than 23 bytes
      */
-    private bytes foldName(string path, []u8 outBuf) {
+    private bytes foldName(string path, u8[] outBuf) {
         bytes n = path.len;
         if (n == 0 || n > SEGMENT_NAME_MAX) {
             return 0;
@@ -278,7 +277,7 @@ final class SegmentIndex {
      * @param len    byte length
      * @return 64-bit hash
      */
-    private u64 hashSliceRange([]u8 buf, bytes offset, bytes len) {
+    private u64 hashSliceRange(u8[] buf, bytes offset, bytes len) {
         u64 h = 0xCBF29CE484222325;
         u64 prime = 0x100000001B3;
         for (bytes i = 0; i < len; i++) {
@@ -299,7 +298,7 @@ final class SegmentIndex {
      * @param bLen length in b
      * @return true if lengths and bytes match
      */
-    private bool bytesEqual([]u8 a, bytes aOff, bytes aLen, []u8 b, bytes bOff, bytes bLen) {
+    private bool bytesEqual(u8[] a, bytes aOff, bytes aLen, u8[] b, bytes bOff, bytes bLen) {
         if (aLen != bLen) {
             return false;
         }
@@ -322,7 +321,7 @@ final class SegmentIndex {
      * @param bLen length in b
      * @return negative if a < b, 0 if equal, positive if a > b
      */
-    private i32 bytesCompare([]u8 a, bytes aOff, bytes aLen, []u8 b, bytes bOff, bytes bLen) {
+    private i32 bytesCompare(u8[] a, bytes aOff, bytes aLen, u8[] b, bytes bOff, bytes bLen) {
         bytes minLen = (aLen < bLen) ? aLen : bLen;
         for (bytes i = 0; i < minLen; i++) {
             u8 ca = a[aOff + i];
@@ -348,10 +347,10 @@ final class SegmentIndex {
     private fn growEntries(self) {
         u32 newCap = (self.entryCapacity == 0) ? 16 : self.entryCapacity * 2;
         bytes nCap = (bytes) newCap;
-        []u8 nextNames = Slice.alloc<u8>(nCap * SEGMENT_NAME_BYTES);
-        []u32 nextLens = Slice.alloc<u32>(nCap);
-        []any nextPayloads = Slice.alloc<any>(nCap);
-        []u32 nextSegs = Slice.alloc<u32>(nCap);
+        u8[] nextNames = u8[nCap * SEGMENT_NAME_BYTES];
+        u32[] nextLens = u32[nCap];
+        any[] nextPayloads = any[nCap];
+        u32[] nextSegs = u32[nCap];
 
         bytes copyNameBytes = (bytes) self.entryCount * SEGMENT_NAME_BYTES;
         for (bytes i = 0; i < copyNameBytes; i++) {
@@ -363,10 +362,10 @@ final class SegmentIndex {
             nextPayloads[idx] = self.entryPayloads[idx];
             nextSegs[idx] = self.entrySegCounts[idx];
         }
-        Slice.free(self.entryNames);
-        Slice.free(self.entryNameLens);
-        Slice.free(self.entryPayloads);
-        Slice.free(self.entrySegCounts);
+        deconstruct(self.entryNames);
+        deconstruct(self.entryNameLens);
+        deconstruct(self.entryPayloads);
+        deconstruct(self.entrySegCounts);
         self.entryNames = nextNames;
         self.entryNameLens = nextLens;
         self.entryPayloads = nextPayloads;
@@ -382,18 +381,18 @@ final class SegmentIndex {
     private fn growPostings(self) {
         u32 newCap = (self.postCapacity == 0) ? 32 : self.postCapacity * 2;
         bytes nCap = (bytes) newCap;
-        []u32 nextEntry = Slice.alloc<u32>(nCap);
-        []u32 nextPos = Slice.alloc<u32>(nCap);
-        []i32 nextNext = Slice.alloc<i32>(nCap);
+        u32[] nextEntry = u32[nCap];
+        u32[] nextPos = u32[nCap];
+        i32[] nextNext = i32[nCap];
         for (u32 i = 0; i < self.postCount; i++) {
             bytes idx = (bytes) i;
             nextEntry[idx] = self.postEntry[idx];
             nextPos[idx] = self.postPosition[idx];
             nextNext[idx] = self.postNext[idx];
         }
-        Slice.free(self.postEntry);
-        Slice.free(self.postPosition);
-        Slice.free(self.postNext);
+        deconstruct(self.postEntry);
+        deconstruct(self.postPosition);
+        deconstruct(self.postNext);
         self.postEntry = nextEntry;
         self.postPosition = nextPos;
         self.postNext = nextNext;
@@ -408,22 +407,22 @@ final class SegmentIndex {
      */
     private fn rehashSegments(self, bytes newCap) {
         bytes oldCap = self.segCap;
-        []u8 oldKeys = self.segKeys;
-        []u32 oldKeyLens = self.segKeyLens;
-        []u64 oldHashes = self.segHashes;
-        []u8 oldStates = self.segStates;
-        []i32 oldHead = self.segHead;
-        []i32 oldTail = self.segTail;
-        []u32 oldPostCount = self.segPostCount;
+        u8[] oldKeys = self.segKeys;
+        u32[] oldKeyLens = self.segKeyLens;
+        u64[] oldHashes = self.segHashes;
+        u8[] oldStates = self.segStates;
+        i32[] oldHead = self.segHead;
+        i32[] oldTail = self.segTail;
+        u32[] oldPostCount = self.segPostCount;
 
         self.segCap = newCap;
-        self.segKeys = Slice.alloc<u8>(newCap * SEGMENT_NAME_BYTES);
-        self.segKeyLens = Slice.alloc<u32>(newCap);
-        self.segHashes = Slice.alloc<u64>(newCap);
-        self.segStates = Slice.alloc<u8>(newCap);
-        self.segHead = Slice.alloc<i32>(newCap);
-        self.segTail = Slice.alloc<i32>(newCap);
-        self.segPostCount = Slice.alloc<u32>(newCap);
+        self.segKeys = u8[newCap * SEGMENT_NAME_BYTES];
+        self.segKeyLens = u32[newCap];
+        self.segHashes = u64[newCap];
+        self.segStates = u8[newCap];
+        self.segHead = i32[newCap];
+        self.segTail = i32[newCap];
+        self.segPostCount = u32[newCap];
         for (bytes i = 0; i < newCap; i++) {
             self.segHead[i] = -1;
             self.segTail[i] = -1;
@@ -452,13 +451,13 @@ final class SegmentIndex {
             }
         }
 
-        Slice.free(oldKeys);
-        Slice.free(oldKeyLens);
-        Slice.free(oldHashes);
-        Slice.free(oldStates);
-        Slice.free(oldHead);
-        Slice.free(oldTail);
-        Slice.free(oldPostCount);
+        deconstruct(oldKeys);
+        deconstruct(oldKeyLens);
+        deconstruct(oldHashes);
+        deconstruct(oldStates);
+        deconstruct(oldHead);
+        deconstruct(oldTail);
+        deconstruct(oldPostCount);
     }
 
     /**
@@ -470,7 +469,7 @@ final class SegmentIndex {
      * @param segLen segment byte length
      * @return slot index in [0, segCap), or segCap if absent
      */
-    private bytes findSegmentSlot(self, []u8 segBuf, bytes segOff, bytes segLen) {
+    private bytes findSegmentSlot(self, u8[] segBuf, bytes segOff, bytes segLen) {
         u64 h = SegmentIndex.hashSliceRange(segBuf, segOff, segLen);
         bytes mask = self.segCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
@@ -498,7 +497,7 @@ final class SegmentIndex {
      * @param segOff   offset in segBuf
      * @param segLen   segment byte length
      */
-    private fn postSegment(self, u32 entry, u32 position, []u8 segBuf, bytes segOff, bytes segLen) {
+    private fn postSegment(self, u32 entry, u32 position, u8[] segBuf, bytes segOff, bytes segLen) {
         if ((self.segCount + 1) * 10 >= self.segCap * 7) {
             SegmentIndex.rehashSegments(self, self.segCap * 2);
         }
@@ -560,38 +559,36 @@ final class SegmentIndex {
         if (!self.active) {
             return SEGMENT_ENTRY_NONE;
         }
-        []u8 folded = Slice.alloc<u8>(SEGMENT_NAME_BYTES);
+        u8[] folded = u8[SEGMENT_NAME_BYTES];
         bytes nLen = SegmentIndex.foldName(name, folded);
-        if (nLen == 0) {
-            Slice.free(folded);
-            return SEGMENT_ENTRY_NONE;
-        }
-
-        if (self.entryCount >= self.entryCapacity) {
-            SegmentIndex.growEntries(self);
-        }
-        u32 entry = self.entryCount;
-        self.entryCount = entry + 1;
-        bytes eb = (bytes) entry;
-        bytes nameOff = eb * SEGMENT_NAME_BYTES;
-        for (bytes i = 0; i < nLen; i++) {
-            self.entryNames[nameOff + i] = folded[i];
-        }
-        self.entryNameLens[eb] = (u32) nLen;
-        self.entryPayloads[eb] = payload;
-
-        u32 position = 0;
-        bytes start = 0;
-        for (bytes i = 0; i <= nLen; i++) {
-            if (i == nLen || folded[i] == 46) {
-                bytes segLen = i - start;
-                SegmentIndex.postSegment(self, entry, position, folded, start, segLen);
-                position++;
-                start = i + 1;
+        u32 entry = SEGMENT_ENTRY_NONE;
+        if (nLen > 0) {
+            if (self.entryCount >= self.entryCapacity) {
+                SegmentIndex.growEntries(self);
             }
+            entry = self.entryCount;
+            self.entryCount = entry + 1;
+            bytes eb = (bytes) entry;
+            bytes nameOff = eb * SEGMENT_NAME_BYTES;
+            for (bytes i = 0; i < nLen; i++) {
+                self.entryNames[nameOff + i] = folded[i];
+            }
+            self.entryNameLens[eb] = (u32) nLen;
+            self.entryPayloads[eb] = payload;
+
+            u32 position = 0;
+            bytes start = 0;
+            for (bytes i = 0; i <= nLen; i++) {
+                if (i == nLen || folded[i] == 46) {
+                    bytes segLen = i - start;
+                    SegmentIndex.postSegment(self, entry, position, folded, start, segLen);
+                    position++;
+                    start = i + 1;
+                }
+            }
+            self.entrySegCounts[eb] = position;
         }
-        self.entrySegCounts[eb] = position;
-        Slice.free(folded);
+        deconstruct(folded);
         return entry;
     }
 
@@ -604,7 +601,7 @@ final class SegmentIndex {
      * @param position target segment position
      * @return true if (entry, position) is present
      */
-    private bool findPosting([]u64 list, bytes count, u32 entry, u32 position) {
+    private bool findPosting(u64[] list, bytes count, u32 entry, u32 position) {
         bytes lo = 0;
         bytes hi = count;
         while (lo < hi) {
@@ -683,12 +680,12 @@ final class SegmentIndex {
      */
     private fn insertMatch(
         self,
-        []any outPayloads,
-        []u32 outEntries,
-        []u32 outStarts,
-        []u32 outTiers,
+        any[] outPayloads,
+        u32[] outEntries,
+        u32[] outStarts,
+        u32[] outTiers,
         bytes cap,
-        []bytes kept,
+        bytes[] kept,
         any payload,
         u32 entry,
         u32 start,
@@ -751,12 +748,12 @@ final class SegmentIndex {
     bytes query(
         self,
         string queryStr,
-        []any outPayloads,
-        []u32 outEntries,
-        []u32 outStarts,
-        []u32 outTiers,
+        any[] outPayloads,
+        u32[] outEntries,
+        u32[] outStarts,
+        u32[] outTiers,
         bytes cap,
-        []bool outTruncated
+        bool[] outTruncated
     ) {
         if (outTruncated.len > 0) {
             outTruncated[0] = false;
@@ -764,47 +761,41 @@ final class SegmentIndex {
         if (!self.active || cap == 0) {
             return 0;
         }
-        []u8 folded = Slice.alloc<u8>(SEGMENT_NAME_BYTES);
+        u8[] folded = u8[SEGMENT_NAME_BYTES];
         bytes qLen = SegmentIndex.foldName(queryStr, folded);
-        if (qLen == 0) {
-            Slice.free(folded);
-            return 0;
-        }
-
-        []bytes segSlots = Slice.alloc<bytes>(SEGMENT_QUERY_SEGMENTS_MAX);
+        bytes[] segSlots = bytes[SEGMENT_QUERY_SEGMENTS_MAX];
         bytes qn = 0;
-        bytes start = 0;
-        bool missing = false;
+        bool missing = (qLen == 0);
         bytes rarest = 0;
-        for (bytes i = 0; i <= qLen; i++) {
-            if (i == qLen || folded[i] == 46) {
-                if (qn >= SEGMENT_QUERY_SEGMENTS_MAX) {
-                    missing = true;
-                    break;
+        if (!missing) {
+            bytes start = 0;
+            for (bytes i = 0; i <= qLen; i++) {
+                if (i == qLen || folded[i] == 46) {
+                    if (qn >= SEGMENT_QUERY_SEGMENTS_MAX) {
+                        missing = true;
+                        break;
+                    }
+                    bytes slot = SegmentIndex.findSegmentSlot(self, folded, start, i - start);
+                    if (slot >= self.segCap) {
+                        missing = true;
+                        break;
+                    }
+                    segSlots[qn] = slot;
+                    if (self.segPostCount[slot] < self.segPostCount[segSlots[rarest]]) {
+                        rarest = qn;
+                    }
+                    qn++;
+                    start = i + 1;
                 }
-                bytes slot = SegmentIndex.findSegmentSlot(self, folded, start, i - start);
-                if (slot >= self.segCap) {
-                    missing = true;
-                    break;
-                }
-                segSlots[qn] = slot;
-                if (self.segPostCount[slot] < self.segPostCount[segSlots[rarest]]) {
-                    rarest = qn;
-                }
-                qn++;
-                start = i + 1;
             }
         }
-        Slice.free(folded);
+        deconstruct(folded);
 
-        if (missing || qn == 0) {
-            Slice.free(segSlots);
-            return 0;
-        }
-
-        bytes totalPostings = 0;
-        []bytes matOffsets = Slice.alloc<bytes>(qn);
-        []bytes matCounts = Slice.alloc<bytes>(qn);
+        bytes total = 0;
+        if (!missing && qn > 0) {
+            bytes totalPostings = 0;
+        bytes[] matOffsets = bytes[qn];
+        bytes[] matCounts = bytes[qn];
         for (bytes k = 0; k < qn; k++) {
             matOffsets[k] = totalPostings;
             bytes cnt = (bytes) self.segPostCount[segSlots[k]];
@@ -812,7 +803,7 @@ final class SegmentIndex {
             totalPostings += cnt;
         }
 
-        []u64 matBuf = Slice.alloc<u64>(totalPostings);
+        u64[] matBuf = u64[totalPostings];
         for (bytes k = 0; k < qn; k++) {
             bytes off = matOffsets[k];
             i32 p = self.segHead[segSlots[k]];
@@ -825,14 +816,13 @@ final class SegmentIndex {
             }
         }
 
-        []u64 singleBuf = Slice.alloc<u64>(matCounts[rarest]);
+        u64[] singleBuf = u64[matCounts[rarest]];
         for (bytes i = 0; i < matCounts[rarest]; i++) {
             singleBuf[i] = matBuf[matOffsets[rarest] + i];
         }
 
-        []bytes kept = Slice.alloc<bytes>(1);
+        bytes[] kept = bytes[1];
         kept[0] = 0;
-        bytes total = 0;
         bytes rarestCount = matCounts[rarest];
         for (bytes i = 0; i < rarestCount; i++) {
             u64 packed = singleBuf[i];
@@ -900,12 +890,13 @@ final class SegmentIndex {
             outTruncated[0] = total > kept[0];
         }
 
-        Slice.free(segSlots);
-        Slice.free(matOffsets);
-        Slice.free(matCounts);
-        Slice.free(matBuf);
-        Slice.free(singleBuf);
-        Slice.free(kept);
+            deconstruct(matOffsets);
+            deconstruct(matCounts);
+            deconstruct(matBuf);
+            deconstruct(singleBuf);
+            deconstruct(kept);
+        }
+        deconstruct(segSlots);
         return total;
     }
 

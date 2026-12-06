@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 #import core.regex.CharClass
 #import core.regex.RegexProgram
 #import core.regex.Span
@@ -39,24 +38,24 @@
 final class RegexVm {
     struct {
         RegexProgram program,
-        []u32 clistPc,
-        []u32 clistCap,
-        []u32 clistSeen,
+        u32[] clistPc,
+        u32[] clistCap,
+        u32[] clistSeen,
         u32 clistCount,
         u32 clistCapBase,
-        []u32 nlistPc,
-        []u32 nlistCap,
-        []u32 nlistSeen,
+        u32[] nlistPc,
+        u32[] nlistCap,
+        u32[] nlistSeen,
         u32 nlistCount,
         u32 nlistCapBase,
-        []u32 stackPc,
-        []u32 stackSlot,
-        []bytes stackValue,
-        []u8 stackRestore,
-        []bytes caps,
-        []bytes work,
-        []bytes seed,
-        []bytes best,
+        u32[] stackPc,
+        u32[] stackSlot,
+        bytes[] stackValue,
+        u8[] stackRestore,
+        bytes[] caps,
+        bytes[] work,
+        bytes[] seed,
+        bytes[] best,
         u32 capStride,
         u32 capRowCount,
         u32 stackCapacity,
@@ -77,20 +76,20 @@ final class RegexVm {
         self.nlistCapBase = (u32) 0;
         u32 n = RegexProgram.count(program);
         if (n == (u32) 0) {
-            self.clistPc = Slice.alloc<u32>(0);
-            self.clistCap = Slice.alloc<u32>(0);
-            self.clistSeen = Slice.alloc<u32>(0);
-            self.nlistPc = Slice.alloc<u32>(0);
-            self.nlistCap = Slice.alloc<u32>(0);
-            self.nlistSeen = Slice.alloc<u32>(0);
-            self.stackPc = Slice.alloc<u32>(0);
-            self.stackSlot = Slice.alloc<u32>(0);
-            self.stackValue = Slice.alloc<bytes>(0);
-            self.stackRestore = Slice.alloc<u8>(0);
-            self.caps = Slice.alloc<bytes>(0);
-            self.work = Slice.alloc<bytes>(0);
-            self.seed = Slice.alloc<bytes>(0);
-            self.best = Slice.alloc<bytes>(0);
+            self.clistPc = u32[0];
+            self.clistCap = u32[0];
+            self.clistSeen = u32[0];
+            self.nlistPc = u32[0];
+            self.nlistCap = u32[0];
+            self.nlistSeen = u32[0];
+            self.stackPc = u32[0];
+            self.stackSlot = u32[0];
+            self.stackValue = bytes[0];
+            self.stackRestore = u8[0];
+            self.caps = bytes[0];
+            self.work = bytes[0];
+            self.seed = bytes[0];
+            self.best = bytes[0];
             self.capStride = (u32) 0;
             self.capRowCount = (u32) 0;
             self.stackCapacity = (u32) 0;
@@ -106,20 +105,20 @@ final class RegexVm {
         bytes bstride = (bytes) stride;
         bytes totalCaps = (bytes) 2 * bn * bstride;
 
-        self.clistPc = Slice.alloc<u32>(bn);
-        self.clistCap = Slice.alloc<u32>(bn);
-        self.clistSeen = Slice.alloc<u32>(bn);
-        self.nlistPc = Slice.alloc<u32>(bn);
-        self.nlistCap = Slice.alloc<u32>(bn);
-        self.nlistSeen = Slice.alloc<u32>(bn);
-        self.stackPc = Slice.alloc<u32>((bytes) stackCap);
-        self.stackSlot = Slice.alloc<u32>((bytes) stackCap);
-        self.stackValue = Slice.alloc<bytes>((bytes) stackCap);
-        self.stackRestore = Slice.alloc<u8>((bytes) stackCap);
-        self.caps = Slice.alloc<bytes>(totalCaps);
-        self.work = Slice.alloc<bytes>(bstride);
-        self.seed = Slice.alloc<bytes>(bstride);
-        self.best = Slice.alloc<bytes>(bstride);
+        self.clistPc = u32[bn];
+        self.clistCap = u32[bn];
+        self.clistSeen = u32[bn];
+        self.nlistPc = u32[bn];
+        self.nlistCap = u32[bn];
+        self.nlistSeen = u32[bn];
+        self.stackPc = u32[(bytes) stackCap];
+        self.stackSlot = u32[(bytes) stackCap];
+        self.stackValue = bytes[(bytes) stackCap];
+        self.stackRestore = u8[(bytes) stackCap];
+        self.caps = bytes[totalCaps];
+        self.work = bytes[bstride];
+        self.seed = bytes[bstride];
+        self.best = bytes[bstride];
 
         for (bytes i = 0; i < totalCaps; i++) {
             self.caps[i] = Span.UNSET;
@@ -139,60 +138,60 @@ final class RegexVm {
      */
     fn close(self) {
         if (self.clistPc.len > 0) {
-            Slice.free(self.clistPc);
-            self.clistPc = Slice.alloc<u32>(0);
+            deconstruct(self.clistPc);
+            self.clistPc = u32[0];
         }
         if (self.clistCap.len > 0) {
-            Slice.free(self.clistCap);
-            self.clistCap = Slice.alloc<u32>(0);
+            deconstruct(self.clistCap);
+            self.clistCap = u32[0];
         }
         if (self.clistSeen.len > 0) {
-            Slice.free(self.clistSeen);
-            self.clistSeen = Slice.alloc<u32>(0);
+            deconstruct(self.clistSeen);
+            self.clistSeen = u32[0];
         }
         if (self.nlistPc.len > 0) {
-            Slice.free(self.nlistPc);
-            self.nlistPc = Slice.alloc<u32>(0);
+            deconstruct(self.nlistPc);
+            self.nlistPc = u32[0];
         }
         if (self.nlistCap.len > 0) {
-            Slice.free(self.nlistCap);
-            self.nlistCap = Slice.alloc<u32>(0);
+            deconstruct(self.nlistCap);
+            self.nlistCap = u32[0];
         }
         if (self.nlistSeen.len > 0) {
-            Slice.free(self.nlistSeen);
-            self.nlistSeen = Slice.alloc<u32>(0);
+            deconstruct(self.nlistSeen);
+            self.nlistSeen = u32[0];
         }
         if (self.stackPc.len > 0) {
-            Slice.free(self.stackPc);
-            self.stackPc = Slice.alloc<u32>(0);
+            deconstruct(self.stackPc);
+            self.stackPc = u32[0];
         }
         if (self.stackSlot.len > 0) {
-            Slice.free(self.stackSlot);
-            self.stackSlot = Slice.alloc<u32>(0);
+            deconstruct(self.stackSlot);
+            self.stackSlot = u32[0];
         }
         if (self.stackValue.len > 0) {
-            Slice.free(self.stackValue);
-            self.stackValue = Slice.alloc<bytes>(0);
+            deconstruct(self.stackValue);
+            self.stackValue = bytes[0];
         }
         if (self.stackRestore.len > 0) {
-            Slice.free(self.stackRestore);
-            self.stackRestore = Slice.alloc<u8>(0);
+            deconstruct(self.stackRestore);
+            self.stackRestore = u8[0];
         }
         if (self.caps.len > 0) {
-            Slice.free(self.caps);
-            self.caps = Slice.alloc<bytes>(0);
+            deconstruct(self.caps);
+            self.caps = bytes[0];
         }
         if (self.work.len > 0) {
-            Slice.free(self.work);
-            self.work = Slice.alloc<bytes>(0);
+            deconstruct(self.work);
+            self.work = bytes[0];
         }
         if (self.seed.len > 0) {
-            Slice.free(self.seed);
-            self.seed = Slice.alloc<bytes>(0);
+            deconstruct(self.seed);
+            self.seed = bytes[0];
         }
         if (self.best.len > 0) {
-            Slice.free(self.best);
-            self.best = Slice.alloc<bytes>(0);
+            deconstruct(self.best);
+            self.best = bytes[0];
         }
         self.valid = false;
     }
@@ -220,7 +219,7 @@ final class RegexVm {
      * @param dotall  true if OP_ANY matches newline
      * @return true if the instruction consumes b
      */
-    private bool instMatches(self, []CharClass classes, u32 pc, u8 b, bool dotall) {
+    private bool instMatches(self, CharClass[] classes, u32 pc, u8 b, bool dotall) {
         u8 op = RegexProgram.opAt(self.program, pc);
         if (op == RegexProgram.OP_CHAR) {
             return b == RegexProgram.byteAt(self.program, pc);
@@ -353,15 +352,15 @@ final class RegexVm {
      * @param self RegexVm instance
      */
     private fn swapLists(self) {
-        []u32 tmpPc = self.clistPc;
+        u32[] tmpPc = self.clistPc;
         self.clistPc = self.nlistPc;
         self.nlistPc = tmpPc;
 
-        []u32 tmpCap = self.clistCap;
+        u32[] tmpCap = self.clistCap;
         self.clistCap = self.nlistCap;
         self.nlistCap = tmpCap;
 
-        []u32 tmpSeen = self.clistSeen;
+        u32[] tmpSeen = self.clistSeen;
         self.clistSeen = self.nlistSeen;
         self.nlistSeen = tmpSeen;
 
@@ -388,7 +387,7 @@ final class RegexVm {
      * @param full       true to accept only at subject end
      * @return true if a match was found
      */
-    private bool runInternal(self, []CharClass classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline, bool full) {
+    private bool runInternal(self, CharClass[] classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline, bool full) {
         if (!self.valid) {
             return false;
         }
@@ -464,7 +463,7 @@ final class RegexVm {
      * @param multiline  true if '^' and '$' match line boundaries
      * @return true if a match was found
      */
-    bool run(self, []CharClass classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline) {
+    bool run(self, CharClass[] classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline) {
         return RegexVm.runInternal(self, classes, subject, length, anchored, ignoreCase, dotall, multiline, false);
     }
 
@@ -480,7 +479,7 @@ final class RegexVm {
      * @param multiline  true if '^' and '$' match line boundaries
      * @return true if the entire subject matched
      */
-    bool runFull(self, []CharClass classes, string subject, bytes length, bool ignoreCase, bool dotall, bool multiline) {
+    bool runFull(self, CharClass[] classes, string subject, bytes length, bool ignoreCase, bool dotall, bool multiline) {
         return RegexVm.runInternal(self, classes, subject, length, true, ignoreCase, dotall, multiline, true);
     }
 

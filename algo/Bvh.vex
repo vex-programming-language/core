@@ -1,6 +1,5 @@
 #package core.algo
 
-#import vex.lang.Slice
 
 /**
  * Bounding Volume Hierarchy (BVH) for accelerated 3D ray tracing and spatial queries.
@@ -41,28 +40,28 @@ final class Bvh {
     final u32 BVH_MAX_PRIMS = 2147483646;
 
     struct {
-        []f32 nodeMinX,
-        []f32 nodeMinY,
-        []f32 nodeMinZ,
-        []f32 nodeMaxX,
-        []f32 nodeMaxY,
-        []f32 nodeMaxZ,
-        []i32 nodeLeftChild,
-        []i32 nodeRightChild,
-        []u32 nodePrimOffset,
-        []u32 nodePrimCount,
-        []bool nodeIsLeaf,
-        []u32 primIndices,
-        []u32 primId,
-        []f32 primMinX,
-        []f32 primMinY,
-        []f32 primMinZ,
-        []f32 primMaxX,
-        []f32 primMaxY,
-        []f32 primMaxZ,
-        []f32 primCentroidX,
-        []f32 primCentroidY,
-        []f32 primCentroidZ,
+        f32[] nodeMinX,
+        f32[] nodeMinY,
+        f32[] nodeMinZ,
+        f32[] nodeMaxX,
+        f32[] nodeMaxY,
+        f32[] nodeMaxZ,
+        i32[] nodeLeftChild,
+        i32[] nodeRightChild,
+        u32[] nodePrimOffset,
+        u32[] nodePrimCount,
+        bool[] nodeIsLeaf,
+        u32[] primIndices,
+        u32[] primId,
+        f32[] primMinX,
+        f32[] primMinY,
+        f32[] primMinZ,
+        f32[] primMaxX,
+        f32[] primMaxY,
+        f32[] primMaxZ,
+        f32[] primCentroidX,
+        f32[] primCentroidY,
+        f32[] primCentroidZ,
         u32 nodeCount,
         u32 nodeCapacity,
         u32 primitiveCount
@@ -72,28 +71,28 @@ final class Bvh {
      * Constructs an empty Bvh with zero capacity.
      */
     construct() {
-        self.nodeMinX = Slice.alloc<f32>(0);
-        self.nodeMinY = Slice.alloc<f32>(0);
-        self.nodeMinZ = Slice.alloc<f32>(0);
-        self.nodeMaxX = Slice.alloc<f32>(0);
-        self.nodeMaxY = Slice.alloc<f32>(0);
-        self.nodeMaxZ = Slice.alloc<f32>(0);
-        self.nodeLeftChild = Slice.alloc<i32>(0);
-        self.nodeRightChild = Slice.alloc<i32>(0);
-        self.nodePrimOffset = Slice.alloc<u32>(0);
-        self.nodePrimCount = Slice.alloc<u32>(0);
-        self.nodeIsLeaf = Slice.alloc<bool>(0);
-        self.primIndices = Slice.alloc<u32>(0);
-        self.primId = Slice.alloc<u32>(0);
-        self.primMinX = Slice.alloc<f32>(0);
-        self.primMinY = Slice.alloc<f32>(0);
-        self.primMinZ = Slice.alloc<f32>(0);
-        self.primMaxX = Slice.alloc<f32>(0);
-        self.primMaxY = Slice.alloc<f32>(0);
-        self.primMaxZ = Slice.alloc<f32>(0);
-        self.primCentroidX = Slice.alloc<f32>(0);
-        self.primCentroidY = Slice.alloc<f32>(0);
-        self.primCentroidZ = Slice.alloc<f32>(0);
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeLeftChild = i32[0];
+        self.nodeRightChild = i32[0];
+        self.nodePrimOffset = u32[0];
+        self.nodePrimCount = u32[0];
+        self.nodeIsLeaf = bool[0];
+        self.primIndices = u32[0];
+        self.primId = u32[0];
+        self.primMinX = f32[0];
+        self.primMinY = f32[0];
+        self.primMinZ = f32[0];
+        self.primMaxX = f32[0];
+        self.primMaxY = f32[0];
+        self.primMaxZ = f32[0];
+        self.primCentroidX = f32[0];
+        self.primCentroidY = f32[0];
+        self.primCentroidZ = f32[0];
         self.nodeCount = 0;
         self.nodeCapacity = 0;
         self.primitiveCount = 0;
@@ -106,28 +105,28 @@ final class Bvh {
      */
     construct(u32 primitiveCount) {
         if (primitiveCount == 0 || primitiveCount > BVH_MAX_PRIMS) {
-            self.nodeMinX = Slice.alloc<f32>(0);
-            self.nodeMinY = Slice.alloc<f32>(0);
-            self.nodeMinZ = Slice.alloc<f32>(0);
-            self.nodeMaxX = Slice.alloc<f32>(0);
-            self.nodeMaxY = Slice.alloc<f32>(0);
-            self.nodeMaxZ = Slice.alloc<f32>(0);
-            self.nodeLeftChild = Slice.alloc<i32>(0);
-            self.nodeRightChild = Slice.alloc<i32>(0);
-            self.nodePrimOffset = Slice.alloc<u32>(0);
-            self.nodePrimCount = Slice.alloc<u32>(0);
-            self.nodeIsLeaf = Slice.alloc<bool>(0);
-            self.primIndices = Slice.alloc<u32>(0);
-            self.primId = Slice.alloc<u32>(0);
-            self.primMinX = Slice.alloc<f32>(0);
-            self.primMinY = Slice.alloc<f32>(0);
-            self.primMinZ = Slice.alloc<f32>(0);
-            self.primMaxX = Slice.alloc<f32>(0);
-            self.primMaxY = Slice.alloc<f32>(0);
-            self.primMaxZ = Slice.alloc<f32>(0);
-            self.primCentroidX = Slice.alloc<f32>(0);
-            self.primCentroidY = Slice.alloc<f32>(0);
-            self.primCentroidZ = Slice.alloc<f32>(0);
+            self.nodeMinX = f32[0];
+            self.nodeMinY = f32[0];
+            self.nodeMinZ = f32[0];
+            self.nodeMaxX = f32[0];
+            self.nodeMaxY = f32[0];
+            self.nodeMaxZ = f32[0];
+            self.nodeLeftChild = i32[0];
+            self.nodeRightChild = i32[0];
+            self.nodePrimOffset = u32[0];
+            self.nodePrimCount = u32[0];
+            self.nodeIsLeaf = bool[0];
+            self.primIndices = u32[0];
+            self.primId = u32[0];
+            self.primMinX = f32[0];
+            self.primMinY = f32[0];
+            self.primMinZ = f32[0];
+            self.primMaxX = f32[0];
+            self.primMaxY = f32[0];
+            self.primMaxZ = f32[0];
+            self.primCentroidX = f32[0];
+            self.primCentroidY = f32[0];
+            self.primCentroidZ = f32[0];
             self.nodeCount = 0;
             self.nodeCapacity = 0;
             self.primitiveCount = 0;
@@ -135,28 +134,28 @@ final class Bvh {
             u32 maxNodes = (2 * primitiveCount) + 1;
             bytes nCap = (bytes) maxNodes;
             bytes pCap = (bytes) primitiveCount;
-            self.nodeMinX = Slice.alloc<f32>(nCap);
-            self.nodeMinY = Slice.alloc<f32>(nCap);
-            self.nodeMinZ = Slice.alloc<f32>(nCap);
-            self.nodeMaxX = Slice.alloc<f32>(nCap);
-            self.nodeMaxY = Slice.alloc<f32>(nCap);
-            self.nodeMaxZ = Slice.alloc<f32>(nCap);
-            self.nodeLeftChild = Slice.alloc<i32>(nCap);
-            self.nodeRightChild = Slice.alloc<i32>(nCap);
-            self.nodePrimOffset = Slice.alloc<u32>(nCap);
-            self.nodePrimCount = Slice.alloc<u32>(nCap);
-            self.nodeIsLeaf = Slice.alloc<bool>(nCap);
-            self.primIndices = Slice.alloc<u32>(pCap);
-            self.primId = Slice.alloc<u32>(pCap);
-            self.primMinX = Slice.alloc<f32>(pCap);
-            self.primMinY = Slice.alloc<f32>(pCap);
-            self.primMinZ = Slice.alloc<f32>(pCap);
-            self.primMaxX = Slice.alloc<f32>(pCap);
-            self.primMaxY = Slice.alloc<f32>(pCap);
-            self.primMaxZ = Slice.alloc<f32>(pCap);
-            self.primCentroidX = Slice.alloc<f32>(pCap);
-            self.primCentroidY = Slice.alloc<f32>(pCap);
-            self.primCentroidZ = Slice.alloc<f32>(pCap);
+            self.nodeMinX = f32[nCap];
+            self.nodeMinY = f32[nCap];
+            self.nodeMinZ = f32[nCap];
+            self.nodeMaxX = f32[nCap];
+            self.nodeMaxY = f32[nCap];
+            self.nodeMaxZ = f32[nCap];
+            self.nodeLeftChild = i32[nCap];
+            self.nodeRightChild = i32[nCap];
+            self.nodePrimOffset = u32[nCap];
+            self.nodePrimCount = u32[nCap];
+            self.nodeIsLeaf = bool[nCap];
+            self.primIndices = u32[pCap];
+            self.primId = u32[pCap];
+            self.primMinX = f32[pCap];
+            self.primMinY = f32[pCap];
+            self.primMinZ = f32[pCap];
+            self.primMaxX = f32[pCap];
+            self.primMaxY = f32[pCap];
+            self.primMaxZ = f32[pCap];
+            self.primCentroidX = f32[pCap];
+            self.primCentroidY = f32[pCap];
+            self.primCentroidZ = f32[pCap];
             self.nodeCount = 0;
             self.nodeCapacity = maxNodes;
             self.primitiveCount = primitiveCount;
@@ -172,50 +171,50 @@ final class Bvh {
      * @param self Bvh instance
      */
     fn close(self) {
-        Slice.free(self.nodeMinX);
-        Slice.free(self.nodeMinY);
-        Slice.free(self.nodeMinZ);
-        Slice.free(self.nodeMaxX);
-        Slice.free(self.nodeMaxY);
-        Slice.free(self.nodeMaxZ);
-        Slice.free(self.nodeLeftChild);
-        Slice.free(self.nodeRightChild);
-        Slice.free(self.nodePrimOffset);
-        Slice.free(self.nodePrimCount);
-        Slice.free(self.nodeIsLeaf);
-        Slice.free(self.primIndices);
-        Slice.free(self.primId);
-        Slice.free(self.primMinX);
-        Slice.free(self.primMinY);
-        Slice.free(self.primMinZ);
-        Slice.free(self.primMaxX);
-        Slice.free(self.primMaxY);
-        Slice.free(self.primMaxZ);
-        Slice.free(self.primCentroidX);
-        Slice.free(self.primCentroidY);
-        Slice.free(self.primCentroidZ);
-        self.nodeMinX = Slice.alloc<f32>(0);
-        self.nodeMinY = Slice.alloc<f32>(0);
-        self.nodeMinZ = Slice.alloc<f32>(0);
-        self.nodeMaxX = Slice.alloc<f32>(0);
-        self.nodeMaxY = Slice.alloc<f32>(0);
-        self.nodeMaxZ = Slice.alloc<f32>(0);
-        self.nodeLeftChild = Slice.alloc<i32>(0);
-        self.nodeRightChild = Slice.alloc<i32>(0);
-        self.nodePrimOffset = Slice.alloc<u32>(0);
-        self.nodePrimCount = Slice.alloc<u32>(0);
-        self.nodeIsLeaf = Slice.alloc<bool>(0);
-        self.primIndices = Slice.alloc<u32>(0);
-        self.primId = Slice.alloc<u32>(0);
-        self.primMinX = Slice.alloc<f32>(0);
-        self.primMinY = Slice.alloc<f32>(0);
-        self.primMinZ = Slice.alloc<f32>(0);
-        self.primMaxX = Slice.alloc<f32>(0);
-        self.primMaxY = Slice.alloc<f32>(0);
-        self.primMaxZ = Slice.alloc<f32>(0);
-        self.primCentroidX = Slice.alloc<f32>(0);
-        self.primCentroidY = Slice.alloc<f32>(0);
-        self.primCentroidZ = Slice.alloc<f32>(0);
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeLeftChild);
+        deconstruct(self.nodeRightChild);
+        deconstruct(self.nodePrimOffset);
+        deconstruct(self.nodePrimCount);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.primIndices);
+        deconstruct(self.primId);
+        deconstruct(self.primMinX);
+        deconstruct(self.primMinY);
+        deconstruct(self.primMinZ);
+        deconstruct(self.primMaxX);
+        deconstruct(self.primMaxY);
+        deconstruct(self.primMaxZ);
+        deconstruct(self.primCentroidX);
+        deconstruct(self.primCentroidY);
+        deconstruct(self.primCentroidZ);
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeLeftChild = i32[0];
+        self.nodeRightChild = i32[0];
+        self.nodePrimOffset = u32[0];
+        self.nodePrimCount = u32[0];
+        self.nodeIsLeaf = bool[0];
+        self.primIndices = u32[0];
+        self.primId = u32[0];
+        self.primMinX = f32[0];
+        self.primMinY = f32[0];
+        self.primMinZ = f32[0];
+        self.primMaxX = f32[0];
+        self.primMaxY = f32[0];
+        self.primMaxZ = f32[0];
+        self.primCentroidX = f32[0];
+        self.primCentroidY = f32[0];
+        self.primCentroidZ = f32[0];
         self.nodeCount = 0;
         self.nodeCapacity = 0;
         self.primitiveCount = 0;
@@ -269,7 +268,7 @@ final class Bvh {
         f32 tMin, f32 tMax,
         f32 minX, f32 minY, f32 minZ,
         f32 maxX, f32 maxY, f32 maxZ,
-        []f32 outTNear
+        f32[] outTNear
     ) {
         f32 lo = tMin;
         f32 hi = tMax;
@@ -529,9 +528,9 @@ final class Bvh {
         f32 ox, f32 oy, f32 oz,
         f32 dx, f32 dy, f32 dz,
         f32 tMin, f32 tMax,
-        []f32 outT,
-        []u32 outPrimitiveId,
-        []f32 outNormal
+        f32[] outT,
+        u32[] outPrimitiveId,
+        f32[] outNormal
     ) {
         if (self.nodeCount == 0) {
             return false;
@@ -546,8 +545,8 @@ final class Bvh {
             outNormal[2] = 1.0;
         }
 
-        []i32 stack = Slice.alloc<i32>(64);
-        []f32 tDummy = Slice.alloc<f32>(1);
+        i32[] stack = i32[64];
+        f32[] tDummy = f32[1];
         i32 stackPtr = 0;
         stack[0] = 0;
         stackPtr = 1;
@@ -600,8 +599,8 @@ final class Bvh {
             }
         }
 
-        Slice.free(stack);
-        Slice.free(tDummy);
+        deconstruct(stack);
+        deconstruct(tDummy);
 
         if (hit) {
             if (outT.len > 0) {

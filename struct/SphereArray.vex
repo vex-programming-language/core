@@ -1,6 +1,5 @@
 #package core.struct
 
-#import vex.lang.Slice
 
 /**
  * 3D spherical voxel matrix evaluated via the 3D Pythagorean Theorem.
@@ -23,7 +22,7 @@ class SphereArray {
         bytes stride,
         bytes activeCount,
         bytes capacity,
-        []u8 data
+        u8[] data
     }
 
     /**
@@ -39,7 +38,7 @@ class SphereArray {
             self.stride = stride;
             self.activeCount = 0;
             self.capacity = 0;
-            self.data = Slice.alloc<u8>(0);
+            self.data = u8[0];
         } else {
             i32 diameter = 2 * radius + 1;
             bytes d = (bytes) diameter;
@@ -48,7 +47,7 @@ class SphereArray {
             self.diameter = diameter;
             self.stride = stride;
             self.capacity = totalVoxels;
-            self.data = Slice.alloc<u8>(totalVoxels * stride);
+            self.data = u8[totalVoxels * stride];
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
@@ -211,13 +210,13 @@ class SphereArray {
      * @param gz   z coordinate in [0, diameter - 1]
      * @return slice of length stride, or empty slice
      */
-    []u8 slotGrid(self, i32 gx, i32 gy, i32 gz) {
+    u8[] slotGrid(self, i32 gx, i32 gy, i32 gz) {
         if (!SphereArray.containsGrid(self, gx, gy, gz) || self.stride == 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
         bytes start = idx * self.stride;
-        return self.data[start .. start + self.stride];
+        return self.data[start, start + self.stride];
     }
 
     /**
@@ -229,9 +228,9 @@ class SphereArray {
      * @param dz   z offset in [-radius, radius]
      * @return slice of length stride, or empty slice
      */
-    []u8 slotOffset(self, i32 dx, i32 dy, i32 dz) {
+    u8[] slotOffset(self, i32 dx, i32 dy, i32 dz) {
         if (self.diameter <= 0) {
-            return self.data[0..0];
+            return self.data[0, 0];
         }
         i32 r = self.radius;
         return SphereArray.slotGrid(self, dx + r, dy + r, dz + r);
@@ -247,7 +246,7 @@ class SphereArray {
      * @param dest destination byte slice of length >= stride
      * @return true if valid and copied
      */
-    bool getGrid(self, i32 gx, i32 gy, i32 gz, []u8 dest) {
+    bool getGrid(self, i32 gx, i32 gy, i32 gz, u8[] dest) {
         if (dest.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
         }
@@ -269,7 +268,7 @@ class SphereArray {
      * @param src  source byte slice of length >= stride
      * @return true if valid and stored
      */
-    bool setGrid(self, i32 gx, i32 gy, i32 gz, []u8 src) {
+    bool setGrid(self, i32 gx, i32 gy, i32 gz, u8[] src) {
         if (src.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
         }
@@ -291,7 +290,7 @@ class SphereArray {
      * @param dest destination byte slice of length >= stride
      * @return true if valid and copied
      */
-    bool getOffset(self, i32 dx, i32 dy, i32 dz, []u8 dest) {
+    bool getOffset(self, i32 dx, i32 dy, i32 dz, u8[] dest) {
         if (self.diameter <= 0) {
             return false;
         }
@@ -309,7 +308,7 @@ class SphereArray {
      * @param src  source byte slice of length >= stride
      * @return true if valid and stored
      */
-    bool setOffset(self, i32 dx, i32 dy, i32 dz, []u8 src) {
+    bool setOffset(self, i32 dx, i32 dy, i32 dz, u8[] src) {
         if (self.diameter <= 0) {
             return false;
         }
@@ -358,8 +357,8 @@ class SphereArray {
      * @param self SphereArray instance
      */
     fn close(self) {
-        Slice.free(self.data);
-        self.data = Slice.alloc<u8>(0);
+        deconstruct(self.data);
+        self.data = u8[0];
         self.radius = 0;
         self.diameter = 0;
         self.activeCount = 0;

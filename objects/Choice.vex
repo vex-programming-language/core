@@ -1,6 +1,5 @@
 #package core.objects
 
-#import vex.lang.Slice
 
 /**
  * Immutable deterministic choice and branch dispatcher.
@@ -14,7 +13,7 @@
  */
 class Choice {
     struct {
-        []u64 objectPtrs,
+        u64[] objectPtrs,
         fn(bytes, u64, any) dispatcher,
         bytes count
     }
@@ -26,9 +25,9 @@ class Choice {
      * @param dispatcher callback invoked when an option is triggered
      * @param count      number of options
      */
-    construct([]u64 objectPtrs, fn(bytes, u64, any) dispatcher, bytes count) {
+    construct(u64[] objectPtrs, fn(bytes, u64, any) dispatcher, bytes count) {
         bytes n = (objectPtrs.len < count) ? objectPtrs.len : count;
-        []u64 copy = Slice.alloc<u64>(n);
+        u64[] copy = u64[n];
         for (bytes i = 0; i < n; i++) {
             copy[i] = objectPtrs[i];
         }

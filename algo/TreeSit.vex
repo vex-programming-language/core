@@ -1,6 +1,5 @@
 #package core.algo
 
-#import vex.lang.Slice
 
 /**
  * Flat AST tree-sitter graph structure with pre-order, post-order, and span queries.
@@ -30,21 +29,21 @@
  */
 final class TreeSit {
     struct {
-        []u32 nodeId,
-        []u16 nodeKind,
-        []string nodeSymbolName,
-        []u32 spanStartByte,
-        []u32 spanEndByte,
-        []u32 spanStartRow,
-        []u32 spanStartCol,
-        []u32 spanEndRow,
-        []u32 spanEndCol,
-        []i32 nodeParent,
-        []i32 nodeFirstChild,
-        []i32 nodeNextSibling,
-        []i32 nodePrevSibling,
-        []u32 nodeChildCount,
-        []any nodePayload,
+        u32[] nodeId,
+        u16[] nodeKind,
+        string[] nodeSymbolName,
+        u32[] spanStartByte,
+        u32[] spanEndByte,
+        u32[] spanStartRow,
+        u32[] spanStartCol,
+        u32[] spanEndRow,
+        u32[] spanEndCol,
+        i32[] nodeParent,
+        i32[] nodeFirstChild,
+        i32[] nodeNextSibling,
+        i32[] nodePrevSibling,
+        u32[] nodeChildCount,
+        any[] nodePayload,
         u32 nodeCount,
         u32 nodeCapacity,
         i32 root
@@ -55,21 +54,21 @@ final class TreeSit {
      */
     construct() {
         bytes cap = 16;
-        self.nodeId = Slice.alloc<u32>(cap);
-        self.nodeKind = Slice.alloc<u16>(cap);
-        self.nodeSymbolName = Slice.alloc<string>(cap);
-        self.spanStartByte = Slice.alloc<u32>(cap);
-        self.spanEndByte = Slice.alloc<u32>(cap);
-        self.spanStartRow = Slice.alloc<u32>(cap);
-        self.spanStartCol = Slice.alloc<u32>(cap);
-        self.spanEndRow = Slice.alloc<u32>(cap);
-        self.spanEndCol = Slice.alloc<u32>(cap);
-        self.nodeParent = Slice.alloc<i32>(cap);
-        self.nodeFirstChild = Slice.alloc<i32>(cap);
-        self.nodeNextSibling = Slice.alloc<i32>(cap);
-        self.nodePrevSibling = Slice.alloc<i32>(cap);
-        self.nodeChildCount = Slice.alloc<u32>(cap);
-        self.nodePayload = Slice.alloc<any>(cap);
+        self.nodeId = u32[cap];
+        self.nodeKind = u16[cap];
+        self.nodeSymbolName = string[cap];
+        self.spanStartByte = u32[cap];
+        self.spanEndByte = u32[cap];
+        self.spanStartRow = u32[cap];
+        self.spanStartCol = u32[cap];
+        self.spanEndRow = u32[cap];
+        self.spanEndCol = u32[cap];
+        self.nodeParent = i32[cap];
+        self.nodeFirstChild = i32[cap];
+        self.nodeNextSibling = i32[cap];
+        self.nodePrevSibling = i32[cap];
+        self.nodeChildCount = u32[cap];
+        self.nodePayload = any[cap];
         self.nodeCount = 0;
         self.nodeCapacity = 16;
         self.root = -1;
@@ -83,21 +82,21 @@ final class TreeSit {
     construct(u32 initialCapacity) {
         u32 c = (initialCapacity < 16) ? 16 : initialCapacity;
         bytes cap = (bytes) c;
-        self.nodeId = Slice.alloc<u32>(cap);
-        self.nodeKind = Slice.alloc<u16>(cap);
-        self.nodeSymbolName = Slice.alloc<string>(cap);
-        self.spanStartByte = Slice.alloc<u32>(cap);
-        self.spanEndByte = Slice.alloc<u32>(cap);
-        self.spanStartRow = Slice.alloc<u32>(cap);
-        self.spanStartCol = Slice.alloc<u32>(cap);
-        self.spanEndRow = Slice.alloc<u32>(cap);
-        self.spanEndCol = Slice.alloc<u32>(cap);
-        self.nodeParent = Slice.alloc<i32>(cap);
-        self.nodeFirstChild = Slice.alloc<i32>(cap);
-        self.nodeNextSibling = Slice.alloc<i32>(cap);
-        self.nodePrevSibling = Slice.alloc<i32>(cap);
-        self.nodeChildCount = Slice.alloc<u32>(cap);
-        self.nodePayload = Slice.alloc<any>(cap);
+        self.nodeId = u32[cap];
+        self.nodeKind = u16[cap];
+        self.nodeSymbolName = string[cap];
+        self.spanStartByte = u32[cap];
+        self.spanEndByte = u32[cap];
+        self.spanStartRow = u32[cap];
+        self.spanStartCol = u32[cap];
+        self.spanEndRow = u32[cap];
+        self.spanEndCol = u32[cap];
+        self.nodeParent = i32[cap];
+        self.nodeFirstChild = i32[cap];
+        self.nodeNextSibling = i32[cap];
+        self.nodePrevSibling = i32[cap];
+        self.nodeChildCount = u32[cap];
+        self.nodePayload = any[cap];
         self.nodeCount = 0;
         self.nodeCapacity = c;
         self.root = -1;
@@ -109,36 +108,36 @@ final class TreeSit {
      * @param self TreeSit instance
      */
     fn close(self) {
-        Slice.free(self.nodeId);
-        Slice.free(self.nodeKind);
-        Slice.free(self.nodeSymbolName);
-        Slice.free(self.spanStartByte);
-        Slice.free(self.spanEndByte);
-        Slice.free(self.spanStartRow);
-        Slice.free(self.spanStartCol);
-        Slice.free(self.spanEndRow);
-        Slice.free(self.spanEndCol);
-        Slice.free(self.nodeParent);
-        Slice.free(self.nodeFirstChild);
-        Slice.free(self.nodeNextSibling);
-        Slice.free(self.nodePrevSibling);
-        Slice.free(self.nodeChildCount);
-        Slice.free(self.nodePayload);
-        self.nodeId = Slice.alloc<u32>(0);
-        self.nodeKind = Slice.alloc<u16>(0);
-        self.nodeSymbolName = Slice.alloc<string>(0);
-        self.spanStartByte = Slice.alloc<u32>(0);
-        self.spanEndByte = Slice.alloc<u32>(0);
-        self.spanStartRow = Slice.alloc<u32>(0);
-        self.spanStartCol = Slice.alloc<u32>(0);
-        self.spanEndRow = Slice.alloc<u32>(0);
-        self.spanEndCol = Slice.alloc<u32>(0);
-        self.nodeParent = Slice.alloc<i32>(0);
-        self.nodeFirstChild = Slice.alloc<i32>(0);
-        self.nodeNextSibling = Slice.alloc<i32>(0);
-        self.nodePrevSibling = Slice.alloc<i32>(0);
-        self.nodeChildCount = Slice.alloc<u32>(0);
-        self.nodePayload = Slice.alloc<any>(0);
+        deconstruct(self.nodeId);
+        deconstruct(self.nodeKind);
+        deconstruct(self.nodeSymbolName);
+        deconstruct(self.spanStartByte);
+        deconstruct(self.spanEndByte);
+        deconstruct(self.spanStartRow);
+        deconstruct(self.spanStartCol);
+        deconstruct(self.spanEndRow);
+        deconstruct(self.spanEndCol);
+        deconstruct(self.nodeParent);
+        deconstruct(self.nodeFirstChild);
+        deconstruct(self.nodeNextSibling);
+        deconstruct(self.nodePrevSibling);
+        deconstruct(self.nodeChildCount);
+        deconstruct(self.nodePayload);
+        self.nodeId = u32[0];
+        self.nodeKind = u16[0];
+        self.nodeSymbolName = string[0];
+        self.spanStartByte = u32[0];
+        self.spanEndByte = u32[0];
+        self.spanStartRow = u32[0];
+        self.spanStartCol = u32[0];
+        self.spanEndRow = u32[0];
+        self.spanEndCol = u32[0];
+        self.nodeParent = i32[0];
+        self.nodeFirstChild = i32[0];
+        self.nodeNextSibling = i32[0];
+        self.nodePrevSibling = i32[0];
+        self.nodeChildCount = u32[0];
+        self.nodePayload = any[0];
         self.nodeCount = 0;
         self.nodeCapacity = 0;
         self.root = -1;
@@ -152,21 +151,21 @@ final class TreeSit {
     private fn growNodes(self) {
         u32 newCap = (self.nodeCapacity == 0) ? 16 : self.nodeCapacity * 2;
         bytes nCap = (bytes) newCap;
-        []u32 nId = Slice.alloc<u32>(nCap);
-        []u16 nKind = Slice.alloc<u16>(nCap);
-        []string nSym = Slice.alloc<string>(nCap);
-        []u32 nSB = Slice.alloc<u32>(nCap);
-        []u32 nEB = Slice.alloc<u32>(nCap);
-        []u32 nSR = Slice.alloc<u32>(nCap);
-        []u32 nSC = Slice.alloc<u32>(nCap);
-        []u32 nER = Slice.alloc<u32>(nCap);
-        []u32 nEC = Slice.alloc<u32>(nCap);
-        []i32 nPar = Slice.alloc<i32>(nCap);
-        []i32 nFC = Slice.alloc<i32>(nCap);
-        []i32 nNS = Slice.alloc<i32>(nCap);
-        []i32 nPS = Slice.alloc<i32>(nCap);
-        []u32 nCC = Slice.alloc<u32>(nCap);
-        []any nPay = Slice.alloc<any>(nCap);
+        u32[] nId = u32[nCap];
+        u16[] nKind = u16[nCap];
+        string[] nSym = string[nCap];
+        u32[] nSB = u32[nCap];
+        u32[] nEB = u32[nCap];
+        u32[] nSR = u32[nCap];
+        u32[] nSC = u32[nCap];
+        u32[] nER = u32[nCap];
+        u32[] nEC = u32[nCap];
+        i32[] nPar = i32[nCap];
+        i32[] nFC = i32[nCap];
+        i32[] nNS = i32[nCap];
+        i32[] nPS = i32[nCap];
+        u32[] nCC = u32[nCap];
+        any[] nPay = any[nCap];
 
         for (u32 i = 0; i < self.nodeCount; i++) {
             bytes idx = (bytes) i;
@@ -187,21 +186,21 @@ final class TreeSit {
             nPay[idx] = self.nodePayload[idx];
         }
 
-        Slice.free(self.nodeId);
-        Slice.free(self.nodeKind);
-        Slice.free(self.nodeSymbolName);
-        Slice.free(self.spanStartByte);
-        Slice.free(self.spanEndByte);
-        Slice.free(self.spanStartRow);
-        Slice.free(self.spanStartCol);
-        Slice.free(self.spanEndRow);
-        Slice.free(self.spanEndCol);
-        Slice.free(self.nodeParent);
-        Slice.free(self.nodeFirstChild);
-        Slice.free(self.nodeNextSibling);
-        Slice.free(self.nodePrevSibling);
-        Slice.free(self.nodeChildCount);
-        Slice.free(self.nodePayload);
+        deconstruct(self.nodeId);
+        deconstruct(self.nodeKind);
+        deconstruct(self.nodeSymbolName);
+        deconstruct(self.spanStartByte);
+        deconstruct(self.spanEndByte);
+        deconstruct(self.spanStartRow);
+        deconstruct(self.spanStartCol);
+        deconstruct(self.spanEndRow);
+        deconstruct(self.spanEndCol);
+        deconstruct(self.nodeParent);
+        deconstruct(self.nodeFirstChild);
+        deconstruct(self.nodeNextSibling);
+        deconstruct(self.nodePrevSibling);
+        deconstruct(self.nodeChildCount);
+        deconstruct(self.nodePayload);
 
         self.nodeId = nId;
         self.nodeKind = nKind;

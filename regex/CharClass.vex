@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 
 /**
  * 256-bit byte-membership bitmap for bracket expressions and predefined classes.
@@ -14,14 +13,14 @@ final class CharClass {
     final u32 CLASS_BYTES = (u32) 32;
 
     struct {
-        []u8 bits
+        u8[] bits
     }
 
     /**
      * Constructs an empty CharClass with all 256 bits cleared.
      */
     construct() {
-        self.bits = Slice.alloc<u8>((bytes) CharClass.CLASS_BYTES);
+        self.bits = u8[(bytes) CharClass.CLASS_BYTES];
     }
 
     /**
@@ -31,8 +30,8 @@ final class CharClass {
      */
     fn close(self) {
         if (self.bits.len > 0) {
-            Slice.free(self.bits);
-            self.bits = Slice.alloc<u8>(0);
+            deconstruct(self.bits);
+            self.bits = u8[0];
         }
     }
 

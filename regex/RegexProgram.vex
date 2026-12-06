@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 #import core.regex.NodeList
 
 /**
@@ -32,10 +31,10 @@ final class RegexProgram {
     final u8 OP_MATCH = (u8) 8;
 
     struct {
-        []u8 ops,
-        []u8 litBytes,
-        []u32 a,
-        []u32 b,
+        u8[] ops,
+        u8[] litBytes,
+        u32[] a,
+        u32[] b,
         u32 count,
         u32 capacity
     }
@@ -44,10 +43,10 @@ final class RegexProgram {
      * Constructs an empty RegexProgram with zero allocated capacity.
      */
     construct() {
-        self.ops = Slice.alloc<u8>(0);
-        self.litBytes = Slice.alloc<u8>(0);
-        self.a = Slice.alloc<u32>(0);
-        self.b = Slice.alloc<u32>(0);
+        self.ops = u8[0];
+        self.litBytes = u8[0];
+        self.a = u32[0];
+        self.b = u32[0];
         self.count = (u32) 0;
         self.capacity = (u32) 0;
     }
@@ -59,20 +58,20 @@ final class RegexProgram {
      */
     fn close(self) {
         if (self.ops.len > 0) {
-            Slice.free(self.ops);
-            self.ops = Slice.alloc<u8>(0);
+            deconstruct(self.ops);
+            self.ops = u8[0];
         }
         if (self.litBytes.len > 0) {
-            Slice.free(self.litBytes);
-            self.litBytes = Slice.alloc<u8>(0);
+            deconstruct(self.litBytes);
+            self.litBytes = u8[0];
         }
         if (self.a.len > 0) {
-            Slice.free(self.a);
-            self.a = Slice.alloc<u32>(0);
+            deconstruct(self.a);
+            self.a = u32[0];
         }
         if (self.b.len > 0) {
-            Slice.free(self.b);
-            self.b = Slice.alloc<u32>(0);
+            deconstruct(self.b);
+            self.b = u32[0];
         }
         self.count = (u32) 0;
         self.capacity = (u32) 0;
@@ -96,10 +95,10 @@ final class RegexProgram {
             next = RegexProgram.MAX_PROGRAM;
         }
         bytes ncap = (bytes) next;
-        []u8 nops = Slice.alloc<u8>(ncap);
-        []u8 nlit = Slice.alloc<u8>(ncap);
-        []u32 na = Slice.alloc<u32>(ncap);
-        []u32 nb = Slice.alloc<u32>(ncap);
+        u8[] nops = u8[ncap];
+        u8[] nlit = u8[ncap];
+        u32[] na = u32[ncap];
+        u32[] nb = u32[ncap];
         for (u32 i = 0; i < self.count; i++) {
             bytes idx = (bytes) i;
             nops[idx] = self.ops[idx];
@@ -108,16 +107,16 @@ final class RegexProgram {
             nb[idx] = self.b[idx];
         }
         if (self.ops.len > 0) {
-            Slice.free(self.ops);
+            deconstruct(self.ops);
         }
         if (self.litBytes.len > 0) {
-            Slice.free(self.litBytes);
+            deconstruct(self.litBytes);
         }
         if (self.a.len > 0) {
-            Slice.free(self.a);
+            deconstruct(self.a);
         }
         if (self.b.len > 0) {
-            Slice.free(self.b);
+            deconstruct(self.b);
         }
         self.ops = nops;
         self.litBytes = nlit;

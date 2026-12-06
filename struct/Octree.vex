@@ -1,6 +1,5 @@
 #package core.struct
 
-#import vex.lang.Slice
 
 /**
  * 3D spatial partitioning octree with index-pooled nodes and items.
@@ -41,23 +40,23 @@
  */
 class Octree {
     struct {
-        []f32 nodeMinX,
-        []f32 nodeMinY,
-        []f32 nodeMinZ,
-        []f32 nodeMaxX,
-        []f32 nodeMaxY,
-        []f32 nodeMaxZ,
-        []bool nodeIsLeaf,
-        []i32 nodeChildren,
-        []i32 nodeFirstItem,
-        []u32 nodeItemCount,
+        f32[] nodeMinX,
+        f32[] nodeMinY,
+        f32[] nodeMinZ,
+        f32[] nodeMaxX,
+        f32[] nodeMaxY,
+        f32[] nodeMaxZ,
+        bool[] nodeIsLeaf,
+        i32[] nodeChildren,
+        i32[] nodeFirstItem,
+        u32[] nodeItemCount,
         bytes nodeCount,
         bytes nodeCap,
-        []f32 itemX,
-        []f32 itemY,
-        []f32 itemZ,
-        []u64 itemPayload,
-        []i32 itemNext,
+        f32[] itemX,
+        f32[] itemY,
+        f32[] itemZ,
+        u64[] itemPayload,
+        i32[] itemNext,
         bytes itemCount,
         bytes itemCap,
         f32 rootMinX,
@@ -105,24 +104,24 @@ class Octree {
         bytes initNodes = 16;
         bytes initItems = 32;
 
-        self.nodeMinX = Slice.alloc<f32>(initNodes);
-        self.nodeMinY = Slice.alloc<f32>(initNodes);
-        self.nodeMinZ = Slice.alloc<f32>(initNodes);
-        self.nodeMaxX = Slice.alloc<f32>(initNodes);
-        self.nodeMaxY = Slice.alloc<f32>(initNodes);
-        self.nodeMaxZ = Slice.alloc<f32>(initNodes);
-        self.nodeIsLeaf = Slice.alloc<bool>(initNodes);
-        self.nodeChildren = Slice.alloc<i32>(initNodes * 8);
-        self.nodeFirstItem = Slice.alloc<i32>(initNodes);
-        self.nodeItemCount = Slice.alloc<u32>(initNodes);
+        self.nodeMinX = f32[initNodes];
+        self.nodeMinY = f32[initNodes];
+        self.nodeMinZ = f32[initNodes];
+        self.nodeMaxX = f32[initNodes];
+        self.nodeMaxY = f32[initNodes];
+        self.nodeMaxZ = f32[initNodes];
+        self.nodeIsLeaf = bool[initNodes];
+        self.nodeChildren = i32[initNodes * 8];
+        self.nodeFirstItem = i32[initNodes];
+        self.nodeItemCount = u32[initNodes];
         self.nodeCount = 0;
         self.nodeCap = initNodes;
 
-        self.itemX = Slice.alloc<f32>(initItems);
-        self.itemY = Slice.alloc<f32>(initItems);
-        self.itemZ = Slice.alloc<f32>(initItems);
-        self.itemPayload = Slice.alloc<u64>(initItems);
-        self.itemNext = Slice.alloc<i32>(initItems);
+        self.itemX = f32[initItems];
+        self.itemY = f32[initItems];
+        self.itemZ = f32[initItems];
+        self.itemPayload = u64[initItems];
+        self.itemNext = i32[initItems];
         self.itemCount = 0;
         self.itemCap = initItems;
 
@@ -232,16 +231,16 @@ class Octree {
         bytes oldCap = self.nodeCap;
         bytes newCap = oldCap > 0 ? oldCap * 2 : 16;
 
-        []f32 nMinX = Slice.alloc<f32>(newCap);
-        []f32 nMinY = Slice.alloc<f32>(newCap);
-        []f32 nMinZ = Slice.alloc<f32>(newCap);
-        []f32 nMaxX = Slice.alloc<f32>(newCap);
-        []f32 nMaxY = Slice.alloc<f32>(newCap);
-        []f32 nMaxZ = Slice.alloc<f32>(newCap);
-        []bool nLeaf = Slice.alloc<bool>(newCap);
-        []i32 nChildren = Slice.alloc<i32>(newCap * 8);
-        []i32 nFirst = Slice.alloc<i32>(newCap);
-        []u32 nCount = Slice.alloc<u32>(newCap);
+        f32[] nMinX = f32[newCap];
+        f32[] nMinY = f32[newCap];
+        f32[] nMinZ = f32[newCap];
+        f32[] nMaxX = f32[newCap];
+        f32[] nMaxY = f32[newCap];
+        f32[] nMaxZ = f32[newCap];
+        bool[] nLeaf = bool[newCap];
+        i32[] nChildren = i32[newCap * 8];
+        i32[] nFirst = i32[newCap];
+        u32[] nCount = u32[newCap];
 
         for (bytes i = 0; i < self.nodeCount; i++) {
             nMinX[i] = self.nodeMinX[i];
@@ -258,16 +257,16 @@ class Octree {
             nChildren[i] = self.nodeChildren[i];
         }
 
-        Slice.free(self.nodeMinX);
-        Slice.free(self.nodeMinY);
-        Slice.free(self.nodeMinZ);
-        Slice.free(self.nodeMaxX);
-        Slice.free(self.nodeMaxY);
-        Slice.free(self.nodeMaxZ);
-        Slice.free(self.nodeIsLeaf);
-        Slice.free(self.nodeChildren);
-        Slice.free(self.nodeFirstItem);
-        Slice.free(self.nodeItemCount);
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.nodeChildren);
+        deconstruct(self.nodeFirstItem);
+        deconstruct(self.nodeItemCount);
 
         self.nodeMinX = nMinX;
         self.nodeMinY = nMinY;
@@ -291,11 +290,11 @@ class Octree {
         bytes oldCap = self.itemCap;
         bytes newCap = oldCap > 0 ? oldCap * 2 : 32;
 
-        []f32 nX = Slice.alloc<f32>(newCap);
-        []f32 nY = Slice.alloc<f32>(newCap);
-        []f32 nZ = Slice.alloc<f32>(newCap);
-        []u64 nPayload = Slice.alloc<u64>(newCap);
-        []i32 nNext = Slice.alloc<i32>(newCap);
+        f32[] nX = f32[newCap];
+        f32[] nY = f32[newCap];
+        f32[] nZ = f32[newCap];
+        u64[] nPayload = u64[newCap];
+        i32[] nNext = i32[newCap];
 
         for (bytes i = 0; i < self.itemCount; i++) {
             nX[i] = self.itemX[i];
@@ -305,11 +304,11 @@ class Octree {
             nNext[i] = self.itemNext[i];
         }
 
-        Slice.free(self.itemX);
-        Slice.free(self.itemY);
-        Slice.free(self.itemZ);
-        Slice.free(self.itemPayload);
-        Slice.free(self.itemNext);
+        deconstruct(self.itemX);
+        deconstruct(self.itemY);
+        deconstruct(self.itemZ);
+        deconstruct(self.itemPayload);
+        deconstruct(self.itemNext);
 
         self.itemX = nX;
         self.itemY = nY;
@@ -517,7 +516,7 @@ class Octree {
      * @return updated count of written payloads
      */
     private bytes queryRangeNode(self, i32 nodeIdx, f32 minX, f32 minY, f32 minZ,
-                                 f32 maxX, f32 maxY, f32 maxZ, []u64 outPayloads, bytes count) {
+                                 f32 maxX, f32 maxY, f32 maxZ, u64[] outPayloads, bytes count) {
         if (nodeIdx == -1 || count >= outPayloads.len) {
             return count;
         }
@@ -561,7 +560,7 @@ class Octree {
      * @param outPayloads destination slice for matching payloads
      * @return number of payloads written into outPayloads
      */
-    bytes queryRange(self, f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, []u64 outPayloads) {
+    bytes queryRange(self, f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, u64[] outPayloads) {
         if (self.nodeCount == 0 || outPayloads.len == 0) {
             return 0;
         }
@@ -582,7 +581,7 @@ class Octree {
      * @return updated count of written payloads
      */
     private bytes querySphereNode(self, i32 nodeIdx, f32 cx, f32 cy, f32 cz,
-                                  f32 radius, []u64 outPayloads, bytes count) {
+                                  f32 radius, u64[] outPayloads, bytes count) {
         if (nodeIdx == -1 || count >= outPayloads.len) {
             return count;
         }
@@ -627,7 +626,7 @@ class Octree {
      * @param outPayloads destination slice for matching payloads
      * @return number of payloads written into outPayloads
      */
-    bytes querySphere(self, f32 centerX, f32 centerY, f32 centerZ, f32 radius, []u64 outPayloads) {
+    bytes querySphere(self, f32 centerX, f32 centerY, f32 centerZ, f32 radius, u64[] outPayloads) {
         if (self.nodeCount == 0 || outPayloads.len == 0) {
             return 0;
         }
@@ -676,37 +675,37 @@ class Octree {
      * @param self Octree instance
      */
     fn close(self) {
-        Slice.free(self.nodeMinX);
-        Slice.free(self.nodeMinY);
-        Slice.free(self.nodeMinZ);
-        Slice.free(self.nodeMaxX);
-        Slice.free(self.nodeMaxY);
-        Slice.free(self.nodeMaxZ);
-        Slice.free(self.nodeIsLeaf);
-        Slice.free(self.nodeChildren);
-        Slice.free(self.nodeFirstItem);
-        Slice.free(self.nodeItemCount);
-        Slice.free(self.itemX);
-        Slice.free(self.itemY);
-        Slice.free(self.itemZ);
-        Slice.free(self.itemPayload);
-        Slice.free(self.itemNext);
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.nodeChildren);
+        deconstruct(self.nodeFirstItem);
+        deconstruct(self.nodeItemCount);
+        deconstruct(self.itemX);
+        deconstruct(self.itemY);
+        deconstruct(self.itemZ);
+        deconstruct(self.itemPayload);
+        deconstruct(self.itemNext);
 
-        self.nodeMinX = Slice.alloc<f32>(0);
-        self.nodeMinY = Slice.alloc<f32>(0);
-        self.nodeMinZ = Slice.alloc<f32>(0);
-        self.nodeMaxX = Slice.alloc<f32>(0);
-        self.nodeMaxY = Slice.alloc<f32>(0);
-        self.nodeMaxZ = Slice.alloc<f32>(0);
-        self.nodeIsLeaf = Slice.alloc<bool>(0);
-        self.nodeChildren = Slice.alloc<i32>(0);
-        self.nodeFirstItem = Slice.alloc<i32>(0);
-        self.nodeItemCount = Slice.alloc<u32>(0);
-        self.itemX = Slice.alloc<f32>(0);
-        self.itemY = Slice.alloc<f32>(0);
-        self.itemZ = Slice.alloc<f32>(0);
-        self.itemPayload = Slice.alloc<u64>(0);
-        self.itemNext = Slice.alloc<i32>(0);
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeIsLeaf = bool[0];
+        self.nodeChildren = i32[0];
+        self.nodeFirstItem = i32[0];
+        self.nodeItemCount = u32[0];
+        self.itemX = f32[0];
+        self.itemY = f32[0];
+        self.itemZ = f32[0];
+        self.itemPayload = u64[0];
+        self.itemNext = i32[0];
         self.nodeCount = 0;
         self.nodeCap = 0;
         self.itemCount = 0;

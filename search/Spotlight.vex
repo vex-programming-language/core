@@ -139,7 +139,7 @@ final class Spotlight {
      * @param outScores match score slice
      * @param count     number of valid entries to sort
      */
-    private fn sortDescending([]u32 outIds, []i32 outScores, bytes count) {
+    private fn sortDescending(u32[] outIds, i32[] outScores, bytes count) {
         for (bytes i = 1; i < count; i++) {
             u32 keyId = outIds[i];
             i32 keyScore = outScores[i];
@@ -170,8 +170,8 @@ final class Spotlight {
      * @param maxCount       maximum number of matches to write
      * @return total number of candidates that scored above 0
      */
-    bytes rank(string query, []string candidates, []u32 ids, bytes candidateCount,
-               []u32 outIds, []i32 outScores, bytes maxCount) {
+    bytes rank(string query, string[] candidates, u32[] ids, bytes candidateCount,
+               u32[] outIds, i32[] outScores, bytes maxCount) {
         if (query == null || maxCount == 0) {
             return 0;
         }
@@ -211,7 +211,7 @@ final class Spotlight {
      * @param outResult 1-element slice receiving the computed f64 result
      * @return true if query evaluated as a valid math expression
      */
-    bool tryCalculate(string query, []f64 outResult) {
+    bool tryCalculate(string query, f64[] outResult) {
         if (query == null || outResult.len == 0) {
             return false;
         }

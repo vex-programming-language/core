@@ -1,7 +1,6 @@
 #package core.test
 
 #import vex.lang.Console
-#import vex.lang.Slice
 #import vex.math.Math
 #import core.math.CoordFrame
 #import core.math.FastMath
@@ -86,14 +85,14 @@ final class Main {
             Console.print("FAIL math: VexMath.clamp");
             return false;
         }
-        []f32 vec = Slice.alloc<f32>(3);
+        f32[] vec = f32[3];
         vec[0] = 1.0;
         vec[1] = 2.0;
         vec[2] = 3.0;
-        []f32 out = CoordFrame.transferVec3f(CoordFrame.Frame.yUpRight, CoordFrame.Frame.zUpRight, vec);
+        f32[] out = CoordFrame.transferVec3f(CoordFrame.Frame.yUpRight, CoordFrame.Frame.zUpRight, vec);
         bool ok = out.len == 3 && FastMath.abs(out[0] - 1.0) <= 0.001;
-        Slice.free(vec);
-        Slice.free(out);
+        deconstruct(vec);
+        deconstruct(out);
         if (!ok) {
             Console.print("FAIL math: CoordFrame");
             return false;
@@ -156,7 +155,7 @@ final class Main {
     }
 
     bool testUtil() {
-        []i32 vals = Slice.alloc<i32>(5);
+        i32[] vals = i32[5];
         vals[0] = 40;
         vals[1] = 10;
         vals[2] = 50;
@@ -164,7 +163,7 @@ final class Main {
         vals[4] = 30;
         Arrays.sortInt(vals);
         bool sortOk = vals[0] == 10 && vals[4] == 50 && Arrays.binarySearchInt(vals, 30) == 2;
-        Slice.free(vals);
+        deconstruct(vals);
         if (!sortOk) {
             Console.print("FAIL util: Arrays");
             return false;
@@ -225,13 +224,13 @@ final class Main {
     }
 
     bool testObjects() {
-        []u64 ptrs = Slice.alloc<u64>(2);
+        u64[] ptrs = u64[2];
         ptrs[0] = 11;
         ptrs[1] = 22;
         Choice c = Choice(ptrs, nullptr, 2);
         bool cOk = Choice.length(c) == 2 && Choice.getObject(c, 0) == 11;
         deconstruct(c);
-        Slice.free(ptrs);
+        deconstruct(ptrs);
         if (!cOk) {
             Console.print("FAIL objects: Choice");
             return false;
@@ -289,7 +288,7 @@ final class Main {
 
     bool testNio() {
         VexspokeMemory mem = VexspokeMemory(2097152);
-        []u8 blk = VexspokeMemory.allocBytes(mem, 64);
+        u8[] blk = VexspokeMemory.allocBytes(mem, 64);
         bool ok = blk.len == 64 && VexspokeMemory.activeBytes(mem) >= 64;
         VexspokeMemory.reset(mem);
         VexspokeMemory.close(mem);
@@ -338,10 +337,10 @@ final class Main {
         Octree oct = Octree(-10.0, -10.0, -10.0, 10.0, 10.0, 10.0);
         Octree.insert(oct, 1.0, 2.0, 3.0, 42);
         Octree.insert(oct, -5.0, -5.0, -5.0, 99);
-        []u64 hits = Slice.alloc<u64>(4);
+        u64[] hits = u64[4];
         bytes nHits = Octree.queryRange(oct, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0, hits);
         bool octOk = nHits == 1 && hits[0] == 42;
-        Slice.free(hits);
+        deconstruct(hits);
         Octree.close(oct);
         deconstruct(oct);
 
@@ -376,14 +375,14 @@ final class Main {
     }
 
     bool testAlgo() {
-        []u32 u32s = Slice.alloc<u32>(4);
+        u32[] u32s = u32[4];
         u32s[0] = (u32) 30;
         u32s[1] = (u32) 10;
         u32s[2] = (u32) 40;
         u32s[3] = (u32) 20;
         Sort.radixSortUint32(u32s, 4);
         bool sortOk = u32s[0] == 10 && u32s[3] == 40;
-        Slice.free(u32s);
+        deconstruct(u32s);
 
         u64 m = Spatial.morton3D((u32) 1, (u32) 2, (u32) 3);
         bool mortonOk = m != 0;
@@ -399,50 +398,50 @@ final class Main {
         Dijkstra.addBiEdge(dj, (u32) 0, (u32) 1, 2.0);
         Dijkstra.addBiEdge(dj, (u32) 1, (u32) 2, 3.0);
         Dijkstra.addBiEdge(dj, (u32) 0, (u32) 2, 10.0);
-        []u32 path = Slice.alloc<u32>(4);
-        []f32 outCost = Slice.alloc<f32>(1);
+        u32[] path = u32[4];
+        f32[] outCost = f32[1];
         bytes plen = Dijkstra.shortestPath(dj, (u32) 0, (u32) 2, path, 4, outCost);
         bool djOk = plen == 3 && outCost[0] == 5.0;
-        Slice.free(path);
-        Slice.free(outCost);
+        deconstruct(path);
+        deconstruct(outCost);
         Dijkstra.close(dj);
         deconstruct(dj);
 
-        []f32 xs = Slice.alloc<f32>(2);
-        []f32 ys = Slice.alloc<f32>(2);
-        []f32 zs = Slice.alloc<f32>(2);
-        []u64 pls = Slice.alloc<u64>(2);
+        f32[] xs = f32[2];
+        f32[] ys = f32[2];
+        f32[] zs = f32[2];
+        u64[] pls = u64[2];
         xs[0] = 0.0; ys[0] = 0.0; zs[0] = 0.0; pls[0] = 1;
         xs[1] = 5.0; ys[1] = 5.0; zs[1] = 5.0; pls[1] = 2;
         KdTree kd = KdTree(xs, ys, zs, pls, 2);
-        []f32 outCoord = Slice.alloc<f32>(3);
-        []u64 outPl = Slice.alloc<u64>(1);
-        []f32 outDist = Slice.alloc<f32>(1);
+        f32[] outCoord = f32[3];
+        u64[] outPl = u64[1];
+        f32[] outDist = f32[1];
         bool kdOk = KdTree.nearest(kd, 4.9, 5.0, 5.0, outCoord, outPl, outDist) && outPl[0] == 2;
-        Slice.free(xs);
-        Slice.free(ys);
-        Slice.free(zs);
-        Slice.free(pls);
-        Slice.free(outCoord);
-        Slice.free(outPl);
-        Slice.free(outDist);
+        deconstruct(xs);
+        deconstruct(ys);
+        deconstruct(zs);
+        deconstruct(pls);
+        deconstruct(outCoord);
+        deconstruct(outPl);
+        deconstruct(outDist);
         KdTree.close(kd);
         deconstruct(kd);
 
         SegmentIndex si = SegmentIndex();
         SegmentIndex.add(si, "alpha.hello.world", (any) 77);
-        []any siPayloads = Slice.alloc<any>(4);
-        []u32 siEntries = Slice.alloc<u32>(4);
-        []u32 siStarts = Slice.alloc<u32>(4);
-        []u32 siTiers = Slice.alloc<u32>(4);
-        []bool siTrunc = Slice.alloc<bool>(1);
+        any[] siPayloads = any[4];
+        u32[] siEntries = u32[4];
+        u32[] siStarts = u32[4];
+        u32[] siTiers = u32[4];
+        bool[] siTrunc = bool[1];
         bytes siCount = SegmentIndex.query(si, "hello", siPayloads, siEntries, siStarts, siTiers, 4, siTrunc);
         bool siOk = siCount == 1;
-        Slice.free(siPayloads);
-        Slice.free(siEntries);
-        Slice.free(siStarts);
-        Slice.free(siTiers);
-        Slice.free(siTrunc);
+        deconstruct(siPayloads);
+        deconstruct(siEntries);
+        deconstruct(siStarts);
+        deconstruct(siTiers);
+        deconstruct(siTrunc);
         SegmentIndex.close(si);
         deconstruct(si);
 
@@ -463,24 +462,24 @@ final class Main {
 
     bool testSearch() {
         bool findOk = Find.exactWord("hello vex world", "vex", true) && Find.like("vexspoke", "vex%", true);
-        []f64 calcOut = Slice.alloc<f64>(1);
+        f64[] calcOut = f64[1];
         bool calcOk = Calc.eval("2 + 3 * 4", calcOut) && calcOut[0] == 14.0;
-        Slice.free(calcOut);
+        deconstruct(calcOut);
 
-        []string cands = Slice.alloc<string>(2);
-        []u32 ids = Slice.alloc<u32>(2);
-        []u32 outIds = Slice.alloc<u32>(2);
-        []i32 outScores = Slice.alloc<i32>(2);
+        string[] cands = string[2];
+        u32[] ids = u32[2];
+        u32[] outIds = u32[2];
+        i32[] outScores = i32[2];
         cands[0] = "alpha";
         cands[1] = "vexspoke";
         ids[0] = (u32) 1;
         ids[1] = (u32) 2;
         bytes nRank = Spotlight.rank("vex", cands, ids, 2, outIds, outScores, 2);
         bool spotOk = nRank >= 1 && outIds[0] == 2;
-        Slice.free(cands);
-        Slice.free(ids);
-        Slice.free(outIds);
-        Slice.free(outScores);
+        deconstruct(cands);
+        deconstruct(ids);
+        deconstruct(outIds);
+        deconstruct(outScores);
 
         if (!findOk || !calcOk || !spotOk) {
             Console.print("FAIL search");
@@ -500,11 +499,11 @@ final class Main {
 
     bool testRegex() {
         Regex re = Regex("([a-z]+)-([0-9]+)");
-        []Span spans = Slice.alloc<Span>(3);
+        Span[] spans = Span[3];
         string subj = "id=vex-42!";
         u32 groups = Regex.findGroups(re, subj, subj.len, spans);
         bool ok = Regex.isValid(re) && groups == 3 && Span.start(spans[0]) == 3 && Span.end(spans[0]) == 9 && Span.start(spans[2]) == 7 && Span.end(spans[2]) == 9;
-        Slice.free(spans);
+        deconstruct(spans);
         Regex.close(re);
         deconstruct(re);
         if (!ok) {

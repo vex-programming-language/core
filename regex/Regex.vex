@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 #import core.lang.Str
 #import core.regex.CharClass
 #import core.regex.NodeList
@@ -37,7 +36,7 @@ final class Regex {
         u32 flags,
         u32 groupCount,
         RegexProgram program,
-        []CharClass classes,
+        CharClass[] classes,
         u32 classCount,
         bool valid,
         string error
@@ -53,7 +52,7 @@ final class Regex {
         self.flags = Regex.DEFAULT;
         self.groupCount = (u32) 0;
         self.program = RegexProgram();
-        self.classes = Slice.alloc<CharClass>(0);
+        self.classes = CharClass[0];
         self.classCount = (u32) 0;
         self.valid = false;
         self.error = "";
@@ -71,7 +70,7 @@ final class Regex {
         self.flags = flags;
         self.groupCount = (u32) 0;
         self.program = RegexProgram();
-        self.classes = Slice.alloc<CharClass>(0);
+        self.classes = CharClass[0];
         self.classCount = (u32) 0;
         self.valid = false;
         self.error = "";
@@ -89,8 +88,8 @@ final class Regex {
             for (u32 i = 0; i < self.classCount; i++) {
                 CharClass.close(self.classes[(bytes) i]);
             }
-            Slice.free(self.classes);
-            self.classes = Slice.alloc<CharClass>(0);
+            deconstruct(self.classes);
+            self.classes = CharClass[0];
         }
         self.classCount = (u32) 0;
         self.valid = false;
@@ -119,9 +118,9 @@ final class Regex {
         }
         if (ok) {
             u32 cc = RegexParser.classCount(parser);
-            []CharClass released = RegexParser.releaseClasses(parser);
+            CharClass[] released = RegexParser.releaseClasses(parser);
             if (self.classes.len > 0) {
-                Slice.free(self.classes);
+                deconstruct(self.classes);
             }
             self.classes = released;
             self.classCount = cc;
@@ -280,7 +279,7 @@ final class Regex {
      * @param outSpans destination Span slice for groups 0..groupCount
      * @return total groups (groupCount + 1) on match, or 0 if no match
      */
-    u32 findGroups(self, string subject, bytes length, []Span outSpans) {
+    u32 findGroups(self, string subject, bytes length, Span[] outSpans) {
         if (!self.valid) {
             return (u32) 0;
         }

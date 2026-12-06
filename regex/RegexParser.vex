@@ -1,6 +1,5 @@
 #package core.regex
 
-#import vex.lang.Slice
 #import core.regex.CharClass
 #import core.regex.NodeList
 
@@ -41,7 +40,7 @@ final class RegexParser {
         bytes pos,
         bool ignoreCase,
         NodeList nodes,
-        []CharClass classes,
+        CharClass[] classes,
         u32 classCount,
         u32 classCapacity,
         u32 groupCount,
@@ -67,7 +66,7 @@ final class RegexParser {
         self.pos = 0;
         self.ignoreCase = ignoreCase;
         self.nodes = NodeList();
-        self.classes = Slice.alloc<CharClass>(0);
+        self.classes = CharClass[0];
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
         self.groupCount = (u32) 0;
@@ -91,8 +90,8 @@ final class RegexParser {
             for (u32 i = 0; i < self.classCount; i++) {
                 CharClass.close(self.classes[(bytes) i]);
             }
-            Slice.free(self.classes);
-            self.classes = Slice.alloc<CharClass>(0);
+            deconstruct(self.classes);
+            self.classes = CharClass[0];
         }
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
@@ -169,12 +168,12 @@ final class RegexParser {
             if (next > RegexParser.MAX_CLASSES) {
                 next = RegexParser.MAX_CLASSES;
             }
-            []CharClass grown = Slice.alloc<CharClass>((bytes) next);
+            CharClass[] grown = CharClass[(bytes) next];
             for (u32 i = 0; i < self.classCount; i++) {
                 grown[(bytes) i] = self.classes[(bytes) i];
             }
             if (self.classes.len > 0) {
-                Slice.free(self.classes);
+                deconstruct(self.classes);
             }
             self.classes = grown;
             self.classCapacity = next;
@@ -737,9 +736,9 @@ final class RegexParser {
      * @param self RegexParser instance
      * @return transferred CharClass slice
      */
-    []CharClass releaseClasses(self) {
-        []CharClass out = self.classes;
-        self.classes = Slice.alloc<CharClass>(0);
+    CharClass[] releaseClasses(self) {
+        CharClass[] out = self.classes;
+        self.classes = CharClass[0];
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
         return out;

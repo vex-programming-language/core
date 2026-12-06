@@ -14,7 +14,7 @@ final class Arrays {
      * @param i    first index
      * @param j    second index
      */
-    private fn swapInt([]i32 data, bytes i, bytes j) {
+    private fn swapInt(i32[] data, bytes i, bytes j) {
         if (i == j) {
             return;
         }
@@ -31,7 +31,7 @@ final class Arrays {
      * @param high inclusive upper bound
      * @return final pivot index
      */
-    private bytes partitionInt([]i32 data, bytes low, bytes high) {
+    private bytes partitionInt(i32[] data, bytes low, bytes high) {
         i32 pivot = data[high];
         bytes i = low;
         for (bytes j = low; j < high; j++) {
@@ -51,7 +51,7 @@ final class Arrays {
      * @param low  inclusive lower bound
      * @param high inclusive upper bound
      */
-    private fn quicksortInt([]i32 data, bytes low, bytes high) {
+    private fn quicksortInt(i32[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
         }
@@ -71,7 +71,7 @@ final class Arrays {
      * @param i    first index
      * @param j    second index
      */
-    private fn swapLong([]i64 data, bytes i, bytes j) {
+    private fn swapLong(i64[] data, bytes i, bytes j) {
         if (i == j) {
             return;
         }
@@ -88,7 +88,7 @@ final class Arrays {
      * @param high inclusive upper bound
      * @return final pivot index
      */
-    private bytes partitionLong([]i64 data, bytes low, bytes high) {
+    private bytes partitionLong(i64[] data, bytes low, bytes high) {
         i64 pivot = data[high];
         bytes i = low;
         for (bytes j = low; j < high; j++) {
@@ -108,7 +108,7 @@ final class Arrays {
      * @param low  inclusive lower bound
      * @param high inclusive upper bound
      */
-    private fn quicksortLong([]i64 data, bytes low, bytes high) {
+    private fn quicksortLong(i64[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
         }
@@ -126,7 +126,7 @@ final class Arrays {
      *
      * @param data slice to sort
      */
-    fn sortInt([]i32 data) {
+    fn sortInt(i32[] data) {
         if (data.len <= 1) {
             return;
         }
@@ -138,7 +138,7 @@ final class Arrays {
      *
      * @param data slice to sort
      */
-    fn sortLong([]i64 data) {
+    fn sortLong(i64[] data) {
         if (data.len <= 1) {
             return;
         }
@@ -153,7 +153,7 @@ final class Arrays {
      * @param key  value to search for
      * @return element index if found, or negative insertion-point encoding
      */
-    i64 binarySearchInt([]i32 data, i32 key) {
+    i64 binarySearchInt(i32[] data, i32 key) {
         bytes low = 0;
         bytes high = data.len;
         while (low < high) {
@@ -178,7 +178,7 @@ final class Arrays {
      * @param key  value to search for
      * @return element index if found, or negative insertion-point encoding
      */
-    i64 binarySearchLong([]i64 data, i64 key) {
+    i64 binarySearchLong(i64[] data, i64 key) {
         bytes low = 0;
         bytes high = data.len;
         while (low < high) {
@@ -201,7 +201,7 @@ final class Arrays {
      * @param data  byte slice to overwrite
      * @param value byte value to write
      */
-    fn fill([]u8 data, u8 value) {
+    fn fill(u8[] data, u8 value) {
         for (bytes i = 0; i < data.len; i++) {
             data[i] = value;
         }
@@ -214,7 +214,7 @@ final class Arrays {
      * @param dest  destination byte slice
      * @param count number of bytes to copy
      */
-    fn copy([]u8 src, []u8 dest, bytes count) {
+    fn copy(u8[] src, u8[] dest, bytes count) {
         bytes limit = count;
         if (src.len < limit) {
             limit = src.len;

@@ -1,6 +1,5 @@
 #package core.algo
 
-#import vex.lang.Slice
 
 /**
  * 3-dimensional K-D tree for O(log N) nearest-neighbor and spherical radius queries.
@@ -22,13 +21,13 @@
  */
 final class KdTree {
     struct {
-        []f32 nodeX,
-        []f32 nodeY,
-        []f32 nodeZ,
-        []u64 nodePayload,
-        []u8 nodeAxis,
-        []i32 nodeLeft,
-        []i32 nodeRight,
+        f32[] nodeX,
+        f32[] nodeY,
+        f32[] nodeZ,
+        u64[] nodePayload,
+        u8[] nodeAxis,
+        i32[] nodeLeft,
+        i32[] nodeRight,
         bytes nodeCount,
         i32 root
     }
@@ -37,13 +36,13 @@ final class KdTree {
      * Constructs an empty KdTree.
      */
     construct() {
-        self.nodeX = Slice.alloc<f32>(0);
-        self.nodeY = Slice.alloc<f32>(0);
-        self.nodeZ = Slice.alloc<f32>(0);
-        self.nodePayload = Slice.alloc<u64>(0);
-        self.nodeAxis = Slice.alloc<u8>(0);
-        self.nodeLeft = Slice.alloc<i32>(0);
-        self.nodeRight = Slice.alloc<i32>(0);
+        self.nodeX = f32[0];
+        self.nodeY = f32[0];
+        self.nodeZ = f32[0];
+        self.nodePayload = u64[0];
+        self.nodeAxis = u8[0];
+        self.nodeLeft = i32[0];
+        self.nodeRight = i32[0];
         self.nodeCount = 0;
         self.root = -1;
     }
@@ -57,35 +56,35 @@ final class KdTree {
      * @param payloads caller payloads
      * @param count    number of points to index
      */
-    construct([]f32 xs, []f32 ys, []f32 zs, []u64 payloads, bytes count) {
+    construct(f32[] xs, f32[] ys, f32[] zs, u64[] payloads, bytes count) {
         if (count == 0 || xs.len < count || ys.len < count || zs.len < count || payloads.len < count) {
-            self.nodeX = Slice.alloc<f32>(0);
-            self.nodeY = Slice.alloc<f32>(0);
-            self.nodeZ = Slice.alloc<f32>(0);
-            self.nodePayload = Slice.alloc<u64>(0);
-            self.nodeAxis = Slice.alloc<u8>(0);
-            self.nodeLeft = Slice.alloc<i32>(0);
-            self.nodeRight = Slice.alloc<i32>(0);
+            self.nodeX = f32[0];
+            self.nodeY = f32[0];
+            self.nodeZ = f32[0];
+            self.nodePayload = u64[0];
+            self.nodeAxis = u8[0];
+            self.nodeLeft = i32[0];
+            self.nodeRight = i32[0];
             self.nodeCount = 0;
             self.root = -1;
             return;
         }
-        self.nodeX = Slice.alloc<f32>(count);
-        self.nodeY = Slice.alloc<f32>(count);
-        self.nodeZ = Slice.alloc<f32>(count);
-        self.nodePayload = Slice.alloc<u64>(count);
-        self.nodeAxis = Slice.alloc<u8>(count);
-        self.nodeLeft = Slice.alloc<i32>(count);
-        self.nodeRight = Slice.alloc<i32>(count);
+        self.nodeX = f32[count];
+        self.nodeY = f32[count];
+        self.nodeZ = f32[count];
+        self.nodePayload = u64[count];
+        self.nodeAxis = u8[count];
+        self.nodeLeft = i32[count];
+        self.nodeRight = i32[count];
         self.nodeCount = 0;
         self.root = -1;
 
-        []bytes order = Slice.alloc<bytes>(count);
+        bytes[] order = bytes[count];
         for (bytes i = 0; i < count; i++) {
             order[i] = i;
         }
         self.root = KdTree.buildRecursive(self, xs, ys, zs, payloads, order, 0, count - 1, 0);
-        Slice.free(order);
+        deconstruct(order);
     }
 
     /**
@@ -94,20 +93,20 @@ final class KdTree {
      * @param self KdTree instance
      */
     fn close(self) {
-        Slice.free(self.nodeX);
-        Slice.free(self.nodeY);
-        Slice.free(self.nodeZ);
-        Slice.free(self.nodePayload);
-        Slice.free(self.nodeAxis);
-        Slice.free(self.nodeLeft);
-        Slice.free(self.nodeRight);
-        self.nodeX = Slice.alloc<f32>(0);
-        self.nodeY = Slice.alloc<f32>(0);
-        self.nodeZ = Slice.alloc<f32>(0);
-        self.nodePayload = Slice.alloc<u64>(0);
-        self.nodeAxis = Slice.alloc<u8>(0);
-        self.nodeLeft = Slice.alloc<i32>(0);
-        self.nodeRight = Slice.alloc<i32>(0);
+        deconstruct(self.nodeX);
+        deconstruct(self.nodeY);
+        deconstruct(self.nodeZ);
+        deconstruct(self.nodePayload);
+        deconstruct(self.nodeAxis);
+        deconstruct(self.nodeLeft);
+        deconstruct(self.nodeRight);
+        self.nodeX = f32[0];
+        self.nodeY = f32[0];
+        self.nodeZ = f32[0];
+        self.nodePayload = u64[0];
+        self.nodeAxis = u8[0];
+        self.nodeLeft = i32[0];
+        self.nodeRight = i32[0];
         self.nodeCount = 0;
         self.root = -1;
     }
@@ -122,7 +121,7 @@ final class KdTree {
      * @param axis split axis
      * @return coordinate value
      */
-    private f32 coordAt([]f32 xs, []f32 ys, []f32 zs, bytes idx, u8 axis) {
+    private f32 coordAt(f32[] xs, f32[] ys, f32[] zs, bytes idx, u8 axis) {
         if (axis == 0) {
             return xs[idx];
         }
@@ -144,7 +143,7 @@ final class KdTree {
      * @param axis  split axis
      * @return final pivot index
      */
-    private bytes partitionAxis([]f32 xs, []f32 ys, []f32 zs, []bytes order, bytes left, bytes right, u8 axis) {
+    private bytes partitionAxis(f32[] xs, f32[] ys, f32[] zs, bytes[] order, bytes left, bytes right, u8 axis) {
         f32 pivot = KdTree.coordAt(xs, ys, zs, order[right], axis);
         bytes i = left;
         for (bytes j = left; j < right; j++) {
@@ -173,7 +172,7 @@ final class KdTree {
      * @param k     target median index
      * @param axis  split axis
      */
-    private fn quickSelectAxis([]f32 xs, []f32 ys, []f32 zs, []bytes order, bytes left, bytes right, bytes k, u8 axis) {
+    private fn quickSelectAxis(f32[] xs, f32[] ys, f32[] zs, bytes[] order, bytes left, bytes right, bytes k, u8 axis) {
         while (left < right) {
             bytes pivotIdx = KdTree.partitionAxis(xs, ys, zs, order, left, right, axis);
             if (pivotIdx == k) {
@@ -205,8 +204,8 @@ final class KdTree {
      */
     private i32 buildRecursive(
         self,
-        []f32 xs, []f32 ys, []f32 zs, []u64 payloads,
-        []bytes order,
+        f32[] xs, f32[] ys, f32[] zs, u64[] payloads,
+        bytes[] order,
         bytes left, bytes right,
         u32 depth
     ) {
@@ -264,8 +263,8 @@ final class KdTree {
         self,
         i32 nodeIdx,
         f32 qx, f32 qy, f32 qz,
-        []i32 bestNode,
-        []f32 bestDistSq
+        i32[] bestNode,
+        f32[] bestDistSq
     ) {
         if (nodeIdx < 0) {
             return;
@@ -312,15 +311,15 @@ final class KdTree {
     bool nearest(
         self,
         f32 qx, f32 qy, f32 qz,
-        []f32 outCoord,
-        []u64 outPayload,
-        []f32 outDistSq
+        f32[] outCoord,
+        u64[] outPayload,
+        f32[] outDistSq
     ) {
         if (self.root < 0) {
             return false;
         }
-        []i32 bestNode = Slice.alloc<i32>(1);
-        []f32 bestDistSq = Slice.alloc<f32>(1);
+        i32[] bestNode = i32[1];
+        f32[] bestDistSq = f32[1];
         bestNode[0] = self.root;
         bestDistSq[0] = 1.0e30;
 
@@ -339,8 +338,8 @@ final class KdTree {
             outDistSq[0] = bestDistSq[0];
         }
 
-        Slice.free(bestNode);
-        Slice.free(bestDistSq);
+        deconstruct(bestNode);
+        deconstruct(bestDistSq);
         return true;
     }
 
@@ -363,7 +362,7 @@ final class KdTree {
         i32 nodeIdx,
         f32 qx, f32 qy, f32 qz,
         f32 radiusSq,
-        []u64 outPayloads,
+        u64[] outPayloads,
         bytes maxCount,
         bytes count
     ) {
@@ -417,7 +416,7 @@ final class KdTree {
         self,
         f32 qx, f32 qy, f32 qz,
         f32 radius,
-        []u64 outPayloads,
+        u64[] outPayloads,
         bytes maxCount
     ) {
         if (self.root < 0 || maxCount == 0 || outPayloads.len < maxCount || radius < 0.0) {
