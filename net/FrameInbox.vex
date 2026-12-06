@@ -1,0 +1,240 @@
+#package core.net
+
+
+/**
+ * Bounded, thread-free caller-fed frame inbox with capped polling.
+ *
+ * Holds a fixed 4096-byte receive buffer, connection state, cancel flag, and
+ * bounded poll timeout (clamped to 100 ms). Bytes arrive via feed(self, ...)
+ * and are drained via poll(self, ...) in ~1 ms nanosleep slices. Call
+ * close(self) to release the backing slice idempotently.
+ *
+ * @field state     current connection state
+ * @field rxBuf     fixed 4096-byte pending receive buffer
+ * @field rxLen     number of buffered bytes (0..4096)
+ * @field timeoutNs default poll budget in nanoseconds (clamped to 100 ms)
+ * @field cancelled cancellation flag checked on every poll slice
+ */
+final class FrameInbox {
+    extern "shim/net_posix.h" {
+        u64 net_posix_now_ns();
+        fn net_posix_sleep_us(u32 us);
+    }
+
+    final u32 RX_CAP = 4096;
+    final u64 POLL_MAX_NS = 100000000;
+
+    enum InboxState = {
+        idle = 0,
+        connecting = 1,
+        open = 2,
+        closing = 3,
+        closed = 4
+    };
+
+    struct {
+        InboxState state,
+        u8[] rxBuf,
+        u32 rxLen,
+        u64 timeoutNs,
+        bool cancelled
+    }
+
+    /**
+     * Constructs a FrameInbox with a zero-duration default poll timeout.
+     */
+    construct() {
+        self.state = InboxState.idle;
+        self.rxBuf = u8[4096];
+        self.rxLen = 0;
+        self.timeoutNs = (u64) 0;
+        self.cancelled = false;
+    }
+
+    /**
+     * Constructs a FrameInbox with the supplied default poll timeout, clamped to 100 ms.
+     *
+     * @param timeoutNs default poll timeout in nanoseconds
+     */
+    construct(u64 timeoutNs) {
+        self.state = InboxState.idle;
+        self.rxBuf = u8[4096];
+        self.rxLen = 0;
+        self.timeoutNs = (timeoutNs > FrameInbox.POLL_MAX_NS) ? FrameInbox.POLL_MAX_NS : timeoutNs;
+        self.cancelled = false;
+    }
+
+    /**
+     * Releases the backing receive buffer idempotently and marks the inbox closed.
+     *
+     * @param self FrameInbox instance
+     */
+    fn close(self) {
+        if (self.rxBuf.len > 0) {
+            deconstruct(self.rxBuf);
+            self.rxBuf = u8[0];
+        }
+        self.rxLen = 0;
+        self.state = InboxState.closed;
+        self.cancelled = true;
+    }
+
+    /**
+     * Appends caller-fed bytes to the fixed receive slot.
+     *
+     * @param self    FrameInbox instance
+     * @param bytesIn source byte slice
+     * @param len     number of bytes to append
+     * @return true if accepted, false if empty, closed, or overflowing
+     */
+    bool feed(self, u8[] bytesIn, u32 len) {
+        if (self.rxBuf.len == 0 || len == 0 || bytesIn.len < (bytes) len) {
+            return false;
+        }
+        if (len > FrameInbox.RX_CAP - self.rxLen) {
+            return false;
+        }
+        for (u32 i = 0; i < len; i++) {
+            self.rxBuf[self.rxLen + i] = bytesIn[i];
+        }
+        self.rxLen = self.rxLen + len;
+        return true;
+    }
+
+    /**
+     * Waits within the capped budget for buffered bytes, then copies and consumes them.
+     *
+     * @param self      FrameInbox instance
+     * @param timeoutNs poll budget in nanoseconds (clamped to 100 ms)
+     * @param dest      destination byte slice
+     * @param destCap   destination capacity in bytes
+     * @param outLen    single-element u32 slice receiving copied byte count
+     * @return true if bytes were copied into dest, false on timeout, cancel, or overflow
+     */
+    bool poll(self, u64 timeoutNs, u8[] dest, u32 destCap, u32[] outLen) {
+        if (outLen.len > 0) {
+            outLen[0] = 0;
+        }
+        if (self.rxBuf.len == 0 || destCap == 0 || dest.len < (bytes) destCap || outLen.len == 0) {
+            return false;
+        }
+        u64 budget = (timeoutNs > FrameInbox.POLL_MAX_NS) ? FrameInbox.POLL_MAX_NS : timeoutNs;
+        if (self.cancelled) {
+            return false;
+        }
+        if (self.rxLen == 0 && budget == (u64) 0) {
+            return false;
+        }
+        u64 start = net_posix_now_ns();
+        while (true) {
+            if (self.cancelled) {
+                return false;
+            }
+            if (self.rxLen > 0) {
+                break;
+            }
+            if (net_posix_now_ns() - start >= budget) {
+                return false;
+            }
+            net_posix_sleep_us(1000);
+        }
+        u32 n = self.rxLen;
+        if (n > destCap) {
+            return false;
+        }
+        for (u32 i = 0; i < n; i++) {
+            dest[i] = self.rxBuf[i];
+        }
+        self.rxLen = 0;
+        outLen[0] = n;
+        return true;
+    }
+
+    /**
+     * Sets the cancellation flag so active or future polls return immediately.
+     *
+     * @param self FrameInbox instance
+     */
+    fn cancel(self) {
+        self.cancelled = true;
+    }
+
+    /**
+     * Discards all pending buffered bytes without changing state or cancel flag.
+     *
+     * @param self FrameInbox instance
+     */
+    fn clear(self) {
+        self.rxLen = 0;
+    }
+
+    /**
+     * Updates the stored connection state.
+     *
+     * @param self  FrameInbox instance
+     * @param state new connection state
+     */
+    fn setState(self, InboxState state) {
+        self.state = state;
+    }
+
+    /**
+     * Returns the stored connection state.
+     *
+     * @param self FrameInbox instance
+     * @return current state
+     */
+    InboxState getState(self) {
+        return self.state;
+    }
+
+    /**
+     * Sets the default poll timeout, clamped to 100 ms.
+     *
+     * @param self      FrameInbox instance
+     * @param timeoutNs default timeout in nanoseconds
+     */
+    fn setTimeoutNs(self, u64 timeoutNs) {
+        self.timeoutNs = (timeoutNs > FrameInbox.POLL_MAX_NS) ? FrameInbox.POLL_MAX_NS : timeoutNs;
+    }
+
+    /**
+     * Returns the stored default poll timeout in nanoseconds.
+     *
+     * @param self FrameInbox instance
+     * @return timeout in nanoseconds
+     */
+    u64 getTimeoutNs(self) {
+        return self.timeoutNs;
+    }
+
+    /**
+     * Sets or clears the poll cancellation flag.
+     *
+     * @param self      FrameInbox instance
+     * @param cancelled cancellation state
+     */
+    fn setCancelled(self, bool cancelled) {
+        self.cancelled = cancelled;
+    }
+
+    /**
+     * Returns true if the inbox has been cancelled.
+     *
+     * @param self FrameInbox instance
+     * @return cancellation flag
+     */
+    bool isCancelled(self) {
+        return self.cancelled;
+    }
+
+    /**
+     * Returns the number of buffered receive bytes waiting to be polled.
+     *
+     * @param self FrameInbox instance
+     * @return pending byte count
+     */
+    u32 getPending(self) {
+        return self.rxLen;
+    }
+}

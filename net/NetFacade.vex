@@ -1,0 +1,98 @@
+#package core.net
+
+#import core.net.Http
+#import core.net.Json
+
+/**
+ * Convenience network facade combining Http and Json into one-call helpers.
+ *
+ * Provides zero-boilerplate HTTP GET, HTTP GET + JSON parse, and HTTP POST
+ * with JSON Content-Type over caller-owned buffers and Json documents.
+ */
+final class NetFacade {
+    /**
+     * Performs an HTTP GET request to host:port/path into bodyOut[0..cap).
+     *
+     * @param host    target hostname
+     * @param port    target TCP port (0 uses default 80)
+     * @param path    request URI path
+     * @param bodyOut caller-owned receive byte slice
+     * @param cap     receive capacity in bytes
+     * @return HTTP status code, or -1 on transport failure
+     */
+    i64 get(string host, i32 port, string path, u8[] bodyOut, bytes cap) {
+        Http http = Http();
+        Http.setMethod(http, "GET");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        bool ok = Http.perform(http, bodyOut, cap);
+        i64 status = ok ? (i64) Http.getStatus(http) : -1;
+        Http.close(http);
+        deconstruct(http);
+        return status;
+    }
+
+    /**
+     * Performs an HTTP GET request and parses a 200 OK JSON body into doc.
+     *
+     * @param host target hostname
+     * @param port target TCP port (0 uses default 80)
+     * @param path request URI path
+     * @param doc  caller-owned Json document receiving parsed nodes
+     * @return true if HTTP status was 200 and JSON parsing succeeded
+     */
+    bool getJson(string host, i32 port, string path, Json doc) {
+        if (doc == null) {
+            return false;
+        }
+        u8[] body = u8[16384];
+        Http http = Http();
+        Http.setMethod(http, "GET");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        bool ok = Http.perform(http, body, 16384);
+        i32 status = Http.getStatus(http);
+        bytes blen = Http.getBodyLen(http);
+        Http.close(http);
+        deconstruct(http);
+
+        bool parsed = false;
+        if (ok && status == 200 && blen < 16384) {
+            body[blen] = (u8) 0;
+            parsed = Json.parse(doc, (string) body.ptr);
+        }
+        deconstruct(body);
+        return parsed;
+    }
+
+    /**
+     * Performs an HTTP POST with Content-Type: application/json into respBody[0..cap).
+     *
+     * @param host     target hostname
+     * @param port     target TCP port (0 uses default 80)
+     * @param path     request URI path
+     * @param jsonBody NUL-terminated JSON request body
+     * @param respBody caller-owned receive byte slice
+     * @param cap      receive capacity in bytes
+     * @return HTTP status code, or -1 on transport failure
+     */
+    i64 postJson(string host, i32 port, string path, string jsonBody, u8[] respBody, bytes cap) {
+        if (jsonBody == null) {
+            return -1;
+        }
+        Http http = Http();
+        Http.setMethod(http, "POST");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        Http.addHeader(http, "Content-Type", "application/json");
+        Http.setBody(http, jsonBody, jsonBody.len);
+        bool ok = Http.perform(http, respBody, cap);
+        i64 status = ok ? (i64) Http.getStatus(http) : -1;
+        Http.close(http);
+        deconstruct(http);
+        return status;
+    }
+}
