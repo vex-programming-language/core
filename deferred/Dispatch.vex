@@ -1,0 +1,210 @@
+#package core.deferred
+
+#import vex.lang.Slice
+#import vex.re.SpinLock
+
+/**
+ * MPSC deferred-behavior mailbox with one designated consumer.
+ *
+ * Producers post (callback, userdata) pairs under a bounded spinlock; one
+ * designated consumer drains a FIFO snapshot outside the lock. Posts made
+ * during delivery remain pending for the next drain pass, and nested or
+ * concurrent drains are rejected via the atomic draining flag.
+ *
+ * @field lock         spinlock guarding pending buffer mutations and snapshots
+ * @field drainGate    spinlock serializing atomic draining check-and-set
+ * @field itemSlots    pending job slot array
+ * @field count        number of pending items
+ * @field cap          capacity of pending slot array
+ * @field batchSlots   reusable consumer snapshot slot array
+ * @field batchCap     capacity of batch slot array
+ * @field draining     atomic flag preventing concurrent or nested drains
+ * @field pendingCount atomic pending item count snapshot
+ * @field drainedCount atomic total delivered item count
+ * @field slotFn       callback stored on a slot entry
+ * @field slotCtx      opaque userdata stored on a slot entry
+ */
+class Dispatch {
+    struct {
+        SpinLock lock,
+        SpinLock drainGate,
+        []Dispatch itemSlots,
+        bytes count,
+        bytes cap,
+        []Dispatch batchSlots,
+        bytes batchCap,
+        atomic bool draining,
+        atomic bytes pendingCount,
+        atomic u64 drainedCount,
+        fn(any) slotFn,
+        any slotCtx
+    }
+
+    /**
+     * Constructs an empty Dispatch mailbox.
+     */
+    construct() {
+        self.lock = SpinLock();
+        self.drainGate = SpinLock();
+        self.itemSlots = Slice.alloc<Dispatch>(0);
+        self.count = 0;
+        self.cap = 0;
+        self.batchSlots = Slice.alloc<Dispatch>(0);
+        self.batchCap = 0;
+        self.draining = (atomic) false;
+        self.pendingCount = (atomic) ((bytes) 0);
+        self.drainedCount = (atomic) ((u64) 0);
+        self.slotFn = null;
+        self.slotCtx = (any) 0;
+    }
+
+    /**
+     * Constructs a lightweight job slot holding a callback and userdata.
+     *
+     * @param callback callback function
+     * @param userdata borrowed opaque userdata
+     */
+    construct(fn(any) callback, any userdata) {
+        self.itemSlots = Slice.alloc<Dispatch>(0);
+        self.count = 0;
+        self.cap = 0;
+        self.batchSlots = Slice.alloc<Dispatch>(0);
+        self.batchCap = 0;
+        self.draining = (atomic) false;
+        self.pendingCount = (atomic) ((bytes) 0);
+        self.drainedCount = (atomic) ((u64) 0);
+        self.slotFn = callback;
+        self.slotCtx = userdata;
+    }
+
+    /**
+     * Invokes the callback stored in a job slot.
+     *
+     * @param self job slot instance
+     */
+    private fn invokeSlot(self) {
+        if (self.slotFn != null) {
+            self.slotFn(self.slotCtx);
+        }
+    }
+
+    /**
+     * Enqueues a (callback, userdata) job for delivery on the next drain.
+     *
+     * @param self     Dispatch instance
+     * @param callback non-null callback function
+     * @param userdata borrowed opaque context passed to callback
+     * @return true if enqueued, false if callback is null or lock contention occurred
+     */
+    bool post(self, fn(any) callback, any userdata) {
+        if (callback == null) {
+            return false;
+        }
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return false;
+        }
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap > 0 ? self.cap * 2 : 8;
+            []Dispatch nextSlots = Slice.alloc<Dispatch>(nextCap);
+            for (bytes i = 0; i < self.count; i++) {
+                nextSlots[i] = self.itemSlots[i];
+            }
+            Slice.free(self.itemSlots);
+            self.itemSlots = nextSlots;
+            self.cap = nextCap;
+        }
+        self.itemSlots[self.count] = Dispatch(callback, userdata);
+        self.count = self.count + 1;
+        self.pendingCount = (atomic) self.count;
+        SpinLock.unlock(self.lock);
+        return true;
+    }
+
+    /**
+     * Snapshots all pending jobs under the lock and invokes them outside the lock.
+     *
+     * @param self Dispatch instance
+     * @return true if the batch was drained (including empty), false if busy
+     */
+    bool drain(self) {
+        if (!SpinLock.tryLock(self.drainGate, (u64) 0)) {
+            return false;
+        }
+        if ((bool) self.draining) {
+            SpinLock.unlock(self.drainGate);
+            return false;
+        }
+        self.draining = (atomic) true;
+        SpinLock.unlock(self.drainGate);
+
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            self.draining = (atomic) false;
+            return false;
+        }
+        bytes n = self.count;
+        if (n != 0) {
+            []Dispatch snapSlots = self.itemSlots;
+            bytes snapCap = self.cap;
+
+            self.itemSlots = self.batchSlots;
+            self.cap = self.batchCap;
+
+            self.batchSlots = snapSlots;
+            self.batchCap = snapCap;
+
+            self.count = 0;
+            self.pendingCount = (atomic) ((bytes) 0);
+        }
+        SpinLock.unlock(self.lock);
+
+        for (bytes i = 0; i < n; i++) {
+            Dispatch slot = self.batchSlots[i];
+            Dispatch.invokeSlot(slot);
+            deconstruct(slot);
+            self.drainedCount = (atomic) ((u64) self.drainedCount + (u64) 1);
+        }
+
+        self.draining = (atomic) false;
+        return true;
+    }
+
+    /**
+     * Returns an atomic snapshot of the currently pending item count.
+     *
+     * @param self Dispatch instance
+     * @return pending item count
+     */
+    bytes pending(self) {
+        return (bytes) self.pendingCount;
+    }
+
+    /**
+     * Returns an atomic snapshot of the total number of drained items.
+     *
+     * @param self Dispatch instance
+     * @return drained item count
+     */
+    u64 getDrainedCount(self) {
+        return (u64) self.drainedCount;
+    }
+
+    /**
+     * Releases all pending and batch backing slices back to the active arena.
+     *
+     * @param self Dispatch instance
+     */
+    fn close(self) {
+        for (bytes i = 0; i < self.count; i++) {
+            Dispatch slot = self.itemSlots[i];
+            deconstruct(slot);
+        }
+        Slice.free(self.itemSlots);
+        Slice.free(self.batchSlots);
+        self.itemSlots = Slice.alloc<Dispatch>(0);
+        self.batchSlots = Slice.alloc<Dispatch>(0);
+        self.count = 0;
+        self.cap = 0;
+        self.batchCap = 0;
+        self.pendingCount = (atomic) ((bytes) 0);
+    }
+}
