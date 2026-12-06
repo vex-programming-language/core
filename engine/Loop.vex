@@ -1,0 +1,137 @@
+#package core.engine
+
+/**
+ * Fixed-timestep accumulator engine loop.
+ *
+ * Invokes the registered tick callback once per frameMs of accumulated time,
+ * clamping catch-up to at most four steps per pass so stalls cannot spiral into
+ * a death loop. The atomic running flag allows stop() from another thread or
+ * from inside tick() to terminate run() cleanly at the next boundary.
+ *
+ * @field tick     per-step callback receiving userdata
+ * @field userdata opaque context passed to tick
+ * @field frameMs  fixed timestep in milliseconds (must be positive)
+ * @field running  atomic loop activity flag
+ */
+class Loop {
+    extern "time.h" {
+        i64 clock();
+    }
+
+    struct {
+        fn(any) tick,
+        any userdata,
+        i64 frameMs,
+        atomic bool running
+    }
+
+    /**
+     * Constructs a Loop with the given tick callback, userdata, and timestep.
+     *
+     * @param tick              per-frame callback
+     * @param userdata          opaque context handed to tick
+     * @param frameMilliseconds fixed timestep in milliseconds
+     */
+    construct(fn(any) tick, any userdata, i64 frameMilliseconds) {
+        self.tick = tick;
+        self.userdata = userdata;
+        self.frameMs = frameMilliseconds;
+        self.running = (atomic) false;
+    }
+
+    /**
+     * Returns the current monotonic-style clock reading in milliseconds.
+     *
+     * @return elapsed processor time in milliseconds
+     */
+    private i64 nowMs() {
+        return clock() / 1000;
+    }
+
+    /**
+     * Replaces the per-frame tick callback.
+     *
+     * @param self Loop instance
+     * @param tick new tick callback
+     */
+    fn setTick(self, fn(any) tick) {
+        self.tick = tick;
+    }
+
+    /**
+     * Replaces the opaque userdata passed to tick.
+     *
+     * @param self     Loop instance
+     * @param userdata new opaque context
+     */
+    fn setUserdata(self, any userdata) {
+        self.userdata = userdata;
+    }
+
+    /**
+     * Updates the fixed timestep duration in milliseconds.
+     *
+     * @param self              Loop instance
+     * @param frameMilliseconds new timestep in milliseconds
+     */
+    fn setFrameMilliseconds(self, i64 frameMilliseconds) {
+        self.frameMs = frameMilliseconds;
+    }
+
+    /**
+     * Returns whether the loop is currently marked as running.
+     *
+     * @param self Loop instance
+     * @return true if running
+     */
+    bool isRunning(self) {
+        return (bool) self.running;
+    }
+
+    /**
+     * Runs fixed-timestep ticks until stop() is called, clamping catch-up to
+     * four steps per outer iteration.
+     *
+     * @param self Loop instance
+     */
+    fn run(self) {
+        if (self.tick == null) {
+            return;
+        }
+        if (self.frameMs <= 0) {
+            return;
+        }
+
+        self.running = (atomic) true;
+        i64 accumulator = 0;
+        i64 prev = nowMs();
+
+        while ((bool) self.running) {
+            i64 now = nowMs();
+            accumulator = accumulator + (now - prev);
+            prev = now;
+
+            i32 steps = 0;
+            while (accumulator >= self.frameMs && steps < 4) {
+                self.tick(self.userdata);
+                accumulator = accumulator - self.frameMs;
+                steps++;
+                if (!(bool) self.running) {
+                    break;
+                }
+            }
+            if (steps == 4) {
+                accumulator = 0;
+            }
+        }
+    }
+
+    /**
+     * Clears the atomic running flag so an active run() exits cleanly.
+     *
+     * @param self Loop instance
+     */
+    fn stop(self) {
+        self.running = (atomic) false;
+    }
+}
