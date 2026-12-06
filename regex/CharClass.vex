@@ -1,0 +1,201 @@
+#package core.regex
+
+#import vex.lang.Slice
+
+/**
+ * 256-bit byte-membership bitmap for bracket expressions and predefined classes.
+ *
+ * Stores one bit per byte value in a 32-byte slice. Case folding is applied
+ * when bits are added so match-time membership testing is a single bit read.
+ *
+ * @field bits 32-byte bitmap (256 bits)
+ */
+final class CharClass {
+    final u32 CLASS_BYTES = (u32) 32;
+
+    struct {
+        []u8 bits
+    }
+
+    /**
+     * Constructs an empty CharClass with all 256 bits cleared.
+     */
+    construct() {
+        self.bits = Slice.alloc<u8>((bytes) CharClass.CLASS_BYTES);
+    }
+
+    /**
+     * Releases the backing bitmap slice.
+     *
+     * @param self CharClass instance
+     */
+    fn close(self) {
+        if (self.bits.len > 0) {
+            Slice.free(self.bits);
+            self.bits = Slice.alloc<u8>(0);
+        }
+    }
+
+    /**
+     * Sets the bit corresponding to a single byte value.
+     *
+     * @param self CharClass instance
+     * @param b    byte value to set
+     */
+    private fn setBit(self, u8 b) {
+        bytes idx = (bytes) (b >> 3);
+        u8 mask = (u8) ((u32) 1 << (u32) (b & (u8) 7));
+        self.bits[idx] = self.bits[idx] | mask;
+    }
+
+    /**
+     * Sets a byte and, when insensitive is true, its opposite ASCII case.
+     *
+     * @param self        CharClass instance
+     * @param b           byte value to add
+     * @param insensitive true to fold ASCII letter case
+     */
+    private fn addFoldedByte(self, u8 b, bool insensitive) {
+        CharClass.setBit(self, b);
+        if (!insensitive) {
+            return;
+        }
+        if (b >= (u8) 'A' && b <= (u8) 'Z') {
+            CharClass.setBit(self, (u8) ((u32) b + (u32) 32));
+        } else if (b >= (u8) 'a' && b <= (u8) 'z') {
+            CharClass.setBit(self, (u8) ((u32) b - (u32) 32));
+        }
+    }
+
+    /**
+     * Clears all 256 bits in the bitmap.
+     *
+     * @param self CharClass instance
+     */
+    fn clear(self) {
+        for (u32 i = 0; i < CharClass.CLASS_BYTES; i++) {
+            self.bits[(bytes) i] = (u8) 0;
+        }
+    }
+
+    /**
+     * Adds one byte to the class, folding ASCII case if insensitive is true.
+     *
+     * @param self        CharClass instance
+     * @param b           byte value to add
+     * @param insensitive true to fold ASCII letter case
+     */
+    fn addByte(self, u8 b, bool insensitive) {
+        CharClass.addFoldedByte(self, b, insensitive);
+    }
+
+    /**
+     * Adds an inclusive byte range [lo, hi], folding ASCII case if insensitive is true.
+     *
+     * @param self        CharClass instance
+     * @param lo          inclusive lower byte bound
+     * @param hi          inclusive upper byte bound
+     * @param insensitive true to fold ASCII letter case
+     */
+    fn addRange(self, u8 lo, u8 hi, bool insensitive) {
+        if (hi < lo) {
+            return;
+        }
+        for (u32 c = (u32) lo; c <= (u32) hi; c++) {
+            CharClass.addFoldedByte(self, (u8) c, insensitive);
+        }
+    }
+
+    /**
+     * Returns true when letter names a predefined family (d, D, w, W, s, S).
+     *
+     * @param letter escape character following backslash
+     * @return true if letter is a predefined character class
+     */
+    bool isPredefined(utf8 letter) {
+        return letter == (utf8) 'd' || letter == (utf8) 'D'
+            || letter == (utf8) 'w' || letter == (utf8) 'W'
+            || letter == (utf8) 's' || letter == (utf8) 'S';
+    }
+
+    /**
+     * Unions one of the predefined families (d, D, w, W, s, S) into this bitmap.
+     *
+     * @param self   CharClass instance
+     * @param letter predefined class letter
+     */
+    fn addPredefined(self, utf8 letter) {
+        if (letter == (utf8) 'd') {
+            for (u32 c = (u32) '0'; c <= (u32) '9'; c++) {
+                CharClass.setBit(self, (u8) c);
+            }
+        } else if (letter == (utf8) 'D') {
+            for (u32 c = 0; c < (u32) 256; c++) {
+                if (c < (u32) '0' || c > (u32) '9') {
+                    CharClass.setBit(self, (u8) c);
+                }
+            }
+        } else if (letter == (utf8) 'w') {
+            for (u32 c = (u32) '0'; c <= (u32) '9'; c++) {
+                CharClass.setBit(self, (u8) c);
+            }
+            for (u32 c = (u32) 'A'; c <= (u32) 'Z'; c++) {
+                CharClass.setBit(self, (u8) c);
+            }
+            for (u32 c = (u32) 'a'; c <= (u32) 'z'; c++) {
+                CharClass.setBit(self, (u8) c);
+            }
+            CharClass.setBit(self, (u8) '_');
+        } else if (letter == (utf8) 'W') {
+            for (u32 c = 0; c < (u32) 256; c++) {
+                bool word = (c >= (u32) '0' && c <= (u32) '9')
+                    || (c >= (u32) 'A' && c <= (u32) 'Z')
+                    || (c >= (u32) 'a' && c <= (u32) 'z')
+                    || c == (u32) '_';
+                if (!word) {
+                    CharClass.setBit(self, (u8) c);
+                }
+            }
+        } else if (letter == (utf8) 's') {
+            CharClass.setBit(self, (u8) ' ');
+            CharClass.setBit(self, (u8) '\t');
+            CharClass.setBit(self, (u8) '\n');
+            CharClass.setBit(self, (u8) '\r');
+            CharClass.setBit(self, (u8) '\f');
+            CharClass.setBit(self, (u8) '\v');
+        } else if (letter == (utf8) 'S') {
+            for (u32 c = 0; c < (u32) 256; c++) {
+                bool space = c == (u32) ' ' || c == (u32) '\t'
+                    || c == (u32) '\n' || c == (u32) '\r'
+                    || c == (u32) '\f' || c == (u32) '\v';
+                if (!space) {
+                    CharClass.setBit(self, (u8) c);
+                }
+            }
+        }
+    }
+
+    /**
+     * Complements every bit in the 256-bit bitmap.
+     *
+     * @param self CharClass instance
+     */
+    fn negate(self) {
+        for (u32 i = 0; i < CharClass.CLASS_BYTES; i++) {
+            self.bits[(bytes) i] = (u8) ((u32) self.bits[(bytes) i] ^ (u32) 0xFF);
+        }
+    }
+
+    /**
+     * Tests whether byte b is a member of this character class.
+     *
+     * @param self CharClass instance
+     * @param b    byte value to test
+     * @return true if b is in the class
+     */
+    bool test(self, u8 b) {
+        bytes idx = (bytes) (b >> 3);
+        u8 mask = (u8) ((u32) 1 << (u32) (b & (u8) 7));
+        return (self.bits[idx] & mask) != (u8) 0;
+    }
+}

@@ -1,0 +1,505 @@
+#package core.regex
+
+#import vex.lang.Slice
+#import core.regex.CharClass
+#import core.regex.RegexProgram
+#import core.regex.Span
+
+/**
+ * Bounded, backtracking-free Pike-VM simulator for a compiled RegexProgram.
+ *
+ * Pre-allocates all thread lists, capture tables, and epsilon-closure work stack
+ * up front so matching performs zero allocations and runs in linear time relative
+ * to subject length for a fixed compiled program.
+ *
+ * @field program       borrowed compiled RegexProgram
+ * @field clistPc       current thread list program counters
+ * @field clistCap      current thread list capture row indices
+ * @field clistSeen     current thread list per-position visited marks
+ * @field clistCount    number of threads in current list
+ * @field clistCapBase  capture region base row for current list
+ * @field nlistPc       next thread list program counters
+ * @field nlistCap      next thread list capture row indices
+ * @field nlistSeen     next thread list per-position visited marks
+ * @field nlistCount    number of threads in next list
+ * @field nlistCapBase  capture region base row for next list
+ * @field stackPc       epsilon-closure work stack program counters
+ * @field stackSlot     epsilon-closure work stack capture slot indices
+ * @field stackValue    epsilon-closure work stack saved capture offsets
+ * @field stackRestore  epsilon-closure work stack restore flags
+ * @field caps          two capture regions (2 * capRowCount * capStride)
+ * @field work          closure working capture row
+ * @field seed          all-unset initial capture row
+ * @field best          winning capture row
+ * @field capStride     capture offset slots per row
+ * @field capRowCount   capture rows per region
+ * @field stackCapacity epsilon-closure work stack capacity
+ * @field valid         true if VM scratch buffers were initialized
+ */
+final class RegexVm {
+    struct {
+        RegexProgram program,
+        []u32 clistPc,
+        []u32 clistCap,
+        []u32 clistSeen,
+        u32 clistCount,
+        u32 clistCapBase,
+        []u32 nlistPc,
+        []u32 nlistCap,
+        []u32 nlistSeen,
+        u32 nlistCount,
+        u32 nlistCapBase,
+        []u32 stackPc,
+        []u32 stackSlot,
+        []bytes stackValue,
+        []u8 stackRestore,
+        []bytes caps,
+        []bytes work,
+        []bytes seed,
+        []bytes best,
+        u32 capStride,
+        u32 capRowCount,
+        u32 stackCapacity,
+        bool valid
+    }
+
+    /**
+     * Constructs a RegexVm sized for the given compiled program and capture group count.
+     *
+     * @param program    compiled RegexProgram
+     * @param groupCount number of capturing groups (excluding whole-match group 0)
+     */
+    construct(RegexProgram program, u32 groupCount) {
+        self.program = program;
+        self.clistCount = (u32) 0;
+        self.clistCapBase = (u32) 0;
+        self.nlistCount = (u32) 0;
+        self.nlistCapBase = (u32) 0;
+        u32 n = RegexProgram.count(program);
+        if (n == (u32) 0) {
+            self.clistPc = Slice.alloc<u32>(0);
+            self.clistCap = Slice.alloc<u32>(0);
+            self.clistSeen = Slice.alloc<u32>(0);
+            self.nlistPc = Slice.alloc<u32>(0);
+            self.nlistCap = Slice.alloc<u32>(0);
+            self.nlistSeen = Slice.alloc<u32>(0);
+            self.stackPc = Slice.alloc<u32>(0);
+            self.stackSlot = Slice.alloc<u32>(0);
+            self.stackValue = Slice.alloc<bytes>(0);
+            self.stackRestore = Slice.alloc<u8>(0);
+            self.caps = Slice.alloc<bytes>(0);
+            self.work = Slice.alloc<bytes>(0);
+            self.seed = Slice.alloc<bytes>(0);
+            self.best = Slice.alloc<bytes>(0);
+            self.capStride = (u32) 0;
+            self.capRowCount = (u32) 0;
+            self.stackCapacity = (u32) 0;
+            self.valid = false;
+            return;
+        }
+        u32 stride = (u32) 2 * (groupCount + (u32) 1);
+        u32 stackCap = (u32) 4 * n + (u32) 8;
+        self.capStride = stride;
+        self.capRowCount = n;
+        self.stackCapacity = stackCap;
+        bytes bn = (bytes) n;
+        bytes bstride = (bytes) stride;
+        bytes totalCaps = (bytes) 2 * bn * bstride;
+
+        self.clistPc = Slice.alloc<u32>(bn);
+        self.clistCap = Slice.alloc<u32>(bn);
+        self.clistSeen = Slice.alloc<u32>(bn);
+        self.nlistPc = Slice.alloc<u32>(bn);
+        self.nlistCap = Slice.alloc<u32>(bn);
+        self.nlistSeen = Slice.alloc<u32>(bn);
+        self.stackPc = Slice.alloc<u32>((bytes) stackCap);
+        self.stackSlot = Slice.alloc<u32>((bytes) stackCap);
+        self.stackValue = Slice.alloc<bytes>((bytes) stackCap);
+        self.stackRestore = Slice.alloc<u8>((bytes) stackCap);
+        self.caps = Slice.alloc<bytes>(totalCaps);
+        self.work = Slice.alloc<bytes>(bstride);
+        self.seed = Slice.alloc<bytes>(bstride);
+        self.best = Slice.alloc<bytes>(bstride);
+
+        for (bytes i = 0; i < totalCaps; i++) {
+            self.caps[i] = Span.UNSET;
+        }
+        for (bytes i = 0; i < bstride; i++) {
+            self.seed[i] = Span.UNSET;
+            self.best[i] = Span.UNSET;
+            self.work[i] = Span.UNSET;
+        }
+        self.valid = true;
+    }
+
+    /**
+     * Releases all pre-allocated VM scratch buffers.
+     *
+     * @param self RegexVm instance
+     */
+    fn close(self) {
+        if (self.clistPc.len > 0) {
+            Slice.free(self.clistPc);
+            self.clistPc = Slice.alloc<u32>(0);
+        }
+        if (self.clistCap.len > 0) {
+            Slice.free(self.clistCap);
+            self.clistCap = Slice.alloc<u32>(0);
+        }
+        if (self.clistSeen.len > 0) {
+            Slice.free(self.clistSeen);
+            self.clistSeen = Slice.alloc<u32>(0);
+        }
+        if (self.nlistPc.len > 0) {
+            Slice.free(self.nlistPc);
+            self.nlistPc = Slice.alloc<u32>(0);
+        }
+        if (self.nlistCap.len > 0) {
+            Slice.free(self.nlistCap);
+            self.nlistCap = Slice.alloc<u32>(0);
+        }
+        if (self.nlistSeen.len > 0) {
+            Slice.free(self.nlistSeen);
+            self.nlistSeen = Slice.alloc<u32>(0);
+        }
+        if (self.stackPc.len > 0) {
+            Slice.free(self.stackPc);
+            self.stackPc = Slice.alloc<u32>(0);
+        }
+        if (self.stackSlot.len > 0) {
+            Slice.free(self.stackSlot);
+            self.stackSlot = Slice.alloc<u32>(0);
+        }
+        if (self.stackValue.len > 0) {
+            Slice.free(self.stackValue);
+            self.stackValue = Slice.alloc<bytes>(0);
+        }
+        if (self.stackRestore.len > 0) {
+            Slice.free(self.stackRestore);
+            self.stackRestore = Slice.alloc<u8>(0);
+        }
+        if (self.caps.len > 0) {
+            Slice.free(self.caps);
+            self.caps = Slice.alloc<bytes>(0);
+        }
+        if (self.work.len > 0) {
+            Slice.free(self.work);
+            self.work = Slice.alloc<bytes>(0);
+        }
+        if (self.seed.len > 0) {
+            Slice.free(self.seed);
+            self.seed = Slice.alloc<bytes>(0);
+        }
+        if (self.best.len > 0) {
+            Slice.free(self.best);
+            self.best = Slice.alloc<bytes>(0);
+        }
+        self.valid = false;
+    }
+
+    /**
+     * Returns ASCII-lowercase byte value without locale sensitivity.
+     *
+     * @param c input byte
+     * @return lowercased byte
+     */
+    private u8 lowerByte(u8 c) {
+        if (c >= (u8) 'A' && c <= (u8) 'Z') {
+            return (u8) ((u32) c + (u32) 32);
+        }
+        return c;
+    }
+
+    /**
+     * Tests whether a consuming instruction at pc matches the given byte.
+     *
+     * @param self    RegexVm instance
+     * @param classes compiled CharClass slice
+     * @param pc      instruction program counter
+     * @param b       folded subject byte
+     * @param dotall  true if OP_ANY matches newline
+     * @return true if the instruction consumes b
+     */
+    private bool instMatches(self, []CharClass classes, u32 pc, u8 b, bool dotall) {
+        u8 op = RegexProgram.opAt(self.program, pc);
+        if (op == RegexProgram.OP_CHAR) {
+            return b == RegexProgram.byteAt(self.program, pc);
+        }
+        if (op == RegexProgram.OP_ANY) {
+            if (dotall) {
+                return true;
+            }
+            return b != (u8) '\n';
+        }
+        if (op == RegexProgram.OP_CLASS) {
+            u32 clsIdx = RegexProgram.aAt(self.program, pc);
+            if ((bytes) clsIdx >= classes.len) {
+                return false;
+            }
+            return CharClass.test(classes[(bytes) clsIdx], b);
+        }
+        return false;
+    }
+
+    /**
+     * Computes the epsilon-closure from pc0 and appends reachable states to
+     * either clist (toNext=false) or nlist (toNext=true).
+     *
+     * @param self         RegexVm instance
+     * @param toNext       true to append to nlist, false for clist
+     * @param pc0          initial program counter
+     * @param parentIsSeed true to initialize work captures from seed, else caps[parentOffset]
+     * @param parentOffset base offset into caps when parentIsSeed is false
+     * @param pos          current subject byte position
+     * @param subject      subject string
+     * @param length       subject byte length
+     * @param multiline    true if '^' and '$' match line boundaries
+     */
+    private fn addThread(self, bool toNext, u32 pc0, bool parentIsSeed, bytes parentOffset, bytes pos, string subject, bytes length, bool multiline) {
+        bytes stride = (bytes) self.capStride;
+        u32 programCount = RegexProgram.count(self.program);
+        for (bytes i = 0; i < stride; i++) {
+            self.work[i] = parentIsSeed ? self.seed[i] : self.caps[parentOffset + i];
+        }
+        u32 sp = (u32) 0;
+        self.stackPc[0] = pc0;
+        self.stackRestore[0] = (u8) 0;
+        sp = (u32) 1;
+
+        while (sp > (u32) 0) {
+            sp = sp - (u32) 1;
+            bytes bsp = (bytes) sp;
+            u8 restore = self.stackRestore[bsp];
+            if (restore != (u8) 0) {
+                u32 slot = self.stackSlot[bsp];
+                self.work[(bytes) slot] = self.stackValue[bsp];
+                continue;
+            }
+            u32 pc = self.stackPc[bsp];
+            if (pc >= programCount) {
+                continue;
+            }
+            u32 already = toNext ? self.nlistSeen[(bytes) pc] : self.clistSeen[(bytes) pc];
+            if (already != (u32) 0) {
+                continue;
+            }
+            if (toNext) {
+                self.nlistSeen[(bytes) pc] = (u32) 1;
+            } else {
+                self.clistSeen[(bytes) pc] = (u32) 1;
+            }
+
+            u8 op = RegexProgram.opAt(self.program, pc);
+            if (op == RegexProgram.OP_JUMP) {
+                self.stackPc[(bytes) sp] = RegexProgram.aAt(self.program, pc);
+                self.stackRestore[(bytes) sp] = (u8) 0;
+                sp = sp + (u32) 1;
+            } else if (op == RegexProgram.OP_SPLIT) {
+                self.stackPc[(bytes) sp] = RegexProgram.bAt(self.program, pc);
+                self.stackRestore[(bytes) sp] = (u8) 0;
+                sp = sp + (u32) 1;
+                self.stackPc[(bytes) sp] = RegexProgram.aAt(self.program, pc);
+                self.stackRestore[(bytes) sp] = (u8) 0;
+                sp = sp + (u32) 1;
+            } else if (op == RegexProgram.OP_SAVE) {
+                u32 slot = RegexProgram.aAt(self.program, pc);
+                self.stackPc[(bytes) sp] = (u32) 0;
+                self.stackSlot[(bytes) sp] = slot;
+                self.stackValue[(bytes) sp] = self.work[(bytes) slot];
+                self.stackRestore[(bytes) sp] = (u8) 1;
+                sp = sp + (u32) 1;
+                self.stackPc[(bytes) sp] = pc + (u32) 1;
+                self.stackRestore[(bytes) sp] = (u8) 0;
+                sp = sp + (u32) 1;
+                self.work[(bytes) slot] = pos;
+            } else if (op == RegexProgram.OP_BOL) {
+                if (pos == 0 || (multiline && subject[pos - 1] == (utf8) '\n')) {
+                    self.stackPc[(bytes) sp] = pc + (u32) 1;
+                    self.stackRestore[(bytes) sp] = (u8) 0;
+                    sp = sp + (u32) 1;
+                }
+            } else if (op == RegexProgram.OP_EOL) {
+                if (pos == length || (multiline && subject[pos] == (utf8) '\n')) {
+                    self.stackPc[(bytes) sp] = pc + (u32) 1;
+                    self.stackRestore[(bytes) sp] = (u8) 0;
+                    sp = sp + (u32) 1;
+                }
+            } else {
+                u32 index = toNext ? self.nlistCount : self.clistCount;
+                if (index >= self.capRowCount) {
+                    continue;
+                }
+                u32 capBase = toNext ? self.nlistCapBase : self.clistCapBase;
+                bytes dstBase = (bytes) (capBase + index) * stride;
+                for (bytes i = 0; i < stride; i++) {
+                    self.caps[dstBase + i] = self.work[i];
+                }
+                if (toNext) {
+                    self.nlistPc[(bytes) index] = pc;
+                    self.nlistCap[(bytes) index] = capBase + index;
+                    self.nlistCount = index + (u32) 1;
+                } else {
+                    self.clistPc[(bytes) index] = pc;
+                    self.clistCap[(bytes) index] = capBase + index;
+                    self.clistCount = index + (u32) 1;
+                }
+            }
+        }
+    }
+
+    /**
+     * Swaps the current and next thread lists between subject positions.
+     *
+     * @param self RegexVm instance
+     */
+    private fn swapLists(self) {
+        []u32 tmpPc = self.clistPc;
+        self.clistPc = self.nlistPc;
+        self.nlistPc = tmpPc;
+
+        []u32 tmpCap = self.clistCap;
+        self.clistCap = self.nlistCap;
+        self.nlistCap = tmpCap;
+
+        []u32 tmpSeen = self.clistSeen;
+        self.clistSeen = self.nlistSeen;
+        self.nlistSeen = tmpSeen;
+
+        u32 tmpCount = self.clistCount;
+        self.clistCount = self.nlistCount;
+        self.nlistCount = tmpCount;
+
+        u32 tmpBase = self.clistCapBase;
+        self.clistCapBase = self.nlistCapBase;
+        self.nlistCapBase = tmpBase;
+    }
+
+    /**
+     * Executes the Pike-VM simulation over the subject byte span.
+     *
+     * @param self       RegexVm instance
+     * @param classes    compiled CharClass slice
+     * @param subject    subject string
+     * @param length     subject byte length
+     * @param anchored   true to anchor start at offset 0
+     * @param ignoreCase true to fold ASCII case on subject bytes
+     * @param dotall     true if '.' matches newline
+     * @param multiline  true if '^' and '$' match line boundaries
+     * @param full       true to accept only at subject end
+     * @return true if a match was found
+     */
+    private bool runInternal(self, []CharClass classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline, bool full) {
+        if (!self.valid) {
+            return false;
+        }
+        u32 n = self.capRowCount;
+        bytes stride = (bytes) self.capStride;
+        self.clistCount = (u32) 0;
+        self.clistCapBase = (u32) 0;
+        self.nlistCount = (u32) 0;
+        self.nlistCapBase = n;
+        for (u32 i = 0; i < n; i++) {
+            self.clistSeen[(bytes) i] = (u32) 0;
+            self.nlistSeen[(bytes) i] = (u32) 0;
+        }
+
+        bool matched = false;
+        bytes pos = 0;
+        while (true) {
+            if (self.clistCount == (u32) 0 && matched) {
+                break;
+            }
+            if (!matched && (!anchored || pos == 0) && pos <= length) {
+                RegexVm.addThread(self, false, (u32) 0, true, 0, pos, subject, length, multiline);
+            }
+            self.nlistCount = (u32) 0;
+            for (u32 i = 0; i < n; i++) {
+                self.nlistSeen[(bytes) i] = (u32) 0;
+            }
+            for (u32 i = 0; i < self.clistCount; i++) {
+                u32 pc = self.clistPc[(bytes) i];
+                if (pc >= RegexProgram.count(self.program)) {
+                    continue;
+                }
+                u8 op = RegexProgram.opAt(self.program, pc);
+                if (op == RegexProgram.OP_MATCH) {
+                    if (full && pos != length) {
+                        continue;
+                    }
+                    matched = true;
+                    bytes srcBase = (bytes) self.clistCap[(bytes) i] * stride;
+                    for (bytes s = 0; s < stride; s++) {
+                        self.best[s] = self.caps[srcBase + s];
+                    }
+                    break;
+                }
+                if (pos < length) {
+                    u8 b = (u8) subject[pos];
+                    u8 folded = ignoreCase ? RegexVm.lowerByte(b) : b;
+                    if (RegexVm.instMatches(self, classes, pc, folded, dotall)) {
+                        bytes parentOff = (bytes) self.clistCap[(bytes) i] * stride;
+                        RegexVm.addThread(self, true, pc + (u32) 1, false, parentOff, pos + 1, subject, length, multiline);
+                    }
+                }
+            }
+            RegexVm.swapLists(self);
+            if (pos >= length) {
+                break;
+            }
+            pos = pos + 1;
+        }
+        return matched;
+    }
+
+    /**
+     * Runs an anchored or unanchored Pike-VM search.
+     *
+     * @param self       RegexVm instance
+     * @param classes    compiled CharClass slice
+     * @param subject    subject string
+     * @param length     subject byte length
+     * @param anchored   true to anchor start at offset 0
+     * @param ignoreCase true to fold ASCII case on subject bytes
+     * @param dotall     true if '.' matches newline
+     * @param multiline  true if '^' and '$' match line boundaries
+     * @return true if a match was found
+     */
+    bool run(self, []CharClass classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline) {
+        return RegexVm.runInternal(self, classes, subject, length, anchored, ignoreCase, dotall, multiline, false);
+    }
+
+    /**
+     * Runs a full-subject Pike-VM match anchored at start and end.
+     *
+     * @param self       RegexVm instance
+     * @param classes    compiled CharClass slice
+     * @param subject    subject string
+     * @param length     subject byte length
+     * @param ignoreCase true to fold ASCII case on subject bytes
+     * @param dotall     true if '.' matches newline
+     * @param multiline  true if '^' and '$' match line boundaries
+     * @return true if the entire subject matched
+     */
+    bool runFull(self, []CharClass classes, string subject, bytes length, bool ignoreCase, bool dotall, bool multiline) {
+        return RegexVm.runInternal(self, classes, subject, length, true, ignoreCase, dotall, multiline, true);
+    }
+
+    /**
+     * Returns the winning capture Span for the specified group (0 = whole match).
+     *
+     * @param self  RegexVm instance
+     * @param group capture group index
+     * @return matched Span, or Span.none() if the group did not participate
+     */
+    Span span(self, u32 group) {
+        bytes slot = (bytes) 2 * (bytes) group;
+        if (!self.valid || slot + 1 >= (bytes) self.capStride) {
+            return Span.none();
+        }
+        Span s = Span(self.best[slot], self.best[slot + 1]);
+        if (!Span.isSet(s)) {
+            return Span.none();
+        }
+        return s;
+    }
+}

@@ -1,0 +1,357 @@
+#package core.regex
+
+#import vex.lang.Slice
+#import core.lang.Str
+#import core.regex.CharClass
+#import core.regex.NodeList
+#import core.regex.RegexParser
+#import core.regex.RegexProgram
+#import core.regex.RegexVm
+#import core.regex.Span
+
+/**
+ * Compiled, byte-oriented regular expression backed by a Thompson NFA and Pike-VM.
+ *
+ * Parses a pattern string once into a flat AST, lowers it into a Thompson-NFA
+ * instruction stream, and retains compiled character-class bitmaps. Matching
+ * allocates bounded per-call VM scratch and runs in linear time relative to
+ * subject length without backtracking.
+ *
+ * @field pattern    source pattern string
+ * @field flags      compile option bitmask (DEFAULT, CASE_INSENSITIVE, DOTALL, MULTILINE)
+ * @field groupCount number of capturing groups excluding whole-match group 0
+ * @field program    compiled Thompson-NFA instruction stream
+ * @field classes    compiled 256-bit character class bitmaps
+ * @field classCount number of active character class bitmaps
+ * @field valid      true if pattern compiled without error
+ * @field error      compile error message if valid is false
+ */
+final class Regex {
+    final u32 DEFAULT = (u32) 0;
+    final u32 CASE_INSENSITIVE = (u32) 1;
+    final u32 DOTALL = (u32) 2;
+    final u32 MULTILINE = (u32) 4;
+
+    struct {
+        string pattern,
+        u32 flags,
+        u32 groupCount,
+        RegexProgram program,
+        []CharClass classes,
+        u32 classCount,
+        bool valid,
+        string error
+    }
+
+    /**
+     * Compiles a regular expression pattern with DEFAULT flags.
+     *
+     * @param pattern NUL-terminated regex pattern string
+     */
+    construct(string pattern) {
+        self.pattern = pattern;
+        self.flags = Regex.DEFAULT;
+        self.groupCount = (u32) 0;
+        self.program = RegexProgram();
+        self.classes = Slice.alloc<CharClass>(0);
+        self.classCount = (u32) 0;
+        self.valid = false;
+        self.error = "";
+        Regex.compile(self, pattern, Regex.DEFAULT);
+    }
+
+    /**
+     * Compiles a regular expression pattern with explicit option flags.
+     *
+     * @param pattern NUL-terminated regex pattern string
+     * @param flags   bitmask of CASE_INSENSITIVE, DOTALL, and MULTILINE
+     */
+    construct(string pattern, u32 flags) {
+        self.pattern = pattern;
+        self.flags = flags;
+        self.groupCount = (u32) 0;
+        self.program = RegexProgram();
+        self.classes = Slice.alloc<CharClass>(0);
+        self.classCount = (u32) 0;
+        self.valid = false;
+        self.error = "";
+        Regex.compile(self, pattern, flags);
+    }
+
+    /**
+     * Releases the compiled instruction stream and character class bitmaps.
+     *
+     * @param self Regex instance
+     */
+    fn close(self) {
+        RegexProgram.close(self.program);
+        if (self.classes.len > 0) {
+            for (u32 i = 0; i < self.classCount; i++) {
+                CharClass.close(self.classes[(bytes) i]);
+            }
+            Slice.free(self.classes);
+            self.classes = Slice.alloc<CharClass>(0);
+        }
+        self.classCount = (u32) 0;
+        self.valid = false;
+    }
+
+    /**
+     * Parses pattern into an AST and emits the Thompson-NFA program.
+     *
+     * @param self    Regex instance
+     * @param pattern pattern text
+     * @param flags   compile flags
+     */
+    private fn compile(self, string pattern, u32 flags) {
+        bool ignoreCase = (flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        RegexParser parser = RegexParser(pattern, pattern.len, ignoreCase);
+        u32 root = RegexParser.parse(parser);
+        bool ok = root != NodeList.NODE_NONE && RegexParser.ok(parser);
+        if (ok) {
+            self.groupCount = RegexParser.groupCount(parser);
+            ok = RegexProgram.build(self.program, RegexParser.nodes(parser), root);
+            if (!ok) {
+                self.error = "program too large (program ceiling)";
+            }
+        } else {
+            self.error = RegexParser.error(parser);
+        }
+        if (ok) {
+            u32 cc = RegexParser.classCount(parser);
+            []CharClass released = RegexParser.releaseClasses(parser);
+            if (self.classes.len > 0) {
+                Slice.free(self.classes);
+            }
+            self.classes = released;
+            self.classCount = cc;
+            self.valid = true;
+        } else {
+            RegexProgram.close(self.program);
+            self.valid = false;
+        }
+        RegexParser.close(parser);
+    }
+
+    /**
+     * Returns true if the pattern compiled successfully.
+     *
+     * @param self Regex instance
+     * @return true if valid
+     */
+    bool isValid(self) {
+        return self.valid;
+    }
+
+    /**
+     * Returns the compile error message, or empty string if valid.
+     *
+     * @param self Regex instance
+     * @return error message
+     */
+    string error(self) {
+        return self.error;
+    }
+
+    /**
+     * Returns the original pattern string.
+     *
+     * @param self Regex instance
+     * @return pattern string
+     */
+    string pattern(self) {
+        return self.pattern;
+    }
+
+    /**
+     * Returns the compile flags bitmask.
+     *
+     * @param self Regex instance
+     * @return flags bitmask
+     */
+    u32 flags(self) {
+        return self.flags;
+    }
+
+    /**
+     * Returns the number of capturing groups excluding whole-match group 0.
+     *
+     * @param self Regex instance
+     * @return capturing group count
+     */
+    u32 groupCount(self) {
+        return self.groupCount;
+    }
+
+    /**
+     * Returns the number of compiled Thompson-NFA instructions.
+     *
+     * @param self Regex instance
+     * @return instruction count
+     */
+    u32 instCount(self) {
+        return RegexProgram.count(self.program);
+    }
+
+    /**
+     * Returns the number of compiled character-class bitmaps.
+     *
+     * @param self Regex instance
+     * @return character class count
+     */
+    u32 classCount(self) {
+        return self.classCount;
+    }
+
+    /**
+     * Returns true when the pattern matches anywhere in subject.
+     *
+     * @param self    Regex instance
+     * @param subject subject string
+     * @return true if matched
+     */
+    bool isMatch(self, string subject) {
+        if (!self.valid) {
+            return false;
+        }
+        RegexVm vm = RegexVm(self.program, self.groupCount);
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool hit = RegexVm.run(vm, self.classes, subject, subject.len, false, ignoreCase, dotall, multiline);
+        RegexVm.close(vm);
+        return hit;
+    }
+
+    /**
+     * Returns true when the pattern matches and consumes the entire subject.
+     *
+     * @param self    Regex instance
+     * @param subject subject string
+     * @return true if the entire subject matched
+     */
+    bool isFullMatch(self, string subject) {
+        if (!self.valid) {
+            return false;
+        }
+        RegexVm vm = RegexVm(self.program, self.groupCount);
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool hit = RegexVm.runFull(vm, self.classes, subject, subject.len, ignoreCase, dotall, multiline);
+        bool fullOk = false;
+        if (hit) {
+            Span whole = RegexVm.span(vm, (u32) 0);
+            fullOk = whole.start == 0 && whole.end == subject.len;
+        }
+        RegexVm.close(vm);
+        return fullOk;
+    }
+
+    /**
+     * Finds the first leftmost match in subject[0..length) and returns its Span.
+     *
+     * @param self    Regex instance
+     * @param subject subject string
+     * @param length  subject byte length
+     * @return matched Span, or Span.none() if no match
+     */
+    Span find(self, string subject, bytes length) {
+        if (!self.valid) {
+            return Span.none();
+        }
+        bytes clamped = (length <= subject.len) ? length : subject.len;
+        RegexVm vm = RegexVm(self.program, self.groupCount);
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool hit = RegexVm.run(vm, self.classes, subject, clamped, false, ignoreCase, dotall, multiline);
+        Span out = hit ? RegexVm.span(vm, (u32) 0) : Span.none();
+        RegexVm.close(vm);
+        return out;
+    }
+
+    /**
+     * Finds the first leftmost match and writes group spans into outSpans.
+     *
+     * @param self     Regex instance
+     * @param subject  subject string
+     * @param length   subject byte length
+     * @param outSpans destination Span slice for groups 0..groupCount
+     * @return total groups (groupCount + 1) on match, or 0 if no match
+     */
+    u32 findGroups(self, string subject, bytes length, []Span outSpans) {
+        if (!self.valid) {
+            return (u32) 0;
+        }
+        bytes clamped = (length <= subject.len) ? length : subject.len;
+        RegexVm vm = RegexVm(self.program, self.groupCount);
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool hit = RegexVm.run(vm, self.classes, subject, clamped, false, ignoreCase, dotall, multiline);
+        if (!hit) {
+            RegexVm.close(vm);
+            return (u32) 0;
+        }
+        u32 groups = self.groupCount + (u32) 1;
+        bytes fill = ((bytes) groups < outSpans.len) ? (bytes) groups : outSpans.len;
+        for (bytes g = 0; g < fill; g++) {
+            outSpans[g] = RegexVm.span(vm, (u32) g);
+        }
+        RegexVm.close(vm);
+        return groups;
+    }
+
+    /**
+     * Writes a "/pattern/flags (groups=G, insts=I)" summary into dest.
+     *
+     * @param self Regex instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toString(self, Str dest) {
+        Str.put(dest, "/");
+        Str.put(dest, self.pattern);
+        Str.put(dest, "/");
+        if ((self.flags & Regex.CASE_INSENSITIVE) != (u32) 0) {
+            Str.put(dest, "i");
+        }
+        if ((self.flags & Regex.DOTALL) != (u32) 0) {
+            Str.put(dest, "s");
+        }
+        if ((self.flags & Regex.MULTILINE) != (u32) 0) {
+            Str.put(dest, "m");
+        }
+        Str.put(dest, " (groups=");
+        Str.putU64(dest, (u64) self.groupCount);
+        Str.put(dest, ", insts=");
+        Str.putU64(dest, (u64) RegexProgram.count(self.program));
+        Str.put(dest, ")");
+        return !dest.truncated;
+    }
+
+    /**
+     * Writes a by-name field summary of this Regex into dest.
+     *
+     * @param self Regex instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toStringStruct(self, Str dest) {
+        Str.put(dest, "Regex { pattern=");
+        Str.putQuoted(dest, self.pattern);
+        Str.put(dest, ", flags=");
+        Str.putU64(dest, (u64) self.flags);
+        Str.put(dest, ", groupCount=");
+        Str.putU64(dest, (u64) self.groupCount);
+        Str.put(dest, ", instCount=");
+        Str.putU64(dest, (u64) RegexProgram.count(self.program));
+        Str.put(dest, ", classCount=");
+        Str.putU64(dest, (u64) self.classCount);
+        Str.put(dest, ", valid=");
+        Str.put(dest, self.valid ? "true" : "false");
+        Str.put(dest, " }");
+        return !dest.truncated;
+    }
+}
