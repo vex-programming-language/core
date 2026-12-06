@@ -1,0 +1,134 @@
+#package core.system
+
+/**
+ * macOS CoreGraphics / ImageIO image decoder wrapper.
+ *
+ * Decodes PNG or JPEG data from memory into an RGBA8 pixel buffer via
+ * system_mac. Call close(self) to release the decoded pixel buffer and
+ * native handle idempotently.
+ *
+ * @field handle opaque native image handle (0 when closed)
+ */
+final class ImageMac {
+    extern "shim/system_mac.h" {
+        u64 vex_sys_image_open(chars fileData);
+        u64 vex_sys_image_open_raw(u64 fileDataAddr, bytes fileSize);
+        u64 vex_sys_image_pixels(u64 handle);
+        bytes vex_sys_image_width(u64 handle);
+        bytes vex_sys_image_height(u64 handle);
+        fn vex_sys_image_close(u64 handle);
+    }
+
+    struct {
+        u64 handle
+    }
+
+    /**
+     * Constructs an unopened ImageMac handle.
+     */
+    construct() {
+        self.handle = (u64) 0;
+    }
+
+    /**
+     * Decodes encoded image bytes into an RGBA8 pixel buffer.
+     *
+     * @param self     ImageMac instance
+     * @param fileData encoded PNG/JPEG bytes
+     * @return true if decoding succeeded
+     */
+    bool open(self, chars fileData) {
+        ImageMac.close(self);
+        if (fileData.len == 0) {
+            return false;
+        }
+        u64 h = vex_sys_image_open(fileData);
+        if (h == (u64) 0) {
+            return false;
+        }
+        self.handle = h;
+        return true;
+    }
+
+    /**
+     * Decodes encoded image bytes from a raw memory address and size.
+     *
+     * @param self         ImageMac instance
+     * @param fileDataAddr base address of encoded image bytes
+     * @param fileSize     byte length of encoded image data
+     * @return true if decoding succeeded
+     */
+    bool openRaw(self, u64 fileDataAddr, bytes fileSize) {
+        ImageMac.close(self);
+        if (fileDataAddr == (u64) 0 || fileSize == 0) {
+            return false;
+        }
+        u64 h = vex_sys_image_open_raw(fileDataAddr, fileSize);
+        if (h == (u64) 0) {
+            return false;
+        }
+        self.handle = h;
+        return true;
+    }
+
+    /**
+     * Returns the native address of the decoded RGBA8 pixel buffer, or 0 if closed.
+     *
+     * @param self ImageMac instance
+     * @return pixel buffer address as u64
+     */
+    u64 pixels(self) {
+        if (self.handle == (u64) 0) {
+            return (u64) 0;
+        }
+        return vex_sys_image_pixels(self.handle);
+    }
+
+    /**
+     * Returns the decoded image width in pixels, or 0 if closed.
+     *
+     * @param self ImageMac instance
+     * @return width in pixels
+     */
+    bytes width(self) {
+        if (self.handle == (u64) 0) {
+            return 0;
+        }
+        return vex_sys_image_width(self.handle);
+    }
+
+    /**
+     * Returns the decoded image height in pixels, or 0 if closed.
+     *
+     * @param self ImageMac instance
+     * @return height in pixels
+     */
+    bytes height(self) {
+        if (self.handle == (u64) 0) {
+            return 0;
+        }
+        return vex_sys_image_height(self.handle);
+    }
+
+    /**
+     * Reports whether an image is currently decoded and open.
+     *
+     * @param self ImageMac instance
+     * @return true if open
+     */
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Releases the decoded RGBA8 pixel buffer and native handle idempotently.
+     *
+     * @param self ImageMac instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            vex_sys_image_close(self.handle);
+            self.handle = (u64) 0;
+        }
+    }
+}

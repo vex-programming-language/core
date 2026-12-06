@@ -1,0 +1,168 @@
+#package core.system
+
+#import core.time.Nanotime
+#import vex.lang.Chars
+
+/**
+ * Unified system initialization and explicit process-environment snapshot.
+ *
+ * Boots core engine subsystems via initializeAll() and captures an explicit
+ * session environment snapshot bound to caller-supplied debug and export paths.
+ * Call close(self) or freeEnvironment(self) to release the captured table
+ * idempotently.
+ *
+ * @field entries    captured "NAME=VALUE" environment entries
+ * @field entryCount number of captured entries
+ * @field debugPath  caller-supplied debug workflow source path
+ * @field exportPath caller-supplied manifest-derived export path
+ */
+final class SystemInfo {
+    extern "shim/system_mac.h" {
+        bytes vex_sys_env_count();
+        string vex_sys_env_at(bytes index);
+    }
+
+    struct {
+        string[] entries,
+        bytes entryCount,
+        string debugPath,
+        string exportPath
+    }
+
+    /**
+     * Constructs an empty SystemInfo environment snapshot.
+     */
+    construct() {
+        self.entries = {};
+        self.entryCount = 0;
+        self.debugPath = "";
+        self.exportPath = "";
+    }
+
+    /**
+     * Boots core engine subsystems (monotonic epoch initialization).
+     */
+    fn initializeAll() {
+        Nanotime.init();
+    }
+
+    /**
+     * Captures the process environment table and binds debugpath and exportpath.
+     *
+     * @param self       SystemInfo instance
+     * @param debugpath  non-empty debug workflow path
+     * @param exportpath non-empty export destination path
+     * @return true if the environment snapshot was captured
+     */
+    bool getEnvironment(self, string debugpath, string exportpath) {
+        if (debugpath == null || debugpath.len == 0 || exportpath == null || exportpath.len == 0) {
+            return false;
+        }
+        SystemInfo.freeEnvironment(self);
+        bytes count = vex_sys_env_count();
+        if (count > 0) {
+            self.entries = string[count];
+            for (bytes i = 0; i < count; i++) {
+                self.entries[i] = vex_sys_env_at(i);
+            }
+        } else {
+            self.entries = {};
+        }
+        self.entryCount = count;
+        self.debugPath = debugpath;
+        self.exportPath = exportpath;
+        return true;
+    }
+
+    /**
+     * Looks up an environment variable value by name in the captured snapshot.
+     *
+     * @param self SystemInfo instance
+     * @param name variable name
+     * @return variable value string, or null if absent
+     */
+    string getEnvValue(self, string name) {
+        if (name == null || name.len == 0) {
+            return null;
+        }
+        bytes nameLen = name.len;
+        for (bytes i = 0; i < self.entryCount; i++) {
+            string entry = self.entries[i];
+            if (entry != null && entry.len > nameLen && entry[nameLen] == (utf8) '=') {
+                bool match = true;
+                for (bytes j = 0; j < nameLen; j++) {
+                    if (entry[j] != name[j]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    bytes valLen = entry.len - (nameLen + 1);
+                    if (valLen == 0) {
+                        return "";
+                    }
+                    chars val = chars(valLen);
+                    for (bytes k = 0; k < valLen; k++) {
+                        val[k] = entry[nameLen + 1 + k];
+                    }
+                    string out = Chars.toString(val);
+                    deconstruct(val);
+                    return out;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Reports whether name is present in the captured environment snapshot.
+     *
+     * @param self SystemInfo instance
+     * @param name variable name
+     * @return true if present
+     */
+    bool hasEnv(self, string name) {
+        return SystemInfo.getEnvValue(self, name) != null;
+    }
+
+    /**
+     * Returns the bound debug workflow path.
+     *
+     * @param self SystemInfo instance
+     * @return debug path string
+     */
+    string getDebugPath(self) {
+        return self.debugPath;
+    }
+
+    /**
+     * Returns the bound export destination path.
+     *
+     * @param self SystemInfo instance
+     * @return export path string
+     */
+    string getExportPath(self) {
+        return self.exportPath;
+    }
+
+    /**
+     * Releases the captured environment snapshot and resets paths idempotently.
+     *
+     * @param self SystemInfo instance
+     */
+    fn freeEnvironment(self) {
+        deconstruct(self.entries);
+        self.entryCount = 0;
+        self.debugPath = "";
+        self.exportPath = "";
+    }
+
+    /**
+     * Releases owned environment snapshot resources idempotently.
+     *
+     * @param self SystemInfo instance
+     */
+    fn close(self) {
+        SystemInfo.freeEnvironment(self);
+    }
+}
