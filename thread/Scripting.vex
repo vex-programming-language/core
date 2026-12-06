@@ -1,0 +1,135 @@
+#package core.thread
+
+#import core.oop.VexspokeType
+#import core.thread.Compute
+#import core.thread.VexThread
+
+/**
+ * Scripting worker thread draining script and Compute tasks off the main thread.
+ *
+ * Mirrors vexspoke/thread/scripting.c: a pure queue consumer with
+ * tickWhenIdle = false that executes submitted Compute jobs via Compute.runJob
+ * and manages its owned VexThread lifecycle.
+ *
+ * @field worker owned VexThread worker handle
+ * @field closed idempotency guard for close()
+ */
+class Scripting {
+    final bytes DEFAULT_QUEUE_CAPACITY = 1024;
+
+    struct {
+        VexThread worker,
+        bool closed
+    }
+
+    /**
+     * Per-pass worker callback executing Compute jobs or draining script tasks.
+     *
+     * @param worker backing VexThread handle
+     * @param task   submitted script task or Compute job
+     */
+    private fn scriptingJob(VexThread worker, any task) {
+        if (Compute.runJob(task)) {
+            return;
+        }
+    }
+
+    /**
+     * Constructs a stopped Scripting worker manager.
+     */
+    construct() {
+        u64 typeId = VexspokeType.make((u8) 0, VexspokeType.ID_THREAD_SCRIPTING, false);
+        self.worker = VexThread(typeId, Scripting::scriptingJob, DEFAULT_QUEUE_CAPACITY, false, false);
+        self.closed = false;
+    }
+
+    /**
+     * Creates a standalone stopped VexThread configured for the scripting role.
+     *
+     * @return new VexThread worker handle
+     */
+    VexThread invoke() {
+        u64 typeId = VexspokeType.make((u8) 0, VexspokeType.ID_THREAD_SCRIPTING, false);
+        return VexThread(typeId, Scripting::scriptingJob, DEFAULT_QUEUE_CAPACITY, false, false);
+    }
+
+    /**
+     * Starts the owned scripting worker thread.
+     *
+     * @param self Scripting instance
+     * @return true if running or started successfully
+     */
+    bool run(self) {
+        if (self.closed || self.worker == null) {
+            return false;
+        }
+        return VexThread.run(self.worker);
+    }
+
+    /**
+     * Submits a script task or Compute job to the owned worker.
+     *
+     * @param self Scripting instance
+     * @param task non-null task or Compute job
+     * @return true if enqueued
+     */
+    bool submit(self, any task) {
+        if (self.closed || self.worker == null) {
+            return false;
+        }
+        return VexThread.submit(self.worker, task);
+    }
+
+    /**
+     * Submits a script task or Compute job to an explicit worker handle.
+     *
+     * @param w    target VexThread worker
+     * @param task non-null task or Compute job
+     * @return true if enqueued
+     */
+    bool submitTo(VexThread w, any task) {
+        if (w == null) {
+            return false;
+        }
+        return VexThread.submit(w, task);
+    }
+
+    /**
+     * Stops the owned scripting worker thread with a bounded join timeout.
+     *
+     * @param self Scripting instance
+     */
+    fn stop(self) {
+        if (self.closed || self.worker == null) {
+            return;
+        }
+        VexThread.stop(self.worker);
+    }
+
+    /**
+     * Returns the underlying VexThread worker handle.
+     *
+     * @param self Scripting instance
+     * @return owned VexThread handle, or null if closed
+     */
+    VexThread getWorker(self) {
+        return self.closed ? null : self.worker;
+    }
+
+    /**
+     * Idempotently stops, closes, and frees the owned VexThread worker.
+     *
+     * @param self Scripting instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        if (self.worker != null) {
+            VexThread.close(self.worker);
+            deconstruct(self.worker);
+            self.worker = null;
+        }
+    }
+}

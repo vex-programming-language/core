@@ -1,0 +1,155 @@
+#package core.thread
+
+#import core.oop.VexspokeType
+#import core.thread.Compute
+#import core.thread.VexThread
+
+/**
+ * Rendering worker pool binding ROLE_* tags to supervised VexThread workers.
+ *
+ * Mirrors vexspoke/thread/draw.c: maintains a fixed 8-slot role table where
+ * invokeRole() allocates a worker for a role (marking ROLE_CORE as a protected
+ * core thread), submitTo() routes tasks to the matching role's worker, and
+ * stopAll()/close() tear down the pool cleanly.
+ *
+ * @field roles   role tag array parallel to workers
+ * @field workers worker handle array for each role slot
+ * @field closed  idempotency guard for close()
+ */
+class Draw {
+    final i32 ROLE_CORE = 1;
+    final i32 ROLE_SCENE = 2;
+    final i32 ROLE_UI = 3;
+    final i32 ROLE_USER = 4;
+    final bytes ROLE_SLOTS = 8;
+    final bytes DEFAULT_QUEUE_CAPACITY = 1024;
+
+    struct {
+        i32[] roles,
+        VexThread[] workers,
+        bool closed
+    }
+
+    /**
+     * Constructs an empty Draw role pool with 8 available slots.
+     */
+    construct() {
+        self.roles = i32[ROLE_SLOTS];
+        self.workers = VexThread[ROLE_SLOTS];
+        self.closed = false;
+    }
+
+    /**
+     * Per-pass worker callback executing Compute jobs or ignoring null ticks.
+     *
+     * @param worker backing VexThread handle
+     * @param task   submitted draw task or Compute job
+     */
+    private fn drawJob(VexThread worker, any task) {
+        if (Compute.runJob(task)) {
+            return;
+        }
+        if (task.ptr == nullptr) {
+            return;
+        }
+    }
+
+    /**
+     * Looks up the worker assigned to role, or null if none is registered.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag
+     * @return matching VexThread worker, or null
+     */
+    private VexThread roleWorker(self, i32 role) {
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] != null && self.roles[i] == role) {
+                return self.workers[i];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Allocates a VexThread worker in the first free slot for the given role.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag (ROLE_CORE creates a protected core worker)
+     * @return created VexThread handle, or null if closed or all slots are full
+     */
+    VexThread invokeRole(self, i32 role) {
+        if (self.closed) {
+            return null;
+        }
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] == null) {
+                bool core = (role == ROLE_CORE);
+                u64 typeId = VexspokeType.make((u8) 0, VexspokeType.ID_THREAD_DRAW, false);
+                VexThread w = VexThread(typeId, Draw::drawJob, DEFAULT_QUEUE_CAPACITY, false, core);
+                self.roles[i] = role;
+                self.workers[i] = w;
+                return w;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Submits a task to the worker registered for role.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag
+     * @param task non-null task or Compute job
+     * @return true if enqueued, false if closed, no worker for role, or queue full
+     */
+    bool submitTo(self, i32 role, any task) {
+        if (self.closed) {
+            return false;
+        }
+        VexThread w = Draw.roleWorker(self, role);
+        return w != null && VexThread.submit(w, task);
+    }
+
+    /**
+     * Requests all non-core workers in the pool to stop and join.
+     *
+     * @param self Draw pool instance
+     */
+    fn stopAll(self) {
+        if (self.closed) {
+            return;
+        }
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] != null) {
+                VexThread.stop(self.workers[i]);
+            }
+        }
+    }
+
+    /**
+     * Idempotently closes all workers in the pool and frees owned arrays.
+     *
+     * @param self Draw pool instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        for (bytes i = 0; i < self.workers.len; i++) {
+            VexThread w = self.workers[i];
+            if (w != null) {
+                self.workers[i] = null;
+                VexThread.close(w);
+                deconstruct(w);
+            }
+            self.roles[i] = 0;
+        }
+        if (self.roles.len > 0) {
+            deconstruct(self.roles);
+        }
+        if (self.workers.len > 0) {
+            deconstruct(self.workers);
+        }
+    }
+}
