@@ -1,0 +1,29 @@
+#package core.test
+
+#import vex.lang.Console
+#import core.system.Browser
+#import core.system.HardwareInfo
+#import core.system.DisplayInfo
+#import core.system.GraphicsInfo
+
+/**
+ * Manual interactive and live-hardware verification harness for core.
+ */
+final class ManualMain {
+    /**
+     * Runs manual hardware/display/GPU inspection (does not open browser automatically).
+     *
+     * @param args CLI arguments
+     * @return 0 on completion
+     */
+    i32 main(string... args) {
+        HardwareInfo hw = HardwareInfo();
+        DisplayInfo di = DisplayInfo();
+        GraphicsInfo gi = GraphicsInfo();
+        Console.print("Core manual check: Hardware/Display/Graphics initialized");
+        deconstruct(gi);
+        deconstruct(di);
+        deconstruct(hw);
+        return 0;
+    }
+}

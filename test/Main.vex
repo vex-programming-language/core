@@ -54,6 +54,27 @@
 #import core.reflection.MetaMethod
 #import core.reflection.MetaStruct
 #import core.reflection.MetaClass
+#import core.time.Nanotime
+#import core.time.Clock
+#import core.time.Calendar
+#import core.time.DateTime
+#import core.time.Timer
+#import core.thread.VexThread
+#import core.thread.Compute
+#import core.thread.ReactiveThread
+#import core.input.Key
+#import core.input.Mouse
+#import core.input.KeyMap
+#import core.input.PianoKey
+#import core.net.Url
+#import core.net.Json
+#import core.net.FrameInbox
+#import core.net.Http
+#import core.net.WebSocket
+#import core.system.SystemInfo
+#import core.system.HardwareInfo
+#import core.system.DisplayInfo
+#import core.system.GraphicsInfo
 
 /**
  * Consolidated automated test suite for vexspoke.
@@ -362,7 +383,7 @@ final class Main {
 
     bool testDeferred() {
         Dispatch d = Dispatch();
-        Dispatch.post(d, (any ud) { (discard) ud; }, (any) 0);
+        Dispatch.post(d, (any ud) { }, (any) 0);
         bool ok = Dispatch.pending(d) == 1 && Dispatch.drain(d) && Dispatch.getDrainedCount(d) == 1;
         Dispatch.close(d);
         deconstruct(d);
@@ -565,6 +586,121 @@ final class Main {
         return true;
     }
 
+    bool testTime() {
+        Nanotime.init();
+        u64 t0 = Nanotime.now();
+        Clock clk = Clock();
+        Clock.tick(clk);
+        bool clkOk = Clock.timeScale(clk) == 1.0 && Nanotime.now() >= t0;
+        deconstruct(clk);
+
+        DateTime dt = DateTime(0);
+        bool dtOk = DateTime.year(dt) == 1970 && DateTime.month(dt) == 1 && DateTime.day(dt) == 1;
+        Calendar.addDays(dt, 1);
+        bool calOk = DateTime.day(dt) == 2 && Calendar.isLeapYear(2024) && !Calendar.isLeapYear(1900);
+        deconstruct(dt);
+
+        if (!clkOk || !dtOk || !calOk) {
+            Console.print("FAIL time");
+            return false;
+        }
+        Console.print("PASS time");
+        return true;
+    }
+
+    bool testThread() {
+        Compute job = Compute((any ctx) { }, (any) 0, nullptr);
+        bool jobOk = Compute.isJob((any) job) && Compute.runJob((any) job);
+        deconstruct(job);
+
+        ReactiveThread rt = ReactiveThread();
+        bool rtOk = ReactiveThread.start(rt);
+        ReactiveThread.shutdown(rt);
+        deconstruct(rt);
+
+        if (!jobOk || !rtOk) {
+            Console.print("FAIL thread");
+            return false;
+        }
+        Console.print("PASS thread");
+        return true;
+    }
+
+    bool testInput() {
+        Key k = Key();
+        Mouse m = Mouse();
+        KeyMap km = KeyMap(k, m);
+        i64 combo = KeyMap.buildComboForKey(km, 65, (i64) 1);
+        PianoKey pk = PianoKey();
+        f32 a4 = PianoKey.frequency((u8) 69);
+        bool ok = combo != 0 && a4 > 439.0 && a4 < 441.0;
+        deconstruct(pk);
+        deconstruct(km);
+        deconstruct(m);
+        deconstruct(k);
+        if (!ok) {
+            Console.print("FAIL input");
+            return false;
+        }
+        Console.print("PASS input");
+        return true;
+    }
+
+    bool testNet() {
+        bool urlOk = Url.defaultPort("https") == 443 && Url.defaultPort("ws") == 80;
+
+        Json j = Json();
+        bool jsonOk = Json.parse(j, "{\"name\":\"vex\",\"ver\":12}");
+        i32 root = Json.rootRef(j);
+        i32 nm = Json.member(j, root, "name");
+        bool jsonValOk = jsonOk && Json.isOk(j) && nm >= 0;
+        deconstruct(j);
+
+        FrameInbox fi = FrameInbox((u64) 10000000);
+        u8[] msg = u8[3];
+        msg[0] = 65;
+        msg[1] = 66;
+        msg[2] = 67;
+        bool fed = FrameInbox.feed(fi, msg, (u32) 3);
+        u8[] outBuf = u8[8];
+        u32[] outLen = u32[1];
+        bool polled = FrameInbox.poll(fi, (u64) 10000000, outBuf, (u32) 8, outLen);
+        bool fiOk = fed && polled && outLen[0] == (u32) 3 && outBuf[0] == 65;
+        deconstruct(msg);
+        deconstruct(outBuf);
+        deconstruct(outLen);
+        deconstruct(fi);
+
+        if (!urlOk || !jsonValOk || !fiOk) {
+            Console.print("FAIL net");
+            return false;
+        }
+        Console.print("PASS net");
+        return true;
+    }
+
+    bool testSystem() {
+        SystemInfo si = SystemInfo();
+        bool envCaptured = SystemInfo.getEnvironment(si, "/tmp/dbg", "/tmp/exp");
+        bool envOk = envCaptured && SystemInfo.hasEnv(si, "PATH");
+        HardwareInfo hw = HardwareInfo();
+        DisplayInfo di = DisplayInfo();
+        GraphicsInfo gi = GraphicsInfo();
+        bool hwOk = HardwareInfo.getCpuCoreCount(hw) >= 1 && HardwareInfo.getOperatingSystem(hw) != null;
+        bool diOk = DisplayInfo.getMonitorCount(di) >= 0;
+        bool giOk = GraphicsInfo.getPrimaryGraphicsApi(gi) != null;
+        deconstruct(gi);
+        deconstruct(di);
+        deconstruct(hw);
+        deconstruct(si);
+        if (!envOk || !hwOk || !diOk || !giOk) {
+            Console.print("FAIL system");
+            return false;
+        }
+        Console.print("PASS system");
+        return true;
+    }
+
     /**
      * Entry point for the consolidated vexspoke test suite.
      *
@@ -596,6 +732,11 @@ final class Main {
         if (wants(filter, "regex")) { ok = testRegex() && ok; }
         if (wants(filter, "reactive")) { ok = testReactive() && ok; }
         if (wants(filter, "reflection")) { ok = testReflection() && ok; }
+        if (wants(filter, "time")) { ok = testTime() && ok; }
+        if (wants(filter, "thread")) { ok = testThread() && ok; }
+        if (wants(filter, "input")) { ok = testInput() && ok; }
+        if (wants(filter, "net")) { ok = testNet() && ok; }
+        if (wants(filter, "system")) { ok = testSystem() && ok; }
         if (!ok) {
             return 1;
         }
