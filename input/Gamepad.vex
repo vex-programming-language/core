@@ -1,0 +1,170 @@
+#package core.input
+
+#import vex.math.Math
+
+/**
+ * Game controller and joystick hardware model.
+ *
+ * Models dual analog thumbsticks with radial circular deadzone filtering,
+ * analog triggers, standard digital button bitmasks, and dual-motor haptics.
+ *
+ * @field buttons        bitmask of active pressed buttons
+ * @field leftStickX     filtered left thumbstick X [-1.0, +1.0]
+ * @field leftStickY     filtered left thumbstick Y [-1.0, +1.0]
+ * @field rightStickX    filtered right thumbstick X [-1.0, +1.0]
+ * @field rightStickY    filtered right thumbstick Y [-1.0, +1.0]
+ * @field leftTrigger    normalized left trigger squeeze [0.0, 1.0]
+ * @field rightTrigger   normalized right trigger squeeze [0.0, 1.0]
+ * @field rumbleLowFreq  low-frequency heavy rumble intensity [0.0, 1.0]
+ * @field rumbleHighFreq high-frequency sharp rumble intensity [0.0, 1.0]
+ * @field isConnected    true if controller is currently connected
+ */
+class Gamepad {
+    final f32 DEFAULT_DEADZONE = 0.15;
+
+    final u32 BUTTON_A = 1 << 0;
+    final u32 BUTTON_B = 1 << 1;
+    final u32 BUTTON_X = 1 << 2;
+    final u32 BUTTON_Y = 1 << 3;
+    final u32 BUTTON_L1 = 1 << 4;
+    final u32 BUTTON_R1 = 1 << 5;
+    final u32 BUTTON_L3 = 1 << 6;
+    final u32 BUTTON_R3 = 1 << 7;
+    final u32 BUTTON_DPAD_UP = 1 << 8;
+    final u32 BUTTON_DPAD_DOWN = 1 << 9;
+    final u32 BUTTON_DPAD_LEFT = 1 << 10;
+    final u32 BUTTON_DPAD_RIGHT = 1 << 11;
+    final u32 BUTTON_START = 1 << 12;
+    final u32 BUTTON_SELECT = 1 << 13;
+    final u32 BUTTON_HOME = 1 << 14;
+
+    struct {
+        u32 buttons,
+        f32 leftStickX,
+        f32 leftStickY,
+        f32 rightStickX,
+        f32 rightStickY,
+        f32 leftTrigger,
+        f32 rightTrigger,
+        f32 rumbleLowFreq,
+        f32 rumbleHighFreq,
+        bool isConnected
+    }
+
+    /**
+     * Constructs a disconnected Gamepad state with all axes and buttons zeroed.
+     */
+    construct() {
+        self.buttons = 0;
+        self.leftStickX = 0.0;
+        self.leftStickY = 0.0;
+        self.rightStickX = 0.0;
+        self.rightStickY = 0.0;
+        self.leftTrigger = 0.0;
+        self.rightTrigger = 0.0;
+        self.rumbleLowFreq = 0.0;
+        self.rumbleHighFreq = 0.0;
+        self.isConnected = false;
+    }
+
+    /**
+     * Returns true if all bits in buttonMask are currently pressed.
+     *
+     * @param self       Gamepad instance
+     * @param buttonMask bitmask of buttons to test
+     * @return true if every bit in buttonMask is set
+     */
+    bool isDown(self, u32 buttonMask) {
+        return (self.buttons & buttonMask) == buttonMask;
+    }
+
+    /**
+     * Sets the active pressed button bitmask.
+     *
+     * @param self    Gamepad instance
+     * @param buttons new button bitmask
+     */
+    fn setButtons(self, u32 buttons) {
+        self.buttons = buttons;
+    }
+
+    /**
+     * Sets the filtered left thumbstick vector.
+     *
+     * @param self Gamepad instance
+     * @param x    horizontal axis [-1.0, +1.0]
+     * @param y    vertical axis [-1.0, +1.0]
+     */
+    fn setLeftStick(self, f32 x, f32 y) {
+        self.leftStickX = x;
+        self.leftStickY = y;
+    }
+
+    /**
+     * Sets the filtered right thumbstick vector.
+     *
+     * @param self Gamepad instance
+     * @param x    horizontal axis [-1.0, +1.0]
+     * @param y    vertical axis [-1.0, +1.0]
+     */
+    fn setRightStick(self, f32 x, f32 y) {
+        self.rightStickX = x;
+        self.rightStickY = y;
+    }
+
+    /**
+     * Applies radial circular deadzone filtering to a raw X component.
+     *
+     * Rescales stick magnitude from [deadzone, 1.0] to [0.0, 1.0], returning 0.0
+     * inside the deadzone radius.
+     *
+     * @param rawX     raw horizontal axis [-1.0, +1.0]
+     * @param rawY     raw vertical axis [-1.0, +1.0]
+     * @param deadzone deadzone radius [0.0, 0.99]
+     * @return filtered horizontal axis component
+     */
+    f32 filterDeadzoneX(f32 rawX, f32 rawY, f32 deadzone) {
+        if (deadzone <= 0.0) {
+            return rawX;
+        }
+        f32 dz = (deadzone >= 0.99) ? 0.99 : deadzone;
+        f32 mag = Math.sqrtf(rawX * rawX + rawY * rawY);
+        if (mag <= dz) {
+            return 0.0;
+        }
+        f32 normalizedMag = (mag - dz) / (1.0 - dz);
+        if (normalizedMag > 1.0) {
+            normalizedMag = 1.0;
+        }
+        f32 scale = normalizedMag / mag;
+        return rawX * scale;
+    }
+
+    /**
+     * Applies radial circular deadzone filtering to a raw Y component.
+     *
+     * Rescales stick magnitude from [deadzone, 1.0] to [0.0, 1.0], returning 0.0
+     * inside the deadzone radius.
+     *
+     * @param rawX     raw horizontal axis [-1.0, +1.0]
+     * @param rawY     raw vertical axis [-1.0, +1.0]
+     * @param deadzone deadzone radius [0.0, 0.99]
+     * @return filtered vertical axis component
+     */
+    f32 filterDeadzoneY(f32 rawX, f32 rawY, f32 deadzone) {
+        if (deadzone <= 0.0) {
+            return rawY;
+        }
+        f32 dz = (deadzone >= 0.99) ? 0.99 : deadzone;
+        f32 mag = Math.sqrtf(rawX * rawX + rawY * rawY);
+        if (mag <= dz) {
+            return 0.0;
+        }
+        f32 normalizedMag = (mag - dz) / (1.0 - dz);
+        if (normalizedMag > 1.0) {
+            normalizedMag = 1.0;
+        }
+        f32 scale = normalizedMag / mag;
+        return rawY * scale;
+    }
+}
