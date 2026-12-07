@@ -1,0 +1,126 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Fixed-capacity bounded FIFO ring buffer backed by an arena-allocated slice.
+ *
+ * @field buf   backing circular slice
+ * @field head  index of the oldest element
+ * @field tail  index one past the newest element
+ * @field count number of active elements
+ * @field cap   fixed capacity in elements
+ */
+class Ring {
+    struct<T> {
+        T[] buf,
+        bytes head,
+        bytes tail,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs a bounded Ring buffer with the specified fixed capacity.
+     *
+     * @param cap fixed capacity in elements (must be > 0)
+     */
+    construct(bytes cap) {
+        if (cap == 0) {
+            System.crash("Ring.construct: capacity must be > 0");
+        }
+        self.buf = T[cap];
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+        self.cap = cap;
+    }
+
+    /**
+     * Attempts to push an element into the ring buffer without overwriting.
+     *
+     * @param self ring buffer instance
+     * @param val  element to push
+     * @return true if pushed, false if full
+     */
+    bool tryPush(self, T val) {
+        if (self.count == self.cap) {
+            return false;
+        }
+        self.buf[self.tail] = val;
+        self.tail = (self.tail + 1) % self.cap;
+        self.count = self.count + 1;
+        return true;
+    }
+
+    /**
+     * Attempts to pop the oldest element into outSlot[0].
+     *
+     * @param self    ring buffer instance
+     * @param outSlot destination slice of length >= 1
+     * @return true if popped, false if empty
+     */
+    bool tryPop(self, T[] outSlot) {
+        if (self.count == 0) {
+            return false;
+        }
+        if (outSlot.len == 0) {
+            System.crash("Ring.tryPop: outSlot slice is empty");
+        }
+        outSlot[0] = self.buf[self.head];
+        self.head = (self.head + 1) % self.cap;
+        self.count = self.count - 1;
+        return true;
+    }
+
+    /**
+     * Returns the number of active elements in the ring buffer.
+     *
+     * @param self ring buffer instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns the fixed capacity of the ring buffer.
+     *
+     * @param self ring buffer instance
+     * @return fixed capacity in elements
+     */
+    bytes cap(self) {
+        return self.cap;
+    }
+
+    /**
+     * Returns true when the ring buffer is at full capacity.
+     *
+     * @param self ring buffer instance
+     * @return true if full
+     */
+    bool isFull(self) {
+        return self.count == self.cap;
+    }
+
+    /**
+     * Returns true when the ring buffer contains zero elements.
+     *
+     * @param self ring buffer instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Resets the ring buffer to empty without releasing its backing slice.
+     *
+     * @param self ring buffer instance
+     */
+    fn clear(self) {
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+    }
+}

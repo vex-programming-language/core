@@ -1,0 +1,193 @@
+#package core.re
+
+#import core.re.Hash
+
+/**
+ * Interned string symbol table assigning permanent i32 slot indices with linear-probing lookup.
+ *
+ * Each unique symbol string is stored once and assigned a stable 0-based i32 slot index.
+ * Bucket entries store (slot + 1) so zero-initialized buckets represent empty slots.
+ *
+ * @field names      permanent symbol string array indexed by slot
+ * @field nameHashes mixed 64-bit hashes indexed by slot for fast equality and rehashing
+ * @field symCount   number of interned symbols
+ * @field symCap     capacity of names and nameHashes arrays
+ * @field buckets    linear-probing hash table storing (slot + 1), 0 = empty
+ * @field bucketCap  power-of-two capacity of buckets array
+ */
+class SymbolTable {
+    struct {
+        string[] names,
+        u64[] nameHashes,
+        bytes symCount,
+        bytes symCap,
+        i32[] buckets,
+        bytes bucketCap
+    }
+
+    /**
+     * Constructs a SymbolTable with at least initialCap symbol capacity.
+     *
+     * @param initialCap initial symbol capacity (clamped to at least 8)
+     */
+    construct(bytes initialCap) {
+        bytes sc = initialCap;
+        if (sc < 8) {
+            sc = 8;
+        }
+        bytes bc = 16;
+        while (bc < sc * 2) {
+            bc = bc * 2;
+        }
+        self.names = string[sc];
+        self.nameHashes = u64[sc];
+        self.symCount = 0;
+        self.symCap = sc;
+        self.buckets = i32[bc];
+        self.bucketCap = bc;
+    }
+
+    /**
+     * Computes a mixed 64-bit hash for a symbol string.
+     *
+     * @param name symbol string
+     * @return mixed 64-bit hash
+     */
+    u64 hashName(string name) {
+        return Hash.mix64(Hash.stringFnv1a(name));
+    }
+
+    /**
+     * Doubles the permanent symbol storage arrays while preserving existing slots.
+     *
+     * @param self symbol table instance
+     */
+    fn growSymbols(self) {
+        bytes oldCap = self.symCap;
+        bytes newCap = oldCap * 2;
+        string[] newNames = string[newCap];
+        u64[] newHashes = u64[newCap];
+        for (bytes i = 0; i < oldCap; i++) {
+            newNames[i] = self.names[i];
+            newHashes[i] = self.nameHashes[i];
+        }
+        self.names = newNames;
+        self.nameHashes = newHashes;
+        self.symCap = newCap;
+    }
+
+    /**
+     * Rehashes all interned symbols into a larger power-of-two bucket table.
+     *
+     * @param self   symbol table instance
+     * @param newCap target power-of-two bucket capacity
+     */
+    fn rehashBuckets(self, bytes newCap) {
+        i32[] newBuckets = i32[newCap];
+        bytes mask = newCap - 1;
+        for (bytes i = 0; i < self.symCount; i++) {
+            u64 h = self.nameHashes[i];
+            bytes idx = (bytes) (h & (u64) mask);
+            while (newBuckets[idx] != 0) {
+                idx = (idx + 1) & mask;
+            }
+            newBuckets[idx] = (i32) i + 1;
+        }
+        self.buckets = newBuckets;
+        self.bucketCap = newCap;
+    }
+
+    /**
+     * Interns name and returns its permanent 0-based i32 slot index.
+     *
+     * @param self symbol table instance
+     * @param name symbol string to intern
+     * @return permanent i32 slot index
+     */
+    i32 intern(self, string name) {
+        u64 h = self.hashName(name);
+        bytes mask = self.bucketCap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.bucketCap; probe++) {
+            i32 entry = self.buckets[idx];
+            if (entry == 0) {
+                break;
+            }
+            i32 slot = entry - 1;
+            if (self.nameHashes[slot] == h && self.names[slot] == name) {
+                return slot;
+            }
+            idx = (idx + 1) & mask;
+        }
+
+        if (self.symCount >= self.symCap) {
+            self.growSymbols();
+        }
+        if ((self.symCount + 1) * 2 > self.bucketCap) {
+            self.rehashBuckets(self.bucketCap * 2);
+            mask = self.bucketCap - 1;
+            idx = (bytes) (h & (u64) mask);
+            while (self.buckets[idx] != 0) {
+                idx = (idx + 1) & mask;
+            }
+        }
+
+        i32 newSlot = (i32) self.symCount;
+        self.names[newSlot] = name;
+        self.nameHashes[newSlot] = h;
+        self.symCount = self.symCount + 1;
+        self.buckets[idx] = newSlot + 1;
+        return newSlot;
+    }
+
+    /**
+     * Looks up name and returns its permanent slot index, or -1 if absent.
+     *
+     * @param self symbol table instance
+     * @param name symbol string to look up
+     * @return permanent i32 slot index, or -1 if not interned
+     */
+    i32 lookup(self, string name) {
+        u64 h = self.hashName(name);
+        bytes mask = self.bucketCap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.bucketCap; probe++) {
+            i32 entry = self.buckets[idx];
+            if (entry == 0) {
+                return -1;
+            }
+            i32 slot = entry - 1;
+            if (self.nameHashes[slot] == h && self.names[slot] == name) {
+                return slot;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the interned string at slot, or empty string if out of bounds.
+     *
+     * @param self symbol table instance
+     * @param slot permanent slot index
+     * @return interned symbol string, or "" if invalid
+     */
+    string nameAt(self, i32 slot) {
+        if (slot < 0 || (bytes) slot >= self.symCount) {
+            return "";
+        }
+        return self.names[slot];
+    }
+
+    /**
+     * Returns the number of interned symbols in the table.
+     *
+     * @param self symbol table instance
+     * @return interned symbol count
+     */
+    bytes count(self) {
+        return self.symCount;
+    }
+}

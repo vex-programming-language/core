@@ -1,0 +1,207 @@
+#package core.re
+
+#import core.re.Hash
+
+/**
+ * Open-addressing linear-probing hash set with 3-state slot tracking.
+ *
+ * Slot states: 0 = empty, 1 = occupied, 2 = tombstone.
+ *
+ * @field keys       key storage array
+ * @field states     slot state array (0 = empty, 1 = occupied, 2 = tombstone)
+ * @field hashes     mixed 64-bit hashes per slot for O(1) rehashing
+ * @field cap        power-of-two table capacity
+ * @field count      number of currently occupied elements
+ * @field tombstones number of tombstone slots currently in the table
+ */
+class HashSet {
+    struct<T> {
+        T[] keys,
+        u8[] states,
+        u64[] hashes,
+        bytes cap,
+        bytes count,
+        bytes tombstones
+    }
+
+    /**
+     * Constructs a HashSet with capacity rounded up to a power of two (minimum 16).
+     *
+     * @param initialCap requested initial capacity
+     */
+    construct(bytes initialCap) {
+        bytes c = 16;
+        while (c < initialCap) {
+            c = c * 2;
+        }
+        self.keys = T[c];
+        self.states = u8[c];
+        self.hashes = u64[c];
+        self.cap = c;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Rehashes all occupied elements into a table of newCap slots.
+     *
+     * @param self   set instance
+     * @param newCap target power-of-two capacity
+     */
+    fn rehash(self, bytes newCap) {
+        T[] oldKeys = self.keys;
+        u8[] oldStates = self.states;
+        u64[] oldHashes = self.hashes;
+        bytes oldCap = self.cap;
+
+        self.keys = T[newCap];
+        self.states = u8[newCap];
+        self.hashes = u64[newCap];
+        self.cap = newCap;
+        self.count = 0;
+        self.tombstones = 0;
+
+        bytes mask = newCap - 1;
+        for (bytes i = 0; i < oldCap; i++) {
+            if (oldStates[i] == 1) {
+                u64 h = oldHashes[i];
+                bytes idx = (bytes) (h & (u64) mask);
+                while (self.states[idx] == 1) {
+                    idx = (idx + 1) & mask;
+                }
+                self.keys[idx] = oldKeys[i];
+                self.states[idx] = 1;
+                self.hashes[idx] = h;
+                self.count = self.count + 1;
+            }
+        }
+    }
+
+    /**
+     * Inserts key using an explicit 64-bit hash if not already present.
+     *
+     * @param self set instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  element to insert
+     * @return true if key was newly inserted, false if already present
+     */
+    bool addHashed(self, u64 hash, T key) {
+        if ((self.count + self.tombstones + 1) * 10 >= self.cap * 7) {
+            bytes nextCap = self.cap;
+            if ((self.count + 1) * 2 >= self.cap) {
+                nextCap = self.cap * 2;
+            }
+            self.rehash(nextCap);
+        }
+
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+        bytes firstTomb = self.cap;
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                bytes target = idx;
+                if (firstTomb < self.cap) {
+                    target = firstTomb;
+                    self.tombstones = self.tombstones - 1;
+                }
+                self.keys[target] = key;
+                self.states[target] = 1;
+                self.hashes[target] = h;
+                self.count = self.count + 1;
+                return true;
+            }
+            if (st == 1) {
+                if (self.hashes[idx] == h && self.keys[idx] == key) {
+                    return false;
+                }
+            } else {
+                if (firstTomb == self.cap) {
+                    firstTomb = idx;
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if key is present using an explicit 64-bit hash.
+     *
+     * @param self set instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  element to check
+     * @return true if key exists in the set
+     */
+    bool containsHashed(self, u64 hash, T key) {
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Removes key using an explicit 64-bit hash and marks its slot as a tombstone.
+     *
+     * @param self set instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  element to remove
+     * @return true if key was present and removed
+     */
+    bool removeHashed(self, u64 hash, T key) {
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+                self.states[idx] = 2;
+                self.count = self.count - 1;
+                self.tombstones = self.tombstones + 1;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Returns the number of live elements in the set.
+     *
+     * @param self set instance
+     * @return live element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Resets all slots to empty and zeroes element and tombstone counts.
+     *
+     * @param self set instance
+     */
+    fn clear(self) {
+        for (bytes i = 0; i < self.cap; i++) {
+            self.states[i] = 0;
+        }
+        self.count = 0;
+        self.tombstones = 0;
+    }
+}

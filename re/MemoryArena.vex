@@ -1,0 +1,111 @@
+#package core.re
+
+/**
+ * Growable OS-page-backed memory arena wrapping the native re runtime.
+ *
+ * Supports unbounded growth, byte budgets, and page-count ceilings.
+ * Pass to `push_context (arena) { ... }` to route all allocations in a scope.
+ *
+ * @field rawHandle opaque native VexArena pointer as u64
+ */
+final class MemoryArena {
+    extern "vex_os_shim.h" {
+        u64 vex_os_arena_create(bytes byteBudget, bytes maxPages);
+        fn vex_os_arena_destroy(u64 raw);
+        fn vex_os_arena_reset(u64 raw);
+        bytes vex_os_arena_active_bytes(u64 raw);
+        bytes vex_os_arena_total_allocated(u64 raw);
+        u64 vex_os_arena_exhaustions(u64 raw);
+    }
+
+    struct {
+        u64 rawHandle
+    }
+
+    /**
+     * Constructs an unbounded growable MemoryArena.
+     */
+    construct() {
+        self.rawHandle = vex_os_arena_create(0, 0);
+    }
+
+    /**
+     * Constructs a MemoryArena with an explicit byte budget ceiling.
+     *
+     * @param byteBudget maximum mapped bytes (0 for unbounded)
+     */
+    construct(bytes byteBudget) {
+        self.rawHandle = vex_os_arena_create(byteBudget, 0);
+    }
+
+    /**
+     * Constructs a MemoryArena with explicit byte and OS page ceilings.
+     *
+     * @param byteBudget maximum mapped bytes (0 for unbounded)
+     * @param maxPages   maximum OS pages (0 for unbounded)
+     */
+    construct(bytes byteBudget, bytes maxPages) {
+        self.rawHandle = vex_os_arena_create(byteBudget, maxPages);
+    }
+
+    /**
+     * Returns the native VexArena address for push_context lowering.
+     *
+     * @param self arena handle
+     * @return opaque native pointer address
+     */
+    u64 raw(self) {
+        return self.rawHandle;
+    }
+
+    /**
+     * Rewinds the arena to its initial chunk and releases extra chunks to the OS.
+     *
+     * @param self arena handle
+     */
+    fn reset(self) {
+        vex_os_arena_reset(self.rawHandle);
+    }
+
+    /**
+     * Returns live allocated payload bytes in this arena.
+     *
+     * @param self arena handle
+     * @return active byte count
+     */
+    bytes activeBytes(self) {
+        return vex_os_arena_active_bytes(self.rawHandle);
+    }
+
+    /**
+     * Returns total OS-mapped bytes held by this arena.
+     *
+     * @param self arena handle
+     * @return total mapped bytes
+     */
+    bytes totalAllocated(self) {
+        return vex_os_arena_total_allocated(self.rawHandle);
+    }
+
+    /**
+     * Returns the number of refused allocations due to budget/page limits.
+     *
+     * @param self arena handle
+     * @return exhaustion count
+     */
+    u64 exhaustions(self) {
+        return vex_os_arena_exhaustions(self.rawHandle);
+    }
+
+    /**
+     * Unmaps all OS chunks owned by this arena when deconstruct(arena) runs.
+     *
+     * @param self arena handle
+     */
+    fn close(self) {
+        if (self.rawHandle != 0) {
+            vex_os_arena_destroy(self.rawHandle);
+            self.rawHandle = 0;
+        }
+    }
+}

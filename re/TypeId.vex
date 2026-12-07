@@ -1,0 +1,54 @@
+#package core.re
+
+/**
+ * Self-describing 64-bit relational type identifier builder and inspector.
+ *
+ * Encodes project byte, primitive/class form bit, 0xBE6C sugar, and class tag.
+ */
+final class TypeId {
+    final u64 SUGAR_MASK = 0xFFFF000000000000;
+    final u64 SUGAR_VALUE = 0xBE6C000000000000;
+
+    /**
+     * Builds a 64-bit type identifier with BE6C sugar, project id, and class tag.
+     *
+     * @param projectId 8-bit project identifier
+     * @param classTag  16-bit class number
+     * @param isPrim    true for primitive value types
+     * @return encoded 64-bit type id
+     */
+    u64 make(u8 projectId, u16 classTag, bool isPrim) {
+        u64 primBit = isPrim ? (1 << 24) : 0;
+        return SUGAR_VALUE | ((u64) projectId << 32) | primBit | (u64) classTag;
+    }
+
+    /**
+     * Checks whether a 64-bit type word carries valid BE6C sugar.
+     *
+     * @param id candidate type word
+     * @return true when sugar bits match
+     */
+    bool isValid(u64 id) {
+        return (id & SUGAR_MASK) == SUGAR_VALUE;
+    }
+
+    /**
+     * Extracts the 16-bit class tag from a type word.
+     *
+     * @param id encoded type word
+     * @return class number
+     */
+    u16 classTag(u64 id) {
+        return (u16) (id & 0xFFFF);
+    }
+
+    /**
+     * Extracts the 8-bit project identifier from a type word.
+     *
+     * @param id encoded type word
+     * @return project byte
+     */
+    u8 projectId(u64 id) {
+        return (u8) ((id >> 32) & 0xFF);
+    }
+}

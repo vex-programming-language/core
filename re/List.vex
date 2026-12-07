@@ -1,0 +1,166 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Dynamic growable list backed by an arena-allocated slice.
+ *
+ * @field data  backing element slice
+ * @field count number of active elements
+ * @field cap   allocated capacity in elements
+ */
+class List {
+    struct<T> {
+        T[] data,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs an empty List with default initial capacity.
+     */
+    construct() {
+        construct(16);
+    }
+
+    /**
+     * Constructs an empty List with the specified initial capacity.
+     *
+     * @param cap initial element capacity
+     */
+    construct(bytes cap) {
+        self.cap = cap;
+        self.count = 0;
+        if (cap > 0) {
+            self.data = T[cap];
+        } else {
+            self.data = T[0];
+        }
+    }
+
+    /**
+     * Ensures there is capacity for at least one additional element.
+     *
+     * @param self list instance
+     */
+    fn ensureOne(self) {
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
+            T[] nextData = T[nextCap];
+            for (bytes i = 0; i < self.count; i++) {
+                nextData[i] = self.data[i];
+            }
+            self.data = nextData;
+            self.cap = nextCap;
+        }
+    }
+
+    /**
+     * Appends an element to the end of the list.
+     *
+     * @param self list instance
+     * @param val  element to append
+     */
+    fn add(self, T val) {
+        self.ensureOne();
+        self.data[self.count] = val;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Inserts an element at the given index, shifting trailing elements right.
+     *
+     * @param self list instance
+     * @param idx  insertion index in [0..count]
+     * @param val  element to insert
+     */
+    fn insert(self, bytes idx, T val) {
+        if (idx > self.count) {
+            System.crash("List.insert: index out of bounds");
+        }
+        self.ensureOne();
+        bytes i = self.count;
+        while (i > idx) {
+            self.data[i] = self.data[i - 1];
+            i = i - 1;
+        }
+        self.data[idx] = val;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Removes and returns the element at the given index, shifting trailing elements left.
+     *
+     * @param self list instance
+     * @param idx  zero-based element index
+     * @return removed element
+     */
+    T removeAt(self, bytes idx) {
+        if (idx >= self.count) {
+            System.crash("List.removeAt: index out of bounds");
+        }
+        T val = self.data[idx];
+        for (bytes i = idx; i + 1 < self.count; i++) {
+            self.data[i] = self.data[i + 1];
+        }
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Returns the element at the given index.
+     *
+     * @param self list instance
+     * @param idx  zero-based element index
+     * @return element at idx
+     */
+    T get(self, bytes idx) {
+        if (idx >= self.count) {
+            System.crash("List.get: index out of bounds");
+        }
+        return self.data[idx];
+    }
+
+    /**
+     * Overwrites the element at the given index.
+     *
+     * @param self list instance
+     * @param idx  zero-based element index
+     * @param val  new element value
+     */
+    fn set(self, bytes idx, T val) {
+        if (idx >= self.count) {
+            System.crash("List.set: index out of bounds");
+        }
+        self.data[idx] = val;
+    }
+
+    /**
+     * Returns the number of active elements in the list.
+     *
+     * @param self list instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the list contains zero elements.
+     *
+     * @param self list instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Resets the active element count to zero without releasing capacity.
+     *
+     * @param self list instance
+     */
+    fn clear(self) {
+        self.count = 0;
+    }
+}

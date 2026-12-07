@@ -1,0 +1,119 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Growable FIFO ring queue backed by an arena-allocated slice.
+ *
+ * @field buf   backing circular slice
+ * @field head  index of the oldest element
+ * @field tail  index one past the newest element
+ * @field count number of active elements
+ * @field cap   allocated capacity in elements
+ */
+class Queue {
+    struct<T> {
+        T[] buf,
+        bytes head,
+        bytes tail,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs an empty Queue with the specified initial capacity.
+     *
+     * @param initialCap initial element capacity (defaults to 16 if zero)
+     */
+    construct(bytes initialCap) {
+        bytes c = initialCap > 0 ? initialCap : 16;
+        self.buf = T[c];
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+        self.cap = c;
+    }
+
+    /**
+     * Enqueues an element at the back of the queue, growing capacity if full.
+     *
+     * @param self queue instance
+     * @param val  element to enqueue
+     */
+    fn enqueue(self, T val) {
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
+            T[] nextBuf = T[nextCap];
+            for (bytes i = 0; i < self.count; i++) {
+                nextBuf[i] = self.buf[(self.head + i) % self.cap];
+            }
+            self.buf = nextBuf;
+            self.head = 0;
+            self.tail = self.count;
+            self.cap = nextCap;
+        }
+        self.buf[self.tail] = val;
+        self.tail = (self.tail + 1) % self.cap;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Removes and returns the front element of the queue.
+     *
+     * @param self queue instance
+     * @return dequeued element
+     */
+    T dequeue(self) {
+        if (self.count == 0) {
+            System.crash("Queue.dequeue: empty queue");
+        }
+        T val = self.buf[self.head];
+        self.head = (self.head + 1) % self.cap;
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Returns the front element without removing it.
+     *
+     * @param self queue instance
+     * @return front element
+     */
+    T peek(self) {
+        if (self.count == 0) {
+            System.crash("Queue.peek: empty queue");
+        }
+        return self.buf[self.head];
+    }
+
+    /**
+     * Returns the number of active elements in the queue.
+     *
+     * @param self queue instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the queue contains zero elements.
+     *
+     * @param self queue instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Resets the queue to empty without releasing capacity.
+     *
+     * @param self queue instance
+     */
+    fn clear(self) {
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+    }
+}

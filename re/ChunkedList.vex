@@ -1,0 +1,100 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Dynamic list that grows capacity in fixed-size chunks.
+ *
+ * @field data      backing element slice
+ * @field count     number of active elements
+ * @field cap       allocated capacity in elements
+ * @field chunkSize number of elements added per growth step
+ */
+class ChunkedList {
+    struct<T> {
+        T[] data,
+        bytes count,
+        bytes cap,
+        bytes chunkSize
+    }
+
+    /**
+     * Constructs an empty ChunkedList with the specified chunk growth size.
+     *
+     * @param chunkSize elements per chunk (defaults to 16 if zero)
+     */
+    construct(bytes chunkSize) {
+        bytes cs = chunkSize > 0 ? chunkSize : 16;
+        self.chunkSize = cs;
+        self.cap = cs;
+        self.count = 0;
+        self.data = T[cs];
+    }
+
+    /**
+     * Appends an element to the end of the list, growing by chunkSize if full.
+     *
+     * @param self list instance
+     * @param val  element to append
+     */
+    fn add(self, T val) {
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap + self.chunkSize;
+            T[] nextData = T[nextCap];
+            for (bytes i = 0; i < self.count; i++) {
+                nextData[i] = self.data[i];
+            }
+            self.data = nextData;
+            self.cap = nextCap;
+        }
+        self.data[self.count] = val;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Returns the element at the given index.
+     *
+     * @param self list instance
+     * @param idx  zero-based element index
+     * @return element at idx
+     */
+    T get(self, bytes idx) {
+        if (idx >= self.count) {
+            System.crash("ChunkedList.get: index out of bounds");
+        }
+        return self.data[idx];
+    }
+
+    /**
+     * Overwrites the element at the given index.
+     *
+     * @param self list instance
+     * @param idx  zero-based element index
+     * @param val  new element value
+     */
+    fn set(self, bytes idx, T val) {
+        if (idx >= self.count) {
+            System.crash("ChunkedList.set: index out of bounds");
+        }
+        self.data[idx] = val;
+    }
+
+    /**
+     * Returns the number of active elements in the list.
+     *
+     * @param self list instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Resets the active element count to zero without releasing capacity.
+     *
+     * @param self list instance
+     */
+    fn clear(self) {
+        self.count = 0;
+    }
+}

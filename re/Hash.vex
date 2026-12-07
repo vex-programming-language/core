@@ -1,0 +1,68 @@
+#package core.re
+
+/**
+ * Deterministic non-cryptographic 64-bit hash functions (FNV-1a and SplitMix64).
+ */
+final class Hash {
+    final u64 FNV_OFFSET = 0xCBF29CE484222325;
+    final u64 FNV_PRIME = 0x100000001B3;
+
+    /**
+     * Mixes a 64-bit integer using SplitMix64 finalizer.
+     *
+     * @param x input 64-bit key
+     * @return mixed 64-bit hash
+     */
+    u64 mix64(u64 x) {
+        u64 z = x + 0x9E3779B97F4A7C15;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        return z ^ (z >> 31);
+    }
+
+    /**
+     * Computes 64-bit FNV-1a hash over a byte slice.
+     *
+     * @param data byte slice
+     * @return 64-bit hash
+     */
+    u64 bytesFnv1a(u8[] data) {
+        u64 h = FNV_OFFSET;
+        for (bytes i = 0; i < data.len; i++) {
+            h = h ^ (u64) data[i];
+            h = h * FNV_PRIME;
+        }
+        return h;
+    }
+
+    /**
+     * Computes 64-bit FNV-1a hash over a mutable chars slice.
+     *
+     * @param text chars slice
+     * @return 64-bit hash
+     */
+    u64 charsFnv1a(chars text) {
+        u64 h = FNV_OFFSET;
+        for (bytes i = 0; i < text.len; i++) {
+            h = h ^ (u64) ((u8) text[i]);
+            h = h * FNV_PRIME;
+        }
+        return h;
+    }
+
+    /**
+     * Computes 64-bit FNV-1a hash over an immutable string.
+     *
+     * @param s input string
+     * @return 64-bit hash
+     */
+    u64 stringFnv1a(string s) {
+        u64 h = FNV_OFFSET;
+        bytes n = s.len;
+        for (bytes i = 0; i < n; i++) {
+            h = h ^ (u64) ((u8) s[i]);
+            h = h * FNV_PRIME;
+        }
+        return h;
+    }
+}

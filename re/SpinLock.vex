@@ -1,0 +1,49 @@
+#package core.re
+
+/**
+ * Bounded-backoff atomic ticket spinlock.
+ *
+ * @field nextTicket next issued ticket
+ * @field serving    currently active ticket
+ */
+class SpinLock {
+    struct {
+        atomic u64 nextTicket,
+        atomic u64 serving
+    }
+
+    /**
+     * Constructs an unlocked SpinLock.
+     */
+    construct() {
+        self.nextTicket = (atomic) 0;
+        self.serving = (atomic) 0;
+    }
+
+    /**
+     * Acquires the spinlock, blocking up to maxSpins iterations.
+     *
+     * @param self     lock handle
+     * @param maxSpins bounded spin limit (0 = 1000000 default bound)
+     * @return true if acquired, false on bounded timeout
+     */
+    bool tryLock(self, u64 maxSpins) {
+        u64 limit = (maxSpins == 0) ? 1000000 : maxSpins;
+        u64 ticket = self.nextTicket++;
+        for (u64 i = 0; i < limit; i++) {
+            if ((u64) self.serving == ticket) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Releases the spinlock to the next waiting ticket.
+     *
+     * @param self lock handle
+     */
+    fn unlock(self) {
+        self.serving++;
+    }
+}

@@ -1,0 +1,288 @@
+#package core.re
+
+#import core.re.Hash
+
+/**
+ * Open-addressing linear-probing hash map with 3-state slot tracking.
+ *
+ * Slot states: 0 = empty, 1 = occupied, 2 = tombstone.
+ * Supports both pre-hashed keys (putHashed/getHashedOr/containsHashed/removeHashed)
+ * and direct integer/u64-convertible keys (put/getOr/contains/remove).
+ *
+ * @field keys       key storage array
+ * @field vals       value storage array
+ * @field states     slot state array (0 = empty, 1 = occupied, 2 = tombstone)
+ * @field hashes     mixed 64-bit hashes per slot for O(1) rehashing
+ * @field cap        power-of-two table capacity
+ * @field count      number of currently occupied entries
+ * @field tombstones number of tombstone slots currently in the table
+ */
+class HashMap {
+    struct<K, V> {
+        K[] keys,
+        V[] vals,
+        u8[] states,
+        u64[] hashes,
+        bytes cap,
+        bytes count,
+        bytes tombstones
+    }
+
+    /**
+     * Constructs a HashMap with capacity rounded up to a power of two (minimum 16).
+     *
+     * @param initialCap requested initial capacity
+     */
+    construct(bytes initialCap) {
+        bytes c = 16;
+        while (c < initialCap) {
+            c = c * 2;
+        }
+        self.keys = K[c];
+        self.vals = V[c];
+        self.states = u8[c];
+        self.hashes = u64[c];
+        self.cap = c;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Rehashes all occupied entries into a table of newCap slots.
+     *
+     * @param self   map instance
+     * @param newCap target power-of-two capacity
+     */
+    fn rehash(self, bytes newCap) {
+        K[] oldKeys = self.keys;
+        V[] oldVals = self.vals;
+        u8[] oldStates = self.states;
+        u64[] oldHashes = self.hashes;
+        bytes oldCap = self.cap;
+
+        self.keys = K[newCap];
+        self.vals = V[newCap];
+        self.states = u8[newCap];
+        self.hashes = u64[newCap];
+        self.cap = newCap;
+        self.count = 0;
+        self.tombstones = 0;
+
+        bytes mask = newCap - 1;
+        for (bytes i = 0; i < oldCap; i++) {
+            if (oldStates[i] == 1) {
+                u64 h = oldHashes[i];
+                bytes idx = (bytes) (h & (u64) mask);
+                while (self.states[idx] == 1) {
+                    idx = (idx + 1) & mask;
+                }
+                self.keys[idx] = oldKeys[i];
+                self.vals[idx] = oldVals[i];
+                self.states[idx] = 1;
+                self.hashes[idx] = h;
+                self.count = self.count + 1;
+            }
+        }
+    }
+
+    /**
+     * Inserts or updates a key-value pair using an explicit 64-bit hash.
+     *
+     * @param self map instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  key to insert or update
+     * @param val  value to associate with key
+     */
+    fn putHashed(self, u64 hash, K key, V val) {
+        if ((self.count + self.tombstones + 1) * 10 >= self.cap * 7) {
+            bytes nextCap = self.cap;
+            if ((self.count + 1) * 2 >= self.cap) {
+                nextCap = self.cap * 2;
+            }
+            self.rehash(nextCap);
+        }
+
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+        bytes firstTomb = self.cap;
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                bytes target = idx;
+                if (firstTomb < self.cap) {
+                    target = firstTomb;
+                    self.tombstones = self.tombstones - 1;
+                }
+                self.keys[target] = key;
+                self.vals[target] = val;
+                self.states[target] = 1;
+                self.hashes[target] = h;
+                self.count = self.count + 1;
+                return;
+            }
+            if (st == 1) {
+                if (self.hashes[idx] == h && self.keys[idx] == key) {
+                    self.vals[idx] = val;
+                    return;
+                }
+            } else {
+                if (firstTomb == self.cap) {
+                    firstTomb = idx;
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /**
+     * Inserts or updates an integer-convertible key-value pair.
+     *
+     * @param self map instance
+     * @param key  key to insert or update
+     * @param val  value to associate with key
+     */
+    fn put(self, K key, V val) {
+        self.putHashed((u64) key, key, val);
+    }
+
+    /**
+     * Looks up a key using an explicit 64-bit hash and returns fallback if absent.
+     *
+     * @param self     map instance
+     * @param hash     caller-provided 64-bit hash of key
+     * @param key      key to find
+     * @param fallback value returned when key is not present
+     * @return stored value or fallback
+     */
+    V getHashedOr(self, u64 hash, K key, V fallback) {
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                return fallback;
+            }
+            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+                return self.vals[idx];
+            }
+            idx = (idx + 1) & mask;
+        }
+        return fallback;
+    }
+
+    /**
+     * Looks up an integer-convertible key and returns fallback if absent.
+     *
+     * @param self     map instance
+     * @param key      key to find
+     * @param fallback value returned when key is not present
+     * @return stored value or fallback
+     */
+    V getOr(self, K key, V fallback) {
+        return self.getHashedOr((u64) key, key, fallback);
+    }
+
+    /**
+     * Returns true if key is present using an explicit 64-bit hash.
+     *
+     * @param self map instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  key to check
+     * @return true if key exists in the map
+     */
+    bool containsHashed(self, u64 hash, K key) {
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if an integer-convertible key is present in the map.
+     *
+     * @param self map instance
+     * @param key  key to check
+     * @return true if key exists in the map
+     */
+    bool contains(self, K key) {
+        return self.containsHashed((u64) key, key);
+    }
+
+    /**
+     * Removes a key using an explicit 64-bit hash and marks its slot as a tombstone.
+     *
+     * @param self map instance
+     * @param hash caller-provided 64-bit hash of key
+     * @param key  key to remove
+     * @return true if key was present and removed
+     */
+    bool removeHashed(self, u64 hash, K key) {
+        u64 h = Hash.mix64(hash);
+        bytes mask = self.cap - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < self.cap; probe++) {
+            u8 st = self.states[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+                self.states[idx] = 2;
+                self.count = self.count - 1;
+                self.tombstones = self.tombstones + 1;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Removes an integer-convertible key and marks its slot as a tombstone.
+     *
+     * @param self map instance
+     * @param key  key to remove
+     * @return true if key was present and removed
+     */
+    bool remove(self, K key) {
+        return self.removeHashed((u64) key, key);
+    }
+
+    /**
+     * Returns the number of live entries in the map.
+     *
+     * @param self map instance
+     * @return live entry count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Resets all slots to empty and zeroes the entry and tombstone counts.
+     *
+     * @param self map instance
+     */
+    fn clear(self) {
+        for (bytes i = 0; i < self.cap; i++) {
+            self.states[i] = 0;
+        }
+        self.count = 0;
+        self.tombstones = 0;
+    }
+}

@@ -1,0 +1,173 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Circular growable double-ended queue backed by an arena-allocated slice.
+ *
+ * @field buf   backing circular slice
+ * @field head  index of the front element
+ * @field tail  index one past the back element
+ * @field count number of active elements
+ * @field cap   allocated capacity in elements
+ */
+class Deque {
+    struct<T> {
+        T[] buf,
+        bytes head,
+        bytes tail,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs an empty Deque with the specified initial capacity.
+     *
+     * @param initialCap initial element capacity (defaults to 16 if zero)
+     */
+    construct(bytes initialCap) {
+        bytes c = initialCap > 0 ? initialCap : 16;
+        self.buf = T[c];
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+        self.cap = c;
+    }
+
+    /**
+     * Doubles the backing buffer capacity while preserving logical element order.
+     *
+     * @param self deque instance
+     */
+    fn grow(self) {
+        bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
+        T[] nextBuf = T[nextCap];
+        for (bytes i = 0; i < self.count; i++) {
+            nextBuf[i] = self.buf[(self.head + i) % self.cap];
+        }
+        self.buf = nextBuf;
+        self.head = 0;
+        self.tail = self.count;
+        self.cap = nextCap;
+    }
+
+    /**
+     * Inserts an element at the front of the deque.
+     *
+     * @param self deque instance
+     * @param val  element to push
+     */
+    fn pushFront(self, T val) {
+        if (self.count == self.cap) {
+            self.grow();
+        }
+        self.head = (self.head + self.cap - 1) % self.cap;
+        self.buf[self.head] = val;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Appends an element to the back of the deque.
+     *
+     * @param self deque instance
+     * @param val  element to push
+     */
+    fn pushBack(self, T val) {
+        if (self.count == self.cap) {
+            self.grow();
+        }
+        self.buf[self.tail] = val;
+        self.tail = (self.tail + 1) % self.cap;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Removes and returns the front element of the deque.
+     *
+     * @param self deque instance
+     * @return removed front element
+     */
+    T popFront(self) {
+        if (self.count == 0) {
+            System.crash("Deque.popFront: empty deque");
+        }
+        T val = self.buf[self.head];
+        self.head = (self.head + 1) % self.cap;
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Removes and returns the back element of the deque.
+     *
+     * @param self deque instance
+     * @return removed back element
+     */
+    T popBack(self) {
+        if (self.count == 0) {
+            System.crash("Deque.popBack: empty deque");
+        }
+        self.tail = (self.tail + self.cap - 1) % self.cap;
+        T val = self.buf[self.tail];
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Returns the front element without removing it.
+     *
+     * @param self deque instance
+     * @return front element
+     */
+    T peekFront(self) {
+        if (self.count == 0) {
+            System.crash("Deque.peekFront: empty deque");
+        }
+        return self.buf[self.head];
+    }
+
+    /**
+     * Returns the back element without removing it.
+     *
+     * @param self deque instance
+     * @return back element
+     */
+    T peekBack(self) {
+        if (self.count == 0) {
+            System.crash("Deque.peekBack: empty deque");
+        }
+        bytes idx = (self.tail + self.cap - 1) % self.cap;
+        return self.buf[idx];
+    }
+
+    /**
+     * Returns the number of active elements in the deque.
+     *
+     * @param self deque instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the deque contains zero elements.
+     *
+     * @param self deque instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Resets the deque to empty without releasing capacity.
+     *
+     * @param self deque instance
+     */
+    fn clear(self) {
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+    }
+}
