@@ -1,0 +1,252 @@
+#package core.input
+
+#import core.math.Math
+#import core.lang.Str
+
+/**
+ * Musical and MIDI keyboard pitch, event, and polyphonic state model.
+ *
+ * Converts MIDI note numbers (0..127) to standard equal-temperament A440
+ * frequencies, computes pitch classes and octaves, formats note names
+ * (e.g. C4, A4), and tracks polyphonic velocity, aftertouch pressure,
+ * pitch bend, modulation wheel, and sustain pedal state.
+ *
+ * @field velocities       per-note strike velocity [0.0, 1.0] (0.0 when off)
+ * @field pressures        per-note polyphonic aftertouch [0.0, 1.0]
+ * @field activeNotesCount number of currently held notes
+ * @field pitchBend        current pitch wheel bend [-1.0, +1.0]
+ * @field modWheel         CC 1 modulation wheel [0.0, 1.0]
+ * @field sustainPedal     CC 64 damper pedal state
+ * @field eventNote        latest event MIDI note (0..127)
+ * @field eventChannel     latest event MIDI channel (0..15)
+ * @field eventIsDown      latest event note-on flag
+ * @field eventVelocity    latest event normalized velocity [0.0, 1.0]
+ * @field eventPressure    latest event aftertouch [0.0, 1.0]
+ * @field eventPitchBend   latest event pitch bend [-1.0, +1.0]
+ * @field eventTimestampUs latest event microsecond timestamp
+ */
+class PianoKey {
+    final u32 MAX_NOTES = 128;
+    final i32 A4_NOTE = 69;
+    final f32 A4_FREQ = 440.0;
+
+    enum PitchClass = {
+        PITCH_C = 0,
+        PITCH_CSHARP = 1,
+        PITCH_D = 2,
+        PITCH_DSHARP = 3,
+        PITCH_E = 4,
+        PITCH_F = 5,
+        PITCH_FSHARP = 6,
+        PITCH_G = 7,
+        PITCH_GSHARP = 8,
+        PITCH_A = 9,
+        PITCH_ASHARP = 10,
+        PITCH_B = 11
+    };
+
+    struct {
+        f32[] velocities,
+        f32[] pressures,
+        u32 activeNotesCount,
+        f32 pitchBend,
+        f32 modWheel,
+        bool sustainPedal,
+        u8 eventNote,
+        u8 eventChannel,
+        bool eventIsDown,
+        f32 eventVelocity,
+        f32 eventPressure,
+        f32 eventPitchBend,
+        u64 eventTimestampUs
+    }
+
+    /**
+     * Constructs a PianoKey state container with all 128 note slots cleared.
+     */
+    construct() {
+        self.velocities = f32[128];
+        self.pressures = f32[128];
+        self.activeNotesCount = 0;
+        self.pitchBend = 0.0;
+        self.modWheel = 0.0;
+        self.sustainPedal = false;
+        self.eventNote = 0;
+        self.eventChannel = 0;
+        self.eventIsDown = false;
+        self.eventVelocity = 0.0;
+        self.eventPressure = 0.0;
+        self.eventPitchBend = 0.0;
+        self.eventTimestampUs = 0;
+    }
+
+    /**
+     * Releases backing velocity and pressure slices idempotently.
+     *
+     * @param self PianoKey instance
+     */
+    fn close(self) {
+        if (self.velocities.len > 0) {
+            deconstruct(self.velocities);
+            self.velocities = f32[0];
+        }
+        if (self.pressures.len > 0) {
+            deconstruct(self.pressures);
+            self.pressures = f32[0];
+        }
+        self.activeNotesCount = 0;
+    }
+
+    /**
+     * Computes equal-temperament frequency in Hz for a MIDI note (A4 = 440 Hz).
+     *
+     * @param note MIDI note number (0..127)
+     * @return frequency in Hz
+     */
+    f32 frequency(u8 note) {
+        u8 n = (note >= 128) ? (u8) 127 : note;
+        f32 semitoneOffset = (f32) ((i32) n - PianoKey.A4_NOTE);
+        return PianoKey.A4_FREQ * Math.powf(2.0, semitoneOffset / 12.0);
+    }
+
+    /**
+     * Alias for frequency(note) returning equal-temperament Hz.
+     *
+     * @param note MIDI note number (0..127)
+     * @return frequency in Hz
+     */
+    f32 equalTemperamentHz(u8 note) {
+        return PianoKey.frequency(note);
+    }
+
+    /**
+     * Returns the chromatic pitch class (0..11) for a MIDI note.
+     *
+     * @param note MIDI note number
+     * @return pitch class index (C = 0 .. B = 11)
+     */
+    i32 pitchClass(u8 note) {
+        return (i32) (note % 12);
+    }
+
+    /**
+     * Returns the scientific pitch notation octave for a MIDI note (C4 = 60 -> 4).
+     *
+     * @param note MIDI note number
+     * @return octave number
+     */
+    i32 octave(u8 note) {
+        return ((i32) note / 12) - 1;
+    }
+
+    /**
+     * Formats a MIDI note name (e.g. "C4", "A#4") into dest.
+     *
+     * @param note MIDI note number
+     * @param dest bounded string builder receiving the formatted name
+     */
+    fn noteName(u8 note, Str dest) {
+        i32 pc = PianoKey.pitchClass(note);
+        i32 oct = PianoKey.octave(note);
+        if (pc == 0) {
+            Str.put(dest, "C");
+        } else if (pc == 1) {
+            Str.put(dest, "C#");
+        } else if (pc == 2) {
+            Str.put(dest, "D");
+        } else if (pc == 3) {
+            Str.put(dest, "D#");
+        } else if (pc == 4) {
+            Str.put(dest, "E");
+        } else if (pc == 5) {
+            Str.put(dest, "F");
+        } else if (pc == 6) {
+            Str.put(dest, "F#");
+        } else if (pc == 7) {
+            Str.put(dest, "G");
+        } else if (pc == 8) {
+            Str.put(dest, "G#");
+        } else if (pc == 9) {
+            Str.put(dest, "A");
+        } else if (pc == 10) {
+            Str.put(dest, "A#");
+        } else {
+            Str.put(dest, "B");
+        }
+        Str.putI64(dest, (i64) oct);
+    }
+
+    /**
+     * Configures the latest event fields on this PianoKey instance.
+     *
+     * @param self     PianoKey instance
+     * @param note     MIDI note number (0..127)
+     * @param isDown   true for Note On, false for Note Off
+     * @param velocity normalized strike velocity [0.0, 1.0]
+     */
+    fn setEvent(self, u8 note, bool isDown, f32 velocity) {
+        self.eventNote = note;
+        self.eventIsDown = isDown;
+        self.eventVelocity = velocity;
+    }
+
+    /**
+     * Processes a note event into the polyphonic velocity and pressure state.
+     *
+     * @param self      PianoKey instance
+     * @param note      MIDI note number (0..127)
+     * @param isDown    true for Note On, false for Note Off
+     * @param velocity  normalized strike velocity [0.0, 1.0]
+     * @param pressure  polyphonic aftertouch [0.0, 1.0]
+     * @param pitchBend pitch wheel bend [-1.0, +1.0]
+     */
+    fn processEvent(self, u8 note, bool isDown, f32 velocity, f32 pressure, f32 pitchBend) {
+        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+            return;
+        }
+        bytes idx = (bytes) note;
+        bool wasDown = self.velocities[idx] > 0.0;
+        if (isDown) {
+            self.velocities[idx] = (velocity > 0.0) ? velocity : 0.8;
+            self.pressures[idx] = pressure;
+            if (!wasDown) {
+                self.activeNotesCount = self.activeNotesCount + 1;
+            }
+        } else {
+            self.velocities[idx] = 0.0;
+            self.pressures[idx] = 0.0;
+            if (wasDown && self.activeNotesCount > 0) {
+                self.activeNotesCount = self.activeNotesCount - 1;
+            }
+        }
+        self.pitchBend = pitchBend;
+    }
+
+    /**
+     * Returns true if the given MIDI note is currently active.
+     *
+     * @param self PianoKey instance
+     * @param note MIDI note number (0..127)
+     * @return true when note velocity is positive
+     */
+    bool isNoteOn(self, u8 note) {
+        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+            return false;
+        }
+        return self.velocities[(bytes) note] > 0.0;
+    }
+
+    /**
+     * Returns the active velocity for the given MIDI note (0.0 if off).
+     *
+     * @param self PianoKey instance
+     * @param note MIDI note number (0..127)
+     * @return normalized velocity [0.0, 1.0]
+     */
+    f32 noteVelocity(self, u8 note) {
+        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+            return 0.0;
+        }
+        return self.velocities[(bytes) note];
+    }
+}

@@ -1,0 +1,144 @@
+#package core.event
+
+/**
+ * High-level listener contract for trackpad and multi-touch events.
+ *
+ * Stores optional callback slots for touch begin, end, move, and cancellation.
+ * Unset callbacks remain null and are safely skipped during dispatch.
+ *
+ * @field onTouchDown   callback invoked on touch contact (touchId, x, y, pressure, exactNanos)
+ * @field onTouchUp     callback invoked on touch lift (touchId, x, y, pressure, exactNanos)
+ * @field onTouchMove   callback invoked on touch movement (touchId, x, y, pressure, exactNanos)
+ * @field onTouchCancel callback invoked on touch cancellation (touchId, exactNanos)
+ */
+class TouchHandler {
+    struct {
+        fn(i32, f64, f64, f64, u64) onTouchDown,
+        fn(i32, f64, f64, f64, u64) onTouchUp,
+        fn(i32, f64, f64, f64, u64) onTouchMove,
+        fn(i32, u64) onTouchCancel
+    }
+
+    /**
+     * Constructs a TouchHandler with all callback slots initialized to null.
+     */
+    construct() {
+        self.onTouchDown = null;
+        self.onTouchUp = null;
+        self.onTouchMove = null;
+        self.onTouchCancel = null;
+    }
+
+    /**
+     * Registers or replaces the touch-down callback.
+     *
+     * @param self handler instance
+     * @param cb   callback taking (touchId, x, y, pressure, exactNanos), or null
+     */
+    fn setOnTouchDown(self, fn(i32, f64, f64, f64, u64) cb) {
+        self.onTouchDown = cb;
+    }
+
+    /**
+     * Registers or replaces the touch-up callback.
+     *
+     * @param self handler instance
+     * @param cb   callback taking (touchId, x, y, pressure, exactNanos), or null
+     */
+    fn setOnTouchUp(self, fn(i32, f64, f64, f64, u64) cb) {
+        self.onTouchUp = cb;
+    }
+
+    /**
+     * Registers or replaces the touch-move callback.
+     *
+     * @param self handler instance
+     * @param cb   callback taking (touchId, x, y, pressure, exactNanos), or null
+     */
+    fn setOnTouchMove(self, fn(i32, f64, f64, f64, u64) cb) {
+        self.onTouchMove = cb;
+    }
+
+    /**
+     * Registers or replaces the touch-cancel callback.
+     *
+     * @param self handler instance
+     * @param cb   callback taking (touchId, exactNanos), or null
+     */
+    fn setOnTouchCancel(self, fn(i32, u64) cb) {
+        self.onTouchCancel = cb;
+    }
+
+    /**
+     * Dispatches a touch-down event if a listener is registered.
+     *
+     * @param self       handler instance
+     * @param touchId    stable per-finger contact identifier
+     * @param x          normalized horizontal position
+     * @param y          normalized vertical position
+     * @param pressure   normalized contact pressure
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchTouchDown(self, i32 touchId, f64 x, f64 y, f64 pressure, u64 exactNanos) {
+        if (self.onTouchDown != null) {
+            self.onTouchDown(touchId, x, y, pressure, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a touch-up event if a listener is registered.
+     *
+     * @param self       handler instance
+     * @param touchId    stable per-finger contact identifier
+     * @param x          normalized horizontal position
+     * @param y          normalized vertical position
+     * @param pressure   normalized contact pressure
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchTouchUp(self, i32 touchId, f64 x, f64 y, f64 pressure, u64 exactNanos) {
+        if (self.onTouchUp != null) {
+            self.onTouchUp(touchId, x, y, pressure, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a touch-move event if a listener is registered.
+     *
+     * @param self       handler instance
+     * @param touchId    stable per-finger contact identifier
+     * @param x          normalized horizontal position
+     * @param y          normalized vertical position
+     * @param pressure   normalized contact pressure
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchTouchMove(self, i32 touchId, f64 x, f64 y, f64 pressure, u64 exactNanos) {
+        if (self.onTouchMove != null) {
+            self.onTouchMove(touchId, x, y, pressure, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a touch-cancel event if a listener is registered.
+     *
+     * @param self       handler instance
+     * @param touchId    stable per-finger contact identifier
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchTouchCancel(self, i32 touchId, u64 exactNanos) {
+        if (self.onTouchCancel != null) {
+            self.onTouchCancel(touchId, exactNanos);
+        }
+    }
+
+    /**
+     * Clears all registered touch callbacks to null.
+     *
+     * @param self handler instance
+     */
+    fn clear(self) {
+        self.onTouchDown = null;
+        self.onTouchUp = null;
+        self.onTouchMove = null;
+        self.onTouchCancel = null;
+    }
+}

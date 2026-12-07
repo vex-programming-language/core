@@ -1,0 +1,206 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Fixed-stride generational slot pool with O(1) claim/release and automatic capacity doubling.
+ *
+ * Each slot tracks a 32-bit generation counter incremented on release so stale handles
+ * are rejected in O(1) time.
+ *
+ * @field slots     backing element storage
+ * @field gens      32-bit generation counter per slot (0 is reserved as invalid)
+ * @field used      occupancy flag per slot (0 = free, 1 = live)
+ * @field cap       total allocated slot capacity
+ * @field liveCount number of currently claimed slots
+ * @field freeList  stack of released slot indices for O(1) reuse
+ * @field freeCount number of indices currently on freeList
+ * @field nextBump  next never-used slot index
+ */
+class BitPool {
+    struct<T> {
+        T[] slots,
+        u32[] gens,
+        u8[] used,
+        bytes cap,
+        bytes liveCount,
+        i32[] freeList,
+        bytes freeCount,
+        bytes nextBump
+    }
+
+    /**
+     * Constructs a BitPool with at least initialCap slots.
+     *
+     * @param initialCap initial slot capacity (clamped to at least 8)
+     */
+    construct(bytes initialCap) {
+        bytes c = initialCap;
+        if (c < 8) {
+            c = 8;
+        }
+        self.slots = T[c];
+        self.gens = u32[c];
+        self.used = u8[c];
+        self.freeList = i32[c];
+        for (bytes i = 0; i < c; i++) {
+            self.gens[i] = 1;
+        }
+        self.cap = c;
+        self.liveCount = 0;
+        self.freeCount = 0;
+        self.nextBump = 0;
+    }
+
+    /**
+     * Doubles the backing slot capacity while preserving live slots and generations.
+     *
+     * @param self pool instance
+     */
+    fn grow(self) {
+        bytes oldCap = self.cap;
+        bytes newCap = oldCap * 2;
+        T[] newSlots = T[newCap];
+        u32[] newGens = u32[newCap];
+        u8[] newUsed = u8[newCap];
+        i32[] newFree = i32[newCap];
+
+        for (bytes i = 0; i < oldCap; i++) {
+            newSlots[i] = self.slots[i];
+            newGens[i] = self.gens[i];
+            newUsed[i] = self.used[i];
+        }
+        for (bytes i = oldCap; i < newCap; i++) {
+            newGens[i] = 1;
+        }
+        for (bytes i = 0; i < self.freeCount; i++) {
+            newFree[i] = self.freeList[i];
+        }
+
+        self.slots = newSlots;
+        self.gens = newGens;
+        self.used = newUsed;
+        self.freeList = newFree;
+        self.cap = newCap;
+    }
+
+    /**
+     * Claims a free slot in O(1) amortized time and returns its index.
+     *
+     * @param self pool instance
+     * @return claimed slot index
+     */
+    i32 claim(self) {
+        if (self.freeCount > 0) {
+            self.freeCount = self.freeCount - 1;
+            i32 idx = self.freeList[self.freeCount];
+            self.used[idx] = 1;
+            self.liveCount = self.liveCount + 1;
+            return idx;
+        }
+        if (self.nextBump >= self.cap) {
+            self.grow();
+        }
+        i32 idx = (i32) self.nextBump;
+        self.nextBump = self.nextBump + 1;
+        self.used[idx] = 1;
+        self.liveCount = self.liveCount + 1;
+        return idx;
+    }
+
+    /**
+     * Releases a live slot if its generation matches, bumping its generation.
+     *
+     * @param self pool instance
+     * @param idx  slot index
+     * @param gen  expected 32-bit generation
+     * @return true if the slot was live and released
+     */
+    bool release(self, i32 idx, u32 gen) {
+        if (!self.isAlive(idx, gen)) {
+            return false;
+        }
+        self.used[idx] = 0;
+        u32 nextGen = self.gens[idx] + 1;
+        if (nextGen == 0) {
+            nextGen = 1;
+        }
+        self.gens[idx] = nextGen;
+        self.freeList[self.freeCount] = idx;
+        self.freeCount = self.freeCount + 1;
+        self.liveCount = self.liveCount - 1;
+        return true;
+    }
+
+    /**
+     * Returns true when idx is in bounds, occupied, and matches gen.
+     *
+     * @param self pool instance
+     * @param idx  slot index
+     * @param gen  expected 32-bit generation
+     * @return true if slot is live at gen
+     */
+    bool isAlive(self, i32 idx, u32 gen) {
+        if (idx < 0 || (bytes) idx >= self.cap || gen == 0) {
+            return false;
+        }
+        return self.used[idx] != 0 && self.gens[idx] == gen;
+    }
+
+    /**
+     * Returns the current 32-bit generation of slot idx, or 0 if out of bounds.
+     *
+     * @param self pool instance
+     * @param idx  slot index
+     * @return current generation, or 0 if invalid index
+     */
+    u32 generation(self, i32 idx) {
+        if (idx < 0 || (bytes) idx >= self.cap) {
+            return 0;
+        }
+        return self.gens[idx];
+    }
+
+    /**
+     * Returns the value stored in slot idx if live at gen; crashes otherwise.
+     *
+     * @param self pool instance
+     * @param idx  slot index
+     * @param gen  expected 32-bit generation
+     * @return stored value at idx
+     */
+    T get(self, i32 idx, u32 gen) {
+        if (!self.isAlive(idx, gen)) {
+            System.crash("BitPool.get: invalid or stale slot");
+            return self.slots[0];
+        }
+        return self.slots[idx];
+    }
+
+    /**
+     * Stores val into slot idx if live at gen.
+     *
+     * @param self pool instance
+     * @param idx  slot index
+     * @param gen  expected 32-bit generation
+     * @param val  value to write
+     * @return true if the slot was live and updated
+     */
+    bool set(self, i32 idx, u32 gen, T val) {
+        if (!self.isAlive(idx, gen)) {
+            return false;
+        }
+        self.slots[idx] = val;
+        return true;
+    }
+
+    /**
+     * Returns the number of currently live slots.
+     *
+     * @param self pool instance
+     * @return live slot count
+     */
+    bytes live(self) {
+        return self.liveCount;
+    }
+}

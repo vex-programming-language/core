@@ -1,0 +1,134 @@
+#package core.objects
+
+/**
+ * Weighted-choice object holding a payload with weight and total bounds.
+ *
+ * Samples the payload probabilistically with probability weight / total using
+ * an internal xorshift64 PRNG or an explicit caller-supplied roll.
+ *
+ * @field object payload value
+ * @field weight selection weight numerator
+ * @field total  selection weight denominator
+ * @field seed   internal xorshift64 PRNG state
+ */
+class Probable {
+    struct {
+        any object,
+        u32 weight,
+        u32 total,
+        u64 seed
+    }
+
+    /**
+     * Constructs a Probable weighted entry with a default PRNG seed.
+     *
+     * @param object payload value
+     * @param weight selection weight numerator
+     * @param total  selection weight denominator
+     */
+    construct(any object, u32 weight, u32 total) {
+        self.object = object;
+        self.weight = weight;
+        self.total = total;
+        self.seed = (u64) 0x9E3779B97F4A7C15;
+    }
+
+    /**
+     * Returns the stored payload value.
+     *
+     * @param self probable instance
+     * @return payload value
+     */
+    any object(self) {
+        return self.object;
+    }
+
+    /**
+     * Returns the selection weight numerator.
+     *
+     * @param self probable instance
+     * @return weight
+     */
+    u32 weight(self) {
+        return self.weight;
+    }
+
+    /**
+     * Returns the selection weight denominator.
+     *
+     * @param self probable instance
+     * @return total weight
+     */
+    u32 total(self) {
+        return self.total;
+    }
+
+    /**
+     * Replaces the stored payload value.
+     *
+     * @param self   probable instance
+     * @param object new payload value
+     */
+    fn setObject(self, any object) {
+        self.object = object;
+    }
+
+    /**
+     * Updates the selection weight numerator.
+     *
+     * @param self   probable instance
+     * @param weight new weight
+     */
+    fn setWeight(self, u32 weight) {
+        self.weight = weight;
+    }
+
+    /**
+     * Updates the selection weight denominator.
+     *
+     * @param self  probable instance
+     * @param total new total weight
+     */
+    fn setTotal(self, u32 total) {
+        self.total = total;
+    }
+
+    /**
+     * Samples the payload against an explicit 64-bit random roll.
+     *
+     * @param self probable instance
+     * @param roll 64-bit unsigned random sample
+     * @return payload if selected, or null otherwise
+     */
+    any sample(self, u64 roll) {
+        if (self.total == (u32) 0 || self.weight == (u32) 0) {
+            return null;
+        }
+        if (self.weight >= self.total) {
+            return self.object;
+        }
+        u64 masked = roll & (u64) 0x7FFFFFFFFFFFFFFF;
+        if ((masked % (u64) self.total) < (u64) self.weight) {
+            return self.object;
+        }
+        return null;
+    }
+
+    /**
+     * Advances the internal PRNG and returns the payload if selected, or null.
+     *
+     * @param self probable instance
+     * @return payload if selected, or null otherwise
+     */
+    any get(self) {
+        u64 x = self.seed;
+        if (x == (u64) 0) {
+            x = (u64) 0x9E3779B97F4A7C15;
+        }
+        x = x ^ (x << 13);
+        x = x ^ (x >> 7);
+        x = x ^ (x << 17);
+        self.seed = x;
+        return Probable.sample(self, x);
+    }
+}

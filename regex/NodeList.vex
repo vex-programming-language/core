@@ -1,0 +1,415 @@
+#package core.regex
+
+
+/**
+ * Flat, index-addressed AST node array for regex parsing and compilation.
+ *
+ * Stores AST nodes in parallel structure-of-arrays slices so the tree can grow
+ * without invalidating child indices.
+ *
+ * @field kinds    node kind tags
+ * @field litBytes literal byte values for KIND_CHAR nodes
+ * @field a        first child index or operand
+ * @field b        second child index for binary nodes
+ * @field repMin   minimum repetition count for KIND_REPEAT
+ * @field repMax   maximum repetition count for KIND_REPEAT (REP_INF if unbounded)
+ * @field group    capturing group number (0 if non-capturing)
+ * @field clsIndex character class bitmap index for KIND_CLASS
+ * @field count    number of nodes in use
+ * @field capacity allocated node slot capacity
+ */
+final class NodeList {
+    final u32 NODE_NONE = (u32) 0xFFFFFFFF;
+    final u32 REP_INF = (u32) 0xFFFFFFFF;
+    final u32 SEED_CAPACITY = (u32) 64;
+
+    final u8 KIND_EMPTY = (u8) 0;
+    final u8 KIND_CHAR = (u8) 1;
+    final u8 KIND_ANY = (u8) 2;
+    final u8 KIND_CLASS = (u8) 3;
+    final u8 KIND_BOL = (u8) 4;
+    final u8 KIND_EOL = (u8) 5;
+    final u8 KIND_CONCAT = (u8) 6;
+    final u8 KIND_ALT = (u8) 7;
+    final u8 KIND_STAR = (u8) 8;
+    final u8 KIND_PLUS = (u8) 9;
+    final u8 KIND_QUEST = (u8) 10;
+    final u8 KIND_REPEAT = (u8) 11;
+    final u8 KIND_GROUP = (u8) 12;
+
+    struct {
+        u8[] kinds,
+        u8[] litBytes,
+        u32[] a,
+        u32[] b,
+        u32[] repMin,
+        u32[] repMax,
+        u32[] group,
+        u32[] clsIndex,
+        u32 count,
+        u32 capacity
+    }
+
+    /**
+     * Constructs an empty NodeList with zero allocated capacity.
+     */
+    construct() {
+        self.kinds = u8[0];
+        self.litBytes = u8[0];
+        self.a = u32[0];
+        self.b = u32[0];
+        self.repMin = u32[0];
+        self.repMax = u32[0];
+        self.group = u32[0];
+        self.clsIndex = u32[0];
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+    }
+
+    /**
+     * Releases all backing AST node slices and resets counts to zero.
+     *
+     * @param self NodeList instance
+     */
+    fn close(self) {
+        if (self.kinds.len > 0) {
+            deconstruct(self.kinds);
+            self.kinds = u8[0];
+        }
+        if (self.litBytes.len > 0) {
+            deconstruct(self.litBytes);
+            self.litBytes = u8[0];
+        }
+        if (self.a.len > 0) {
+            deconstruct(self.a);
+            self.a = u32[0];
+        }
+        if (self.b.len > 0) {
+            deconstruct(self.b);
+            self.b = u32[0];
+        }
+        if (self.repMin.len > 0) {
+            deconstruct(self.repMin);
+            self.repMin = u32[0];
+        }
+        if (self.repMax.len > 0) {
+            deconstruct(self.repMax);
+            self.repMax = u32[0];
+        }
+        if (self.group.len > 0) {
+            deconstruct(self.group);
+            self.group = u32[0];
+        }
+        if (self.clsIndex.len > 0) {
+            deconstruct(self.clsIndex);
+            self.clsIndex = u32[0];
+        }
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+    }
+
+    /**
+     * Doubles capacity when full to make room for at least one more node.
+     *
+     * @param self NodeList instance
+     * @return true if capacity is available
+     */
+    private bool growToOneMore(self) {
+        if (self.count < self.capacity) {
+            return true;
+        }
+        u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : NodeList.SEED_CAPACITY;
+        bytes ncap = (bytes) next;
+        u8[] nkinds = u8[ncap];
+        u8[] nlit = u8[ncap];
+        u32[] na = u32[ncap];
+        u32[] nb = u32[ncap];
+        u32[] nmin = u32[ncap];
+        u32[] nmax = u32[ncap];
+        u32[] ngrp = u32[ncap];
+        u32[] ncls = u32[ncap];
+        for (u32 i = 0; i < self.count; i++) {
+            bytes idx = (bytes) i;
+            nkinds[idx] = self.kinds[idx];
+            nlit[idx] = self.litBytes[idx];
+            na[idx] = self.a[idx];
+            nb[idx] = self.b[idx];
+            nmin[idx] = self.repMin[idx];
+            nmax[idx] = self.repMax[idx];
+            ngrp[idx] = self.group[idx];
+            ncls[idx] = self.clsIndex[idx];
+        }
+        if (self.kinds.len > 0) {
+            deconstruct(self.kinds);
+        }
+        if (self.litBytes.len > 0) {
+            deconstruct(self.litBytes);
+        }
+        if (self.a.len > 0) {
+            deconstruct(self.a);
+        }
+        if (self.b.len > 0) {
+            deconstruct(self.b);
+        }
+        if (self.repMin.len > 0) {
+            deconstruct(self.repMin);
+        }
+        if (self.repMax.len > 0) {
+            deconstruct(self.repMax);
+        }
+        if (self.group.len > 0) {
+            deconstruct(self.group);
+        }
+        if (self.clsIndex.len > 0) {
+            deconstruct(self.clsIndex);
+        }
+        self.kinds = nkinds;
+        self.litBytes = nlit;
+        self.a = na;
+        self.b = nb;
+        self.repMin = nmin;
+        self.repMax = nmax;
+        self.group = ngrp;
+        self.clsIndex = ncls;
+        self.capacity = next;
+        return true;
+    }
+
+    /**
+     * Appends a zeroed node of the given kind and returns its index.
+     *
+     * @param self NodeList instance
+     * @param kind node kind tag
+     * @return new node index, or NodeList.NODE_NONE on failure
+     */
+    u32 add(self, u8 kind) {
+        if (!NodeList.growToOneMore(self)) {
+            return NodeList.NODE_NONE;
+        }
+        u32 idx = self.count;
+        bytes bidx = (bytes) idx;
+        self.kinds[bidx] = kind;
+        self.litBytes[bidx] = (u8) 0;
+        self.a[bidx] = (u32) 0;
+        self.b[bidx] = (u32) 0;
+        self.repMin[bidx] = (u32) 0;
+        self.repMax[bidx] = (u32) 0;
+        self.group[bidx] = (u32) 0;
+        self.clsIndex[bidx] = (u32) 0;
+        self.count = self.count + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Returns the number of nodes in use.
+     *
+     * @param self NodeList instance
+     * @return node count
+     */
+    u32 count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns the kind tag of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return node kind tag
+     */
+    u8 kindAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u8) 0;
+        }
+        return self.kinds[(bytes) index];
+    }
+
+    /**
+     * Returns the literal byte of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return literal byte
+     */
+    u8 byteAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u8) 0;
+        }
+        return self.litBytes[(bytes) index];
+    }
+
+    /**
+     * Returns the first operand index of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return first operand index
+     */
+    u32 aAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.a[(bytes) index];
+    }
+
+    /**
+     * Returns the second operand index of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return second operand index
+     */
+    u32 bAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.b[(bytes) index];
+    }
+
+    /**
+     * Returns the minimum repetition bound of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return minimum repetition bound
+     */
+    u32 repMinAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.repMin[(bytes) index];
+    }
+
+    /**
+     * Returns the maximum repetition bound of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return maximum repetition bound
+     */
+    u32 repMaxAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.repMax[(bytes) index];
+    }
+
+    /**
+     * Returns the capturing group number of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return capturing group number
+     */
+    u32 groupAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.group[(bytes) index];
+    }
+
+    /**
+     * Returns the character class index of node at index, or 0 if out of range.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @return character class bitmap index
+     */
+    u32 clsIndexAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.clsIndex[(bytes) index];
+    }
+
+    /**
+     * Sets the literal byte for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     literal byte
+     */
+    fn setByte(self, u32 index, u8 v) {
+        if (index < self.count) {
+            self.litBytes[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the first operand index for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     first operand index
+     */
+    fn setA(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.a[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the second operand index for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     second operand index
+     */
+    fn setB(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.b[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the minimum repetition bound for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     minimum repetition bound
+     */
+    fn setRepMin(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.repMin[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the maximum repetition bound for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     maximum repetition bound
+     */
+    fn setRepMax(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.repMax[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the capturing group number for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     capturing group number
+     */
+    fn setGroup(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.group[(bytes) index] = v;
+        }
+    }
+
+    /**
+     * Sets the character class bitmap index for node at index.
+     *
+     * @param self  NodeList instance
+     * @param index node index
+     * @param v     character class bitmap index
+     */
+    fn setClsIndex(self, u32 index, u32 v) {
+        if (index < self.count) {
+            self.clsIndex[(bytes) index] = v;
+        }
+    }
+}

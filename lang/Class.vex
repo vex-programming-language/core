@@ -1,0 +1,52 @@
+#package core.lang
+
+#import core.annotation.Annotation
+
+/**
+ * Immutable runtime type descriptor for a vex lang class.
+ *
+ * Every class that declares a struct{} emits a static Class descriptor holding
+ * its exact case-sensitive name and instance byte width. Boxed `any` values
+ * carry a pointer to their Class descriptor so callers can inspect dynamic
+ * values without reflection overhead on normal typed handles.
+ *
+ * @field name exact case-sensitive class name
+ * @field size byte size of the underlying instance struct
+ */
+final class Class {
+    struct {
+        public final string name,
+        public final bytes size
+    }
+
+    /**
+     * Returns the runtime Class descriptor for a boxed `any` value, or null
+     * when the value is a naked untyped `any`.
+     *
+     * @param value dynamic `any` value to inspect
+     * @return runtime Class descriptor, or null if naked
+     */
+    #native
+    intrinsic Class of(any value);
+
+    /**
+     * Returns the exact case-sensitive class name from a runtime Class
+     * descriptor, or "" when cls is null.
+     *
+     * @param cls runtime Class descriptor
+     * @return case-sensitive class name string
+     */
+    #native
+    intrinsic string name(Class cls);
+
+    /**
+     * Checks identity equality between two class handles (matching backing
+     * pointer and generation id).
+     *
+     * @param a first class handle
+     * @param b second class handle
+     * @return true when both handles reference the same live instance
+     */
+    #native
+    intrinsic bool equals(any a, any b);
+}

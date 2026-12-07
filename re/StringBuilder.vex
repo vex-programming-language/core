@@ -1,0 +1,201 @@
+#package core.re
+
+#import core.lang.Chars
+
+/**
+ * Growable mutable UTF-8 string builder backed by an arena-allocated utf8[] slice.
+ *
+ * @field buf   backing UTF-8 byte slice
+ * @field count number of valid bytes currently appended
+ * @field cap   allocated capacity in bytes
+ */
+class StringBuilder {
+    struct {
+        utf8[] buf,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs a StringBuilder with at least initialCap bytes of capacity.
+     *
+     * @param initialCap initial buffer capacity in bytes (minimum 16)
+     */
+    construct(bytes initialCap) {
+        bytes c = (initialCap < 16) ? 16 : initialCap;
+        self.buf = utf8[c];
+        self.count = 0;
+        self.cap = c;
+    }
+
+    /**
+     * Constructs a StringBuilder with a default capacity of 64 bytes.
+     */
+    construct() {
+        self.buf = utf8[64];
+        self.count = 0;
+        self.cap = 64;
+    }
+
+    /**
+     * Ensures the backing slice has room for at least extra additional bytes.
+     *
+     * @param self  builder instance
+     * @param extra number of additional bytes required
+     */
+    private fn ensureCap(self, bytes extra) {
+        bytes needed = self.count + extra;
+        if (needed <= self.cap) {
+            return;
+        }
+        bytes newCap = (self.cap > 0) ? self.cap : 16;
+        while (newCap < needed) {
+            newCap = newCap * 2;
+        }
+        utf8[] next = utf8[newCap];
+        for (bytes i = 0; i < self.count; i++) {
+            next[i] = self.buf[i];
+        }
+        self.buf = next;
+        self.cap = newCap;
+    }
+
+    /**
+     * Appends an immutable UTF-8 string to the builder.
+     *
+     * @param self builder instance
+     * @param s    immutable string to append
+     */
+    fn append(self, string s) {
+        bytes n = s.len;
+        if (n == 0) {
+            return;
+        }
+        StringBuilder.ensureCap(self, n);
+        for (bytes i = 0; i < n; i++) {
+            self.buf[self.count + i] = s[i];
+        }
+        self.count = self.count + n;
+    }
+
+    /**
+     * Appends a mutable chars slice to the builder.
+     *
+     * @param self builder instance
+     * @param c    mutable chars slice to append
+     */
+    fn appendChars(self, chars c) {
+        bytes n = c.len;
+        if (n == 0) {
+            return;
+        }
+        StringBuilder.ensureCap(self, n);
+        for (bytes i = 0; i < n; i++) {
+            self.buf[self.count + i] = c[i];
+        }
+        self.count = self.count + n;
+    }
+
+    /**
+     * Appends a single UTF-8 byte/code unit to the builder.
+     *
+     * @param self builder instance
+     * @param ch   UTF-8 byte to append
+     */
+    fn appendChar(self, utf8 ch) {
+        StringBuilder.ensureCap(self, 1);
+        self.buf[self.count] = ch;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Appends an unsigned 64-bit integer formatted in base 10.
+     *
+     * @param self builder instance
+     * @param v    unsigned integer value
+     */
+    fn appendU64(self, u64 v) {
+        if (v == 0) {
+            StringBuilder.appendChar(self, (utf8) '0');
+            return;
+        }
+        utf8[] digits = utf8[24];
+        bytes n = 0;
+        u64 cur = v;
+        while (cur > 0) {
+            u64 rem = cur % 10;
+            digits[n] = (utf8) ((u8) '0' + (u8) rem);
+            n = n + 1;
+            cur = cur / 10;
+        }
+        StringBuilder.ensureCap(self, n);
+        for (bytes i = 0; i < n; i++) {
+            self.buf[self.count + i] = digits[n - 1 - i];
+        }
+        deconstruct(digits);
+        self.count = self.count + n;
+    }
+
+    /**
+     * Appends a signed 64-bit integer formatted in base 10.
+     *
+     * @param self builder instance
+     * @param v    signed integer value
+     */
+    fn appendI64(self, i64 v) {
+        if (v < 0) {
+            StringBuilder.appendChar(self, (utf8) '-');
+            u64 mag = (u64) 0 - (u64) v;
+            StringBuilder.appendU64(self, mag);
+            return;
+        }
+        StringBuilder.appendU64(self, (u64) v);
+    }
+
+    /**
+     * Resets the builder length to zero while retaining allocated capacity.
+     *
+     * @param self builder instance
+     */
+    fn clear(self) {
+        self.count = 0;
+    }
+
+    /**
+     * Returns the current byte length of the builder contents.
+     *
+     * @param self builder instance
+     * @return byte count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Materializes the builder contents as a new immutable string in context.arena.
+     *
+     * @param self builder instance
+     * @return immutable NUL-terminated string copy
+     */
+    string toString(self) {
+        chars out = chars(self.count);
+        for (bytes i = 0; i < self.count; i++) {
+            out[i] = self.buf[i];
+        }
+        return Chars.toString(out);
+    }
+
+    /**
+     * Materializes the builder contents as a new mutable chars slice in context.arena.
+     *
+     * @param self builder instance
+     * @return mutable NUL-terminated chars copy
+     */
+    chars toChars(self) {
+        chars out = chars(self.count);
+        for (bytes i = 0; i < self.count; i++) {
+            out[i] = self.buf[i];
+        }
+        return out;
+    }
+}

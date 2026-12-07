@@ -1,0 +1,80 @@
+#package core.objects
+
+
+/**
+ * Thread-local variable slot table indexed by thread id.
+ *
+ * Values live in an arena-backed slice starting at 8 slots and doubling on
+ * demand so thread ids are never capped. Reads outside the live table return 0.
+ *
+ * @field slots   arena-backed 64-bit slot table indexed by threadId
+ * @field slotCap current allocated slot capacity
+ */
+final class Local {
+    struct {
+        u64[] slots,
+        bytes slotCap
+    }
+
+    /**
+     * Constructs an empty Local slot table.
+     */
+    construct() {
+        self.slots = u64[0];
+        self.slotCap = 0;
+    }
+
+    /**
+     * Doubles slot capacity until threadId fits, zero-initializing new slots.
+     *
+     * @param self     local table instance
+     * @param threadId target thread identifier
+     * @return true on success
+     */
+    private bool grow(self, u32 threadId) {
+        bytes need = (bytes) threadId + 1;
+        bytes newCap = (self.slotCap > 0) ? self.slotCap : 8;
+        while (newCap < need) {
+            newCap = newCap * 2;
+        }
+        u64[] nb = u64[newCap];
+        for (bytes i = 0; i < self.slotCap; i++) {
+            nb[i] = self.slots[i];
+        }
+        self.slots = nb;
+        self.slotCap = newCap;
+        return true;
+    }
+
+    /**
+     * Returns the value stored for threadId, or 0 if not yet assigned.
+     *
+     * @param self     local table instance
+     * @param threadId thread identifier
+     * @return stored 64-bit value or 0
+     */
+    u64 get(self, u32 threadId) {
+        bytes idx = (bytes) threadId;
+        if (idx >= self.slotCap) {
+            return (u64) 0;
+        }
+        return self.slots[idx];
+    }
+
+    /**
+     * Stores value for threadId, growing the backing table if needed.
+     *
+     * @param self     local table instance
+     * @param threadId thread identifier
+     * @param value    64-bit value to store
+     */
+    fn set(self, u32 threadId, u64 value) {
+        bytes idx = (bytes) threadId;
+        if (idx >= self.slotCap) {
+            if (!Local.grow(self, threadId)) {
+                return;
+            }
+        }
+        self.slots[idx] = value;
+    }
+}

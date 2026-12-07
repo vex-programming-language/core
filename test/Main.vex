@@ -1,0 +1,746 @@
+#package core.test
+
+#import core.lang.Console
+#import core.math.Math
+#import core.math.CoordFrame
+#import core.math.FastMath
+#import core.math.StrictMath
+#import core.math.VexMath
+#import core.event.KeyHandler
+#import core.event.MouseHandler
+#import core.event.TouchHandler
+#import core.oop.VexspokeType
+#import core.spoke.Bespoke
+#import core.engine.Loop
+#import core.util.Arrays
+#import core.util.Random
+#import core.lang.Point
+#import core.lang.Rectangle
+#import core.lang.Str
+#import core.objects.Choice
+#import core.objects.Future
+#import core.objects.Global
+#import core.objects.Local
+#import core.objects.Passive
+#import core.objects.Probable
+#import core.exception.Exception
+#import core.nio.VexspokeMemory
+#import core.io.VexHome
+#import core.struct.CircleArray
+#import core.struct.SphereArray
+#import core.struct.MinHeap
+#import core.struct.Octree
+#import core.struct.SparseSet
+#import core.deferred.Dispatch
+#import core.algo.Sort
+#import core.algo.Spatial
+#import core.algo.Bvh
+#import core.algo.Dijkstra
+#import core.algo.KdTree
+#import core.algo.SegmentIndex
+#import core.algo.TreeSit
+#import core.search.Find
+#import core.search.Calc
+#import core.search.Spotlight
+#import core.cli.ConsoleUi
+#import core.regex.Span
+#import core.regex.Regex
+#import core.reactive.ReactiveEngine
+#import core.reactive.ReactiveObject
+#import core.reactive.ReactivePrimitive
+#import core.reactive.ReactiveProbable
+#import core.reflection.MetaVariable
+#import core.reflection.MetaField
+#import core.reflection.MetaMethod
+#import core.reflection.MetaStruct
+#import core.reflection.MetaClass
+#import core.time.Nanotime
+#import core.time.Clock
+#import core.time.Calendar
+#import core.time.DateTime
+#import core.time.Timer
+#import core.thread.VexThread
+#import core.thread.Compute
+#import core.thread.ReactiveThread
+#import core.input.Key
+#import core.input.Mouse
+#import core.input.KeyMap
+#import core.input.PianoKey
+#import core.net.Url
+#import core.net.Json
+#import core.net.FrameInbox
+#import core.net.Http
+#import core.net.WebSocket
+#import core.system.SystemInfo
+#import core.system.HardwareInfo
+#import core.system.DisplayInfo
+#import core.system.GraphicsInfo
+
+/**
+ * Consolidated automated test suite for vexspoke.
+ */
+final class Main {
+    extern "string.h" {
+        i32 strcmp(string a, string b);
+    }
+
+    bool strEq(string a, string b) {
+        return strcmp(a, b) == 0;
+    }
+
+    bool wants(string filter, string name) {
+        if (strEq(filter, "all")) {
+            return true;
+        }
+        return strEq(filter, name);
+    }
+
+    bool testMath() {
+        f32 approxSin = FastMath.sin(0.5);
+        f32 exactSin = StrictMath.sin(0.5);
+        if (FastMath.abs(approxSin - exactSin) > 0.01) {
+            Console.print("FAIL math: FastMath.sin");
+            return false;
+        }
+        if (VexMath.clamp(15.0, 0.0, 10.0) != 10.0) {
+            Console.print("FAIL math: VexMath.clamp");
+            return false;
+        }
+        f32[] vec = f32[3];
+        vec[0] = 1.0;
+        vec[1] = 2.0;
+        vec[2] = 3.0;
+        f32[] out = CoordFrame.transferVec3f(CoordFrame.Frame.yUpRight, CoordFrame.Frame.zUpRight, vec);
+        bool ok = out.len == 3 && FastMath.abs(out[0] - 1.0) <= 0.001;
+        deconstruct(vec);
+        deconstruct(out);
+        if (!ok) {
+            Console.print("FAIL math: CoordFrame");
+            return false;
+        }
+        Console.print("PASS math");
+        return true;
+    }
+
+    bool testEvent() {
+        KeyHandler kh = KeyHandler();
+        MouseHandler mh = MouseHandler();
+        TouchHandler th = TouchHandler();
+        KeyHandler.dispatchKeyDown(kh, 65, 1000);
+        MouseHandler.dispatchMouseMove(mh, 10.0, 20.0);
+        TouchHandler.dispatchTouchDown(th, 1, 5.0, 6.0, 1.0, 1000);
+        KeyHandler.clear(kh);
+        MouseHandler.clear(mh);
+        TouchHandler.clear(th);
+        deconstruct(kh);
+        deconstruct(mh);
+        deconstruct(th);
+        Console.print("PASS event");
+        return true;
+    }
+
+    bool testOop() {
+        u64 tid = VexspokeType.make(1, VexspokeType.ID_HASH, false);
+        if (!VexspokeType.isValid(tid) || VexspokeType.classTag(tid) != VexspokeType.ID_HASH) {
+            Console.print("FAIL oop: VexspokeType");
+            return false;
+        }
+        Console.print("PASS oop");
+        return true;
+    }
+
+    bool testSpoke() {
+        Bespoke b = Bespoke();
+        Bespoke.setGraphicsState(b, Bespoke.State.ready);
+        bool ok = Bespoke.graphicsState(b) == Bespoke.State.ready;
+        deconstruct(b);
+        if (!ok) {
+            Console.print("FAIL spoke: Bespoke");
+            return false;
+        }
+        Console.print("PASS spoke");
+        return true;
+    }
+
+    bool testEngine() {
+        Loop lp = Loop(nullptr, (any) 0, 16);
+        bool ok = !Loop.isRunning(lp);
+        Loop.stop(lp);
+        deconstruct(lp);
+        if (!ok) {
+            Console.print("FAIL engine: Loop initial state");
+            return false;
+        }
+        Console.print("PASS engine");
+        return true;
+    }
+
+    bool testUtil() {
+        i32[] vals = i32[5];
+        vals[0] = 40;
+        vals[1] = 10;
+        vals[2] = 50;
+        vals[3] = 20;
+        vals[4] = 30;
+        Arrays.sortInt(vals);
+        bool sortOk = vals[0] == 10 && vals[4] == 50 && Arrays.binarySearchInt(vals, 30) == 2;
+        deconstruct(vals);
+        if (!sortOk) {
+            Console.print("FAIL util: Arrays");
+            return false;
+        }
+
+        Random r1 = Random(12345);
+        Random r2 = Random(12345);
+        bool randOk = Random.nextLong(r1) == Random.nextLong(r2);
+        deconstruct(r1);
+        deconstruct(r2);
+        if (!randOk) {
+            Console.print("FAIL util: Random determinism");
+            return false;
+        }
+        Console.print("PASS util");
+        return true;
+    }
+
+    bool testLang() {
+        Point p1 = Point(3, 4);
+        Point p2 = Point(6, 8);
+        Point sum = Point();
+        Point.add(p1, p2, sum);
+        bool ptOk = Point.getX(sum) == 9 && Point.getY(sum) == 12 && Point.manhattanDistance(p1, p2) == 7;
+        deconstruct(p1);
+        deconstruct(p2);
+        deconstruct(sum);
+        if (!ptOk) {
+            Console.print("FAIL lang: Point");
+            return false;
+        }
+
+        Rectangle r1 = Rectangle(0.0, 0.0, 10.0, 10.0);
+        Rectangle r2 = Rectangle(5.0, 5.0, 10.0, 10.0);
+        Rectangle inter = Rectangle();
+        Rectangle.intersection(r1, r2, inter);
+        bool rectOk = Rectangle.intersects(r1, r2) && Rectangle.getWidth(inter) == 5.0;
+        deconstruct(r1);
+        deconstruct(r2);
+        deconstruct(inter);
+        if (!rectOk) {
+            Console.print("FAIL lang: Rectangle");
+            return false;
+        }
+
+        Str sb = Str(64);
+        Str.put(sb, "vex");
+        Str.putc(sb, 58);
+        Str.putI64(sb, -42);
+        bool strOk = !Str.isTruncated(sb) && strEq(Str.cstr(sb), "vex:-42");
+        deconstruct(sb);
+        if (!strOk) {
+            Console.print("FAIL lang: Str");
+            return false;
+        }
+        Console.print("PASS lang");
+        return true;
+    }
+
+    bool testObjects() {
+        u64[] ptrs = u64[2];
+        ptrs[0] = 11;
+        ptrs[1] = 22;
+        Choice c = Choice(ptrs, nullptr, 2);
+        bool cOk = Choice.length(c) == 2 && Choice.getObject(c, 0) == 11;
+        deconstruct(c);
+        deconstruct(ptrs);
+        if (!cOk) {
+            Console.print("FAIL objects: Choice");
+            return false;
+        }
+
+        Future f = Future();
+        bool fOk = !Future.isGiven(f) && Future.setDesiredValue(f, 99) && Future.isGiven(f) && Future.get(f) == 99;
+        deconstruct(f);
+        if (!fOk) {
+            Console.print("FAIL objects: Future");
+            return false;
+        }
+
+        Global g = Global(10);
+        bool gOk = Global.compareAndSet(g, 10, 25) && Global.get(g) == 25;
+        deconstruct(g);
+        if (!gOk) {
+            Console.print("FAIL objects: Global");
+            return false;
+        }
+
+        Passive p = Passive(nullptr, nullptr, (any) 0);
+        Passive.set(p, 7);
+        bool pOk = Passive.get(p) == 7;
+        deconstruct(p);
+        if (!pOk) {
+            Console.print("FAIL objects: Passive");
+            return false;
+        }
+
+        Probable pr = Probable((any) 1, 50, 100);
+        bool prOk = Probable.sample(pr, 10).ptr != nullptr && Probable.sample(pr, 90).ptr == nullptr;
+        deconstruct(pr);
+        if (!prOk) {
+            Console.print("FAIL objects: Probable");
+            return false;
+        }
+
+        Console.print("PASS objects");
+        return true;
+    }
+
+    bool testException() {
+        Exception ex = Exception(Exception.Category.runtime, "testException", "Main.vex", 1, "bad arg");
+        Exception.setDetails(ex, "detail");
+        bool ok = strEq(Exception.categoryName(Exception.Category.runtime), "RuntimeException");
+        deconstruct(ex);
+        if (!ok) {
+            Console.print("FAIL exception");
+            return false;
+        }
+        Console.print("PASS exception");
+        return true;
+    }
+
+    bool testNio() {
+        VexspokeMemory mem = VexspokeMemory(2097152);
+        u8[] blk = VexspokeMemory.allocBytes(mem, 64);
+        bool ok = blk.len == 64 && VexspokeMemory.activeBytes(mem) >= 64;
+        VexspokeMemory.reset(mem);
+        VexspokeMemory.close(mem);
+        deconstruct(mem);
+        if (!ok) {
+            Console.print("FAIL nio: VexspokeMemory");
+            return false;
+        }
+        Console.print("PASS nio");
+        return true;
+    }
+
+    bool testIo() {
+        VexHome vh = VexHome();
+        string rootPath = VexHome.root();
+        string cachePath = VexHome.cache("test_suite");
+        bool ok = rootPath != nullptr && cachePath != nullptr;
+        deconstruct(vh);
+        if (!ok) {
+            Console.print("FAIL io: VexHome");
+            return false;
+        }
+        Console.print("PASS io");
+        return true;
+    }
+
+    bool testStruct() {
+        CircleArray ca = CircleArray(2, 4);
+        bool caOk = CircleArray.containsOffset(ca, 1, 1) && !CircleArray.containsOffset(ca, 2, 2);
+        CircleArray.close(ca);
+        deconstruct(ca);
+
+        SphereArray sa = SphereArray(2, 4);
+        bool saOk = SphereArray.containsOffset(sa, 1, 1, 1) && !SphereArray.containsOffset(sa, 2, 2, 2);
+        SphereArray.close(sa);
+        deconstruct(sa);
+
+        MinHeap mh = MinHeap(8);
+        MinHeap.push(mh, 100, 5.0);
+        MinHeap.push(mh, 200, 1.0);
+        MinHeap.push(mh, 300, 3.0);
+        bool mhOk = MinHeap.popItem(mh) == 200 && MinHeap.popItem(mh) == 300 && MinHeap.popItem(mh) == 100;
+        MinHeap.close(mh);
+        deconstruct(mh);
+
+        Octree oct = Octree(-10.0, -10.0, -10.0, 10.0, 10.0, 10.0);
+        Octree.insert(oct, 1.0, 2.0, 3.0, 42);
+        Octree.insert(oct, -5.0, -5.0, -5.0, 99);
+        u64[] hits = u64[4];
+        bytes nHits = Octree.queryRange(oct, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0, hits);
+        bool octOk = nHits == 1 && hits[0] == 42;
+        deconstruct(hits);
+        Octree.close(oct);
+        deconstruct(oct);
+
+        SparseSet ss = SparseSet(16, 64, 0);
+        SparseSet.add(ss, 7);
+        SparseSet.add(ss, 13);
+        SparseSet.remove(ss, 7);
+        bool ssOk = !SparseSet.contains(ss, 7) && SparseSet.contains(ss, 13) && SparseSet.count(ss) == 1;
+        SparseSet.close(ss);
+        deconstruct(ss);
+
+        if (!caOk || !saOk || !mhOk || !octOk || !ssOk) {
+            Console.print("FAIL struct");
+            return false;
+        }
+        Console.print("PASS struct");
+        return true;
+    }
+
+    bool testDeferred() {
+        Dispatch d = Dispatch();
+        Dispatch.post(d, (any ud) { }, (any) 0);
+        bool ok = Dispatch.pending(d) == 1 && Dispatch.drain(d) && Dispatch.getDrainedCount(d) == 1;
+        Dispatch.close(d);
+        deconstruct(d);
+        if (!ok) {
+            Console.print("FAIL deferred");
+            return false;
+        }
+        Console.print("PASS deferred");
+        return true;
+    }
+
+    bool testAlgo() {
+        u32[] u32s = u32[4];
+        u32s[0] = (u32) 30;
+        u32s[1] = (u32) 10;
+        u32s[2] = (u32) 40;
+        u32s[3] = (u32) 20;
+        Sort.radixSortUint32(u32s, 4);
+        bool sortOk = u32s[0] == 10 && u32s[3] == 40;
+        deconstruct(u32s);
+
+        u64 m = Spatial.morton3D((u32) 1, (u32) 2, (u32) 3);
+        bool mortonOk = m != 0;
+
+        Bvh bvh = Bvh((u32) 2);
+        Bvh.setPrimitive(bvh, (u32) 0, (u32) 11, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0);
+        Bvh.setPrimitive(bvh, (u32) 1, (u32) 22, 10.0, 10.0, 10.0, 12.0, 12.0, 12.0, 11.0, 11.0, 11.0);
+        bool bvhOk = Bvh.build(bvh) && Bvh.getNodeCount(bvh) > 0;
+        Bvh.close(bvh);
+        deconstruct(bvh);
+
+        Dijkstra dj = Dijkstra((u32) 3);
+        Dijkstra.addBiEdge(dj, (u32) 0, (u32) 1, 2.0);
+        Dijkstra.addBiEdge(dj, (u32) 1, (u32) 2, 3.0);
+        Dijkstra.addBiEdge(dj, (u32) 0, (u32) 2, 10.0);
+        u32[] path = u32[4];
+        f32[] outCost = f32[1];
+        bytes plen = Dijkstra.shortestPath(dj, (u32) 0, (u32) 2, path, 4, outCost);
+        bool djOk = plen == 3 && outCost[0] == 5.0;
+        deconstruct(path);
+        deconstruct(outCost);
+        Dijkstra.close(dj);
+        deconstruct(dj);
+
+        f32[] xs = f32[2];
+        f32[] ys = f32[2];
+        f32[] zs = f32[2];
+        u64[] pls = u64[2];
+        xs[0] = 0.0; ys[0] = 0.0; zs[0] = 0.0; pls[0] = 1;
+        xs[1] = 5.0; ys[1] = 5.0; zs[1] = 5.0; pls[1] = 2;
+        KdTree kd = KdTree(xs, ys, zs, pls, 2);
+        f32[] outCoord = f32[3];
+        u64[] outPl = u64[1];
+        f32[] outDist = f32[1];
+        bool kdOk = KdTree.nearest(kd, 4.9, 5.0, 5.0, outCoord, outPl, outDist) && outPl[0] == 2;
+        deconstruct(xs);
+        deconstruct(ys);
+        deconstruct(zs);
+        deconstruct(pls);
+        deconstruct(outCoord);
+        deconstruct(outPl);
+        deconstruct(outDist);
+        KdTree.close(kd);
+        deconstruct(kd);
+
+        SegmentIndex si = SegmentIndex();
+        SegmentIndex.add(si, "alpha.hello.world", (any) 77);
+        any[] siPayloads = any[4];
+        u32[] siEntries = u32[4];
+        u32[] siStarts = u32[4];
+        u32[] siTiers = u32[4];
+        bool[] siTrunc = bool[1];
+        bytes siCount = SegmentIndex.query(si, "hello", siPayloads, siEntries, siStarts, siTiers, 4, siTrunc);
+        bool siOk = siCount == 1;
+        deconstruct(siPayloads);
+        deconstruct(siEntries);
+        deconstruct(siStarts);
+        deconstruct(siTiers);
+        deconstruct(siTrunc);
+        SegmentIndex.close(si);
+        deconstruct(si);
+
+        TreeSit ts = TreeSit((u32) 8);
+        i32 root = TreeSit.addNode(ts, -1, (u16) 1, "root", (u32) 0, (u32) 10, (u32) 1, (u32) 1, (u32) 1, (u32) 11);
+        TreeSit.addNode(ts, root, (u16) 2, "child", (u32) 2, (u32) 5, (u32) 1, (u32) 3, (u32) 1, (u32) 6);
+        bool tsOk = TreeSit.countKind(ts, (u16) 2) == 1 && TreeSit.findByByte(ts, (u32) 3) == 1;
+        TreeSit.close(ts);
+        deconstruct(ts);
+
+        if (!sortOk || !mortonOk || !bvhOk || !djOk || !kdOk || !siOk || !tsOk) {
+            Console.print("FAIL algo sort=", sortOk, " morton=", mortonOk, " bvh=", bvhOk, " dj=", djOk, " kd=", kdOk, " si=", siOk, " ts=", tsOk);
+            return false;
+        }
+        Console.print("PASS algo");
+        return true;
+    }
+
+    bool testSearch() {
+        bool findOk = Find.exactWord("hello vex world", "vex", true) && Find.like("vexspoke", "vex%", true);
+        f64[] calcOut = f64[1];
+        bool calcOk = Calc.eval("2 + 3 * 4", calcOut) && calcOut[0] == 14.0;
+        deconstruct(calcOut);
+
+        string[] cands = string[2];
+        u32[] ids = u32[2];
+        u32[] outIds = u32[2];
+        i32[] outScores = i32[2];
+        cands[0] = "alpha";
+        cands[1] = "vexspoke";
+        ids[0] = (u32) 1;
+        ids[1] = (u32) 2;
+        bytes nRank = Spotlight.rank("vex", cands, ids, 2, outIds, outScores, 2);
+        bool spotOk = nRank >= 1 && outIds[0] == 2;
+        deconstruct(cands);
+        deconstruct(ids);
+        deconstruct(outIds);
+        deconstruct(outScores);
+
+        if (!findOk || !calcOk || !spotOk) {
+            Console.print("FAIL search");
+            return false;
+        }
+        Console.print("PASS search");
+        return true;
+    }
+
+    bool testCli() {
+        ConsoleUi.init();
+        ConsoleUi.drain();
+        ConsoleUi.shutdown();
+        Console.print("PASS cli");
+        return true;
+    }
+
+    bool testRegex() {
+        Regex re = Regex("([a-z]+)-([0-9]+)");
+        Span[] spans = Span[3];
+        string subj = "id=vex-42!";
+        u32 groups = Regex.findGroups(re, subj, subj.len, spans);
+        bool ok = Regex.isValid(re) && groups == 3 && Span.start(spans[0]) == 3 && Span.end(spans[0]) == 9 && Span.start(spans[2]) == 7 && Span.end(spans[2]) == 9;
+        deconstruct(spans);
+        Regex.close(re);
+        deconstruct(re);
+        if (!ok) {
+            Console.print("FAIL regex");
+            return false;
+        }
+        Console.print("PASS regex");
+        return true;
+    }
+
+    bool testReactive() {
+        ReactiveEngine eng = ReactiveEngine(10);
+        ReactiveEngine.store(eng, 20);
+        bool engOk = ReactiveEngine.load(eng) == 20 && ReactiveEngine.drain(eng) && !ReactiveEngine.drain(eng);
+        ReactiveEngine.close(eng);
+        deconstruct(eng);
+
+        ReactiveObject ro = ReactiveObject((any) 5);
+        ReactiveObject.set(ro, (any) 9);
+        bool roOk = ReactiveObject.get(ro).ptr != nullptr;
+        ReactiveObject.close(ro);
+        deconstruct(ro);
+
+        ReactivePrimitive rp = ReactivePrimitive(0);
+        ReactivePrimitive.setBool(rp, true);
+        bool rpOk = ReactivePrimitive.getBool(rp);
+        ReactivePrimitive.close(rp);
+        deconstruct(rp);
+
+        ReactiveProbable rpr = ReactiveProbable(42, 1.0);
+        bool rprOk = ReactiveProbable.get(rpr) == 42;
+        ReactiveProbable.close(rpr);
+        deconstruct(rpr);
+
+        if (!engOk || !roOk || !rpOk || !rprOk) {
+            Console.print("FAIL reactive");
+            return false;
+        }
+        Console.print("PASS reactive");
+        return true;
+    }
+
+    bool testReflection() {
+        MetaField mf = MetaField("x");
+        MetaStruct ms = MetaStruct("Point");
+        MetaStruct.add(ms, mf);
+        MetaClass mc = MetaClass("Point", ms);
+        bool ok = strEq(MetaClass.getName(mc), "Point") && MetaStruct.count(MetaClass.getLayout(mc)) == 1;
+        MetaClass.close(mc);
+        MetaStruct.close(ms);
+        deconstruct(mc);
+        deconstruct(ms);
+        deconstruct(mf);
+        if (!ok) {
+            Console.print("FAIL reflection");
+            return false;
+        }
+        Console.print("PASS reflection");
+        return true;
+    }
+
+    bool testTime() {
+        Nanotime.init();
+        u64 t0 = Nanotime.now();
+        Clock clk = Clock();
+        Clock.tick(clk);
+        bool clkOk = Clock.timeScale(clk) == 1.0 && Nanotime.now() >= t0;
+        deconstruct(clk);
+
+        DateTime dt = DateTime(0);
+        bool dtOk = DateTime.year(dt) == 1970 && DateTime.month(dt) == 1 && DateTime.day(dt) == 1;
+        Calendar.addDays(dt, 1);
+        bool calOk = DateTime.day(dt) == 2 && Calendar.isLeapYear(2024) && !Calendar.isLeapYear(1900);
+        deconstruct(dt);
+
+        if (!clkOk || !dtOk || !calOk) {
+            Console.print("FAIL time");
+            return false;
+        }
+        Console.print("PASS time");
+        return true;
+    }
+
+    bool testThread() {
+        Compute job = Compute((any ctx) { }, (any) 0, nullptr);
+        bool jobOk = Compute.isJob((any) job) && Compute.runJob((any) job);
+        deconstruct(job);
+
+        ReactiveThread rt = ReactiveThread();
+        bool rtOk = ReactiveThread.start(rt);
+        ReactiveThread.shutdown(rt);
+        deconstruct(rt);
+
+        if (!jobOk || !rtOk) {
+            Console.print("FAIL thread");
+            return false;
+        }
+        Console.print("PASS thread");
+        return true;
+    }
+
+    bool testInput() {
+        Key k = Key();
+        Mouse m = Mouse();
+        KeyMap km = KeyMap(k, m);
+        i64 combo = KeyMap.buildComboForKey(km, 65, (i64) 1);
+        PianoKey pk = PianoKey();
+        f32 a4 = PianoKey.frequency((u8) 69);
+        bool ok = combo != 0 && a4 > 439.0 && a4 < 441.0;
+        deconstruct(pk);
+        deconstruct(km);
+        deconstruct(m);
+        deconstruct(k);
+        if (!ok) {
+            Console.print("FAIL input");
+            return false;
+        }
+        Console.print("PASS input");
+        return true;
+    }
+
+    bool testNet() {
+        bool urlOk = Url.defaultPort("https") == 443 && Url.defaultPort("ws") == 80;
+
+        Json j = Json();
+        bool jsonOk = Json.parse(j, "{\"name\":\"vex\",\"ver\":12}");
+        i32 root = Json.rootRef(j);
+        i32 nm = Json.member(j, root, "name");
+        bool jsonValOk = jsonOk && Json.isOk(j) && nm >= 0;
+        deconstruct(j);
+
+        FrameInbox fi = FrameInbox((u64) 10000000);
+        u8[] msg = u8[3];
+        msg[0] = 65;
+        msg[1] = 66;
+        msg[2] = 67;
+        bool fed = FrameInbox.feed(fi, msg, (u32) 3);
+        u8[] outBuf = u8[8];
+        u32[] outLen = u32[1];
+        bool polled = FrameInbox.poll(fi, (u64) 10000000, outBuf, (u32) 8, outLen);
+        bool fiOk = fed && polled && outLen[0] == (u32) 3 && outBuf[0] == 65;
+        deconstruct(msg);
+        deconstruct(outBuf);
+        deconstruct(outLen);
+        deconstruct(fi);
+
+        if (!urlOk || !jsonValOk || !fiOk) {
+            Console.print("FAIL net");
+            return false;
+        }
+        Console.print("PASS net");
+        return true;
+    }
+
+    bool testSystem() {
+        SystemInfo si = SystemInfo();
+        bool envCaptured = SystemInfo.getEnvironment(si, "/tmp/dbg", "/tmp/exp");
+        bool envOk = envCaptured && SystemInfo.hasEnv(si, "PATH");
+        HardwareInfo hw = HardwareInfo();
+        DisplayInfo di = DisplayInfo();
+        GraphicsInfo gi = GraphicsInfo();
+        bool hwOk = HardwareInfo.getCpuCoreCount(hw) >= 1 && HardwareInfo.getOperatingSystem(hw) != null;
+        bool diOk = DisplayInfo.getMonitorCount(di) >= 0;
+        bool giOk = GraphicsInfo.getPrimaryGraphicsApi(gi) != null;
+        deconstruct(gi);
+        deconstruct(di);
+        deconstruct(hw);
+        deconstruct(si);
+        if (!envOk || !hwOk || !diOk || !giOk) {
+            Console.print("FAIL system");
+            return false;
+        }
+        Console.print("PASS system");
+        return true;
+    }
+
+    /**
+     * Entry point for the consolidated vexspoke test suite.
+     *
+     * @param args optional suite filter as args[1]
+     * @return 0 on full pass, 1 on failure
+     */
+    i32 main(string... args) {
+        string filter = "all";
+        if (args.len > 1) {
+            filter = args[1];
+        }
+        bool ok = true;
+        if (wants(filter, "math")) { ok = testMath() && ok; }
+        if (wants(filter, "event")) { ok = testEvent() && ok; }
+        if (wants(filter, "oop")) { ok = testOop() && ok; }
+        if (wants(filter, "spoke")) { ok = testSpoke() && ok; }
+        if (wants(filter, "engine")) { ok = testEngine() && ok; }
+        if (wants(filter, "util")) { ok = testUtil() && ok; }
+        if (wants(filter, "lang")) { ok = testLang() && ok; }
+        if (wants(filter, "objects")) { ok = testObjects() && ok; }
+        if (wants(filter, "exception")) { ok = testException() && ok; }
+        if (wants(filter, "nio")) { ok = testNio() && ok; }
+        if (wants(filter, "io")) { ok = testIo() && ok; }
+        if (wants(filter, "struct")) { ok = testStruct() && ok; }
+        if (wants(filter, "deferred")) { ok = testDeferred() && ok; }
+        if (wants(filter, "algo")) { ok = testAlgo() && ok; }
+        if (wants(filter, "search")) { ok = testSearch() && ok; }
+        if (wants(filter, "cli")) { ok = testCli() && ok; }
+        if (wants(filter, "regex")) { ok = testRegex() && ok; }
+        if (wants(filter, "reactive")) { ok = testReactive() && ok; }
+        if (wants(filter, "reflection")) { ok = testReflection() && ok; }
+        if (wants(filter, "time")) { ok = testTime() && ok; }
+        if (wants(filter, "thread")) { ok = testThread() && ok; }
+        if (wants(filter, "input")) { ok = testInput() && ok; }
+        if (wants(filter, "net")) { ok = testNet() && ok; }
+        if (wants(filter, "system")) { ok = testSystem() && ok; }
+        if (!ok) {
+            return 1;
+        }
+        Console.print("ALL CORE TESTS PASSED");
+        return 0;
+    }
+}

@@ -1,0 +1,437 @@
+#package core.algo
+
+
+/**
+ * 3-dimensional K-D tree for O(log N) nearest-neighbor and spherical radius queries.
+ *
+ * Recursively partitions 3D points by alternating X, Y, and Z split planes
+ * using quickselect on the median. Nodes are stored in structure-of-arrays
+ * slices with integer child indices (-1 for null). Call close(self) to free
+ * owned slices.
+ *
+ * @field nodeX       point X coordinates per node
+ * @field nodeY       point Y coordinates per node
+ * @field nodeZ       point Z coordinates per node
+ * @field nodePayload caller payload per node
+ * @field nodeAxis    split axis per node (0 = X, 1 = Y, 2 = Z)
+ * @field nodeLeft    left child node index (-1 if none)
+ * @field nodeRight   right child node index (-1 if none)
+ * @field nodeCount   number of nodes in the tree
+ * @field root        root node index (-1 if empty)
+ */
+final class KdTree {
+    struct {
+        f32[] nodeX,
+        f32[] nodeY,
+        f32[] nodeZ,
+        u64[] nodePayload,
+        u8[] nodeAxis,
+        i32[] nodeLeft,
+        i32[] nodeRight,
+        bytes nodeCount,
+        i32 root
+    }
+
+    /**
+     * Constructs an empty KdTree.
+     */
+    construct() {
+        self.nodeX = f32[0];
+        self.nodeY = f32[0];
+        self.nodeZ = f32[0];
+        self.nodePayload = u64[0];
+        self.nodeAxis = u8[0];
+        self.nodeLeft = i32[0];
+        self.nodeRight = i32[0];
+        self.nodeCount = 0;
+        self.root = -1;
+    }
+
+    /**
+     * Constructs a balanced KdTree from parallel point coordinate and payload slices.
+     *
+     * @param xs       X coordinates
+     * @param ys       Y coordinates
+     * @param zs       Z coordinates
+     * @param payloads caller payloads
+     * @param count    number of points to index
+     */
+    construct(f32[] xs, f32[] ys, f32[] zs, u64[] payloads, bytes count) {
+        if (count == 0 || xs.len < count || ys.len < count || zs.len < count || payloads.len < count) {
+            self.nodeX = f32[0];
+            self.nodeY = f32[0];
+            self.nodeZ = f32[0];
+            self.nodePayload = u64[0];
+            self.nodeAxis = u8[0];
+            self.nodeLeft = i32[0];
+            self.nodeRight = i32[0];
+            self.nodeCount = 0;
+            self.root = -1;
+            return;
+        }
+        self.nodeX = f32[count];
+        self.nodeY = f32[count];
+        self.nodeZ = f32[count];
+        self.nodePayload = u64[count];
+        self.nodeAxis = u8[count];
+        self.nodeLeft = i32[count];
+        self.nodeRight = i32[count];
+        self.nodeCount = 0;
+        self.root = -1;
+
+        bytes[] order = bytes[count];
+        for (bytes i = 0; i < count; i++) {
+            order[i] = i;
+        }
+        self.root = KdTree.buildRecursive(self, xs, ys, zs, payloads, order, 0, count - 1, 0);
+        deconstruct(order);
+    }
+
+    /**
+     * Releases all slices owned by this KdTree.
+     *
+     * @param self KdTree instance
+     */
+    fn close(self) {
+        deconstruct(self.nodeX);
+        deconstruct(self.nodeY);
+        deconstruct(self.nodeZ);
+        deconstruct(self.nodePayload);
+        deconstruct(self.nodeAxis);
+        deconstruct(self.nodeLeft);
+        deconstruct(self.nodeRight);
+        self.nodeX = f32[0];
+        self.nodeY = f32[0];
+        self.nodeZ = f32[0];
+        self.nodePayload = u64[0];
+        self.nodeAxis = u8[0];
+        self.nodeLeft = i32[0];
+        self.nodeRight = i32[0];
+        self.nodeCount = 0;
+        self.root = -1;
+    }
+
+    /**
+     * Returns the coordinate along axis (0 = X, 1 = Y, 2 = Z) for a point index.
+     *
+     * @param xs   X coordinates
+     * @param ys   Y coordinates
+     * @param zs   Z coordinates
+     * @param idx  point index
+     * @param axis split axis
+     * @return coordinate value
+     */
+    private f32 coordAt(f32[] xs, f32[] ys, f32[] zs, bytes idx, u8 axis) {
+        if (axis == 0) {
+            return xs[idx];
+        }
+        if (axis == 1) {
+            return ys[idx];
+        }
+        return zs[idx];
+    }
+
+    /**
+     * Partitions order[left..right] around order[right] along the given axis.
+     *
+     * @param xs    X coordinates
+     * @param ys    Y coordinates
+     * @param zs    Z coordinates
+     * @param order point index permutation slice
+     * @param left  inclusive lower bound
+     * @param right inclusive upper bound
+     * @param axis  split axis
+     * @return final pivot index
+     */
+    private bytes partitionAxis(f32[] xs, f32[] ys, f32[] zs, bytes[] order, bytes left, bytes right, u8 axis) {
+        f32 pivot = KdTree.coordAt(xs, ys, zs, order[right], axis);
+        bytes i = left;
+        for (bytes j = left; j < right; j++) {
+            if (KdTree.coordAt(xs, ys, zs, order[j], axis) < pivot) {
+                bytes tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+                i++;
+            }
+        }
+        bytes tmp = order[i];
+        order[i] = order[right];
+        order[right] = tmp;
+        return i;
+    }
+
+    /**
+     * Rearranges order[left..right] so order[k] holds the k-th element along axis.
+     *
+     * @param xs    X coordinates
+     * @param ys    Y coordinates
+     * @param zs    Z coordinates
+     * @param order point index permutation slice
+     * @param left  inclusive lower bound
+     * @param right inclusive upper bound
+     * @param k     target median index
+     * @param axis  split axis
+     */
+    private fn quickSelectAxis(f32[] xs, f32[] ys, f32[] zs, bytes[] order, bytes left, bytes right, bytes k, u8 axis) {
+        while (left < right) {
+            bytes pivotIdx = KdTree.partitionAxis(xs, ys, zs, order, left, right, axis);
+            if (pivotIdx == k) {
+                return;
+            } else if (k < pivotIdx) {
+                if (pivotIdx == 0) {
+                    break;
+                }
+                right = pivotIdx - 1;
+            } else {
+                left = pivotIdx + 1;
+            }
+        }
+    }
+
+    /**
+     * Recursively builds a balanced subtree over order[left..right].
+     *
+     * @param self     KdTree instance
+     * @param xs       X coordinates
+     * @param ys       Y coordinates
+     * @param zs       Z coordinates
+     * @param payloads caller payloads
+     * @param order    point index permutation slice
+     * @param left     inclusive lower bound
+     * @param right    inclusive upper bound
+     * @param depth    current tree depth
+     * @return allocated node index or -1
+     */
+    private i32 buildRecursive(
+        self,
+        f32[] xs, f32[] ys, f32[] zs, u64[] payloads,
+        bytes[] order,
+        bytes left, bytes right,
+        u32 depth
+    ) {
+        if (left > right) {
+            return -1;
+        }
+        u8 axis = (u8) (depth % 3);
+        bytes mid = left + (right - left) / 2;
+        KdTree.quickSelectAxis(xs, ys, zs, order, left, right, mid, axis);
+
+        bytes nodeIdx = self.nodeCount;
+        self.nodeCount = nodeIdx + 1;
+        bytes ptIdx = order[mid];
+
+        self.nodeX[nodeIdx] = xs[ptIdx];
+        self.nodeY[nodeIdx] = ys[ptIdx];
+        self.nodeZ[nodeIdx] = zs[ptIdx];
+        self.nodePayload[nodeIdx] = payloads[ptIdx];
+        self.nodeAxis[nodeIdx] = axis;
+        self.nodeLeft[nodeIdx] = (mid > left) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, left, mid - 1, depth + 1) : -1;
+        self.nodeRight[nodeIdx] = (mid < right) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, mid + 1, right, depth + 1) : -1;
+        return (i32) nodeIdx;
+    }
+
+    /**
+     * Computes squared Euclidean distance between two 3D points.
+     *
+     * @param ax first X
+     * @param ay first Y
+     * @param az first Z
+     * @param bx second X
+     * @param by second Y
+     * @param bz second Z
+     * @return squared distance
+     */
+    private f32 distSq(f32 ax, f32 ay, f32 az, f32 bx, f32 by, f32 bz) {
+        f32 dx = ax - bx;
+        f32 dy = ay - by;
+        f32 dz = az - bz;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    /**
+     * Recursively searches for the nearest neighbor to (qx, qy, qz).
+     *
+     * @param self       KdTree instance
+     * @param nodeIdx    current node index (-1 if null)
+     * @param qx         query X
+     * @param qy         query Y
+     * @param qz         query Z
+     * @param bestNode   single-element slice holding best node index
+     * @param bestDistSq single-element slice holding best squared distance
+     */
+    private fn nearestRecursive(
+        self,
+        i32 nodeIdx,
+        f32 qx, f32 qy, f32 qz,
+        i32[] bestNode,
+        f32[] bestDistSq
+    ) {
+        if (nodeIdx < 0) {
+            return;
+        }
+        bytes n = (bytes) nodeIdx;
+        f32 nx = self.nodeX[n];
+        f32 ny = self.nodeY[n];
+        f32 nz = self.nodeZ[n];
+        f32 d = KdTree.distSq(qx, qy, qz, nx, ny, nz);
+        if (d < bestDistSq[0]) {
+            bestDistSq[0] = d;
+            bestNode[0] = nodeIdx;
+        }
+
+        u8 axis = self.nodeAxis[n];
+        f32 planeDelta = qx - nx;
+        if (axis == 1) {
+            planeDelta = qy - ny;
+        } else if (axis == 2) {
+            planeDelta = qz - nz;
+        }
+
+        i32 nearChild = (planeDelta <= 0.0) ? self.nodeLeft[n] : self.nodeRight[n];
+        i32 farChild = (planeDelta <= 0.0) ? self.nodeRight[n] : self.nodeLeft[n];
+
+        KdTree.nearestRecursive(self, nearChild, qx, qy, qz, bestNode, bestDistSq);
+        if (planeDelta * planeDelta < bestDistSq[0]) {
+            KdTree.nearestRecursive(self, farChild, qx, qy, qz, bestNode, bestDistSq);
+        }
+    }
+
+    /**
+     * Finds the single nearest neighbor to (qx, qy, qz).
+     *
+     * @param self       KdTree instance
+     * @param qx         query X
+     * @param qy         query Y
+     * @param qz         query Z
+     * @param outCoord   optional slice (len >= 3) receiving nearest (x, y, z)
+     * @param outPayload optional slice (len >= 1) receiving nearest payload
+     * @param outDistSq  optional slice (len >= 1) receiving squared distance
+     * @return true if the tree is non-empty and a neighbor was found
+     */
+    bool nearest(
+        self,
+        f32 qx, f32 qy, f32 qz,
+        f32[] outCoord,
+        u64[] outPayload,
+        f32[] outDistSq
+    ) {
+        if (self.root < 0) {
+            return false;
+        }
+        i32[] bestNode = i32[1];
+        f32[] bestDistSq = f32[1];
+        bestNode[0] = self.root;
+        bestDistSq[0] = 1.0e30;
+
+        KdTree.nearestRecursive(self, self.root, qx, qy, qz, bestNode, bestDistSq);
+
+        bytes bn = (bytes) bestNode[0];
+        if (outCoord.len >= 3) {
+            outCoord[0] = self.nodeX[bn];
+            outCoord[1] = self.nodeY[bn];
+            outCoord[2] = self.nodeZ[bn];
+        }
+        if (outPayload.len > 0) {
+            outPayload[0] = self.nodePayload[bn];
+        }
+        if (outDistSq.len > 0) {
+            outDistSq[0] = bestDistSq[0];
+        }
+
+        deconstruct(bestNode);
+        deconstruct(bestDistSq);
+        return true;
+    }
+
+    /**
+     * Recursively collects payloads within squared radius of (qx, qy, qz).
+     *
+     * @param self        KdTree instance
+     * @param nodeIdx     current node index (-1 if null)
+     * @param qx          query X
+     * @param qy          query Y
+     * @param qz          query Z
+     * @param radiusSq    squared search radius
+     * @param outPayloads destination payload slice
+     * @param maxCount    maximum results to record
+     * @param count       running result count
+     * @return updated result count
+     */
+    private bytes radiusRecursive(
+        self,
+        i32 nodeIdx,
+        f32 qx, f32 qy, f32 qz,
+        f32 radiusSq,
+        u64[] outPayloads,
+        bytes maxCount,
+        bytes count
+    ) {
+        if (nodeIdx < 0 || count >= maxCount) {
+            return count;
+        }
+        bytes n = (bytes) nodeIdx;
+        f32 nx = self.nodeX[n];
+        f32 ny = self.nodeY[n];
+        f32 nz = self.nodeZ[n];
+        f32 d = KdTree.distSq(qx, qy, qz, nx, ny, nz);
+        if (d <= radiusSq) {
+            outPayloads[count] = self.nodePayload[n];
+            count++;
+            if (count >= maxCount) {
+                return count;
+            }
+        }
+
+        u8 axis = self.nodeAxis[n];
+        f32 planeDelta = qx - nx;
+        if (axis == 1) {
+            planeDelta = qy - ny;
+        } else if (axis == 2) {
+            planeDelta = qz - nz;
+        }
+
+        i32 nearChild = (planeDelta <= 0.0) ? self.nodeLeft[n] : self.nodeRight[n];
+        i32 farChild = (planeDelta <= 0.0) ? self.nodeRight[n] : self.nodeLeft[n];
+
+        count = KdTree.radiusRecursive(self, nearChild, qx, qy, qz, radiusSq, outPayloads, maxCount, count);
+        if (count < maxCount && (planeDelta * planeDelta <= radiusSq)) {
+            count = KdTree.radiusRecursive(self, farChild, qx, qy, qz, radiusSq, outPayloads, maxCount, count);
+        }
+        return count;
+    }
+
+    /**
+     * Collects up to maxCount payloads within radius of (qx, qy, qz).
+     *
+     * @param self        KdTree instance
+     * @param qx          query X
+     * @param qy          query Y
+     * @param qz          query Z
+     * @param radius      search radius (non-negative)
+     * @param outPayloads destination slice for matching payloads
+     * @param maxCount    maximum results to write
+     * @return number of payloads written
+     */
+    bytes queryRadius(
+        self,
+        f32 qx, f32 qy, f32 qz,
+        f32 radius,
+        u64[] outPayloads,
+        bytes maxCount
+    ) {
+        if (self.root < 0 || maxCount == 0 || outPayloads.len < maxCount || radius < 0.0) {
+            return 0;
+        }
+        return KdTree.radiusRecursive(self, self.root, qx, qy, qz, radius * radius, outPayloads, maxCount, 0);
+    }
+
+    /**
+     * Returns the number of indexed points in the tree.
+     *
+     * @param self KdTree instance
+     * @return point count
+     */
+    bytes getCount(self) {
+        return self.nodeCount;
+    }
+}

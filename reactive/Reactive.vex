@@ -1,0 +1,86 @@
+#package core.reactive
+
+/**
+ * Zero-GC observable value cell for UI and state propagation.
+ *
+ * Reactive<T> stores a single typed value in the owning arena alongside an
+ * optional change listener callback (`fn(T)`). Calling Reactive.set(self, next)
+ * compares against the current value and invokes onChanged only when the value
+ * actually changes.
+ *
+ * @field value     current stored value of type T
+ * @field onChanged optional callback invoked on value change (or null)
+ */
+class Reactive {
+    struct<T> {
+        T value,
+        fn(T) onChanged
+    }
+
+    /**
+     * Constructs a Reactive cell initialized to initial with no listener.
+     *
+     * @param initial starting value of type T
+     */
+    construct(T initial) {
+        self.value = initial;
+        self.onChanged = null;
+    }
+
+    /**
+     * Reads the current stored value.
+     *
+     * @param self reactive cell handle
+     * @return current value of type T
+     */
+    T get(self) {
+        return self.value;
+    }
+
+    /**
+     * Updates the stored value and fires onChanged if next differs from the
+     * current value.
+     *
+     * @param self reactive cell handle
+     * @param next candidate new value
+     */
+    fn set(self, T next) {
+        if (self.value != next) {
+            self.value = next;
+            if (self.onChanged != null) {
+                self.onChanged(next);
+            }
+        }
+    }
+
+    /**
+     * Registers or replaces the change listener callback.
+     *
+     * @param self     reactive cell handle
+     * @param callback function pointer or captureless lambda invoked on change
+     */
+    fn setOnChanged(self, fn(T) callback) {
+        self.onChanged = callback;
+    }
+
+    /**
+     * Removes any registered change listener callback.
+     *
+     * @param self reactive cell handle
+     */
+    fn clearListener(self) {
+        self.onChanged = null;
+    }
+
+    /**
+     * Forces the registered onChanged callback to fire with the current value
+     * even if no mutation occurred.
+     *
+     * @param self reactive cell handle
+     */
+    fn notify(self) {
+        if (self.onChanged != null) {
+            self.onChanged(self.value);
+        }
+    }
+}

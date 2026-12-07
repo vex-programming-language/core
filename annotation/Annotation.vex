@@ -1,0 +1,64 @@
+#package core.annotation
+
+/**
+ * Built-in compiler and runtime annotations for vex lang.
+ *
+ * Importing this class brings every core directive (#override, #native,
+ * #intention, #overload, #notnull, #hotcode, #packed, #inline) into scope.
+ * If another imported class declares an annotation with the same name,
+ * disambiguate with #Annotation.<name>(...).
+ */
+class Annotation {
+    annotation {
+        /**
+         * Requires the annotated method to match a non-final method on an
+         * ancestor class; compile error [FINAL] if the parent method is final.
+         */
+        override(),
+
+        /**
+         * Marks a compiler-intrinsic declaration whose lowering is emitted
+         * directly by vexc rather than a .vex method body.
+         */
+        native(),
+
+        /**
+         * Attaches an explicit human and tooling design rationale note to a
+         * class, field, or method declaration.
+         *
+         * @param comment rationale string recorded on the declaration
+         */
+        intention(string comment),
+
+        /**
+         * Marks an intentional arity or signature overload within a class or
+         * inheritance hierarchy.
+         */
+        overload(),
+
+        /**
+         * Enforces that a class-handle parameter or return value cannot be
+         * passed null at call sites (compile error [NULL]).
+         */
+        notnull(),
+
+        /**
+         * Marks a tight inner-loop or realtime-path method where arena/heap
+         * allocation (Class(...), T[n], chars(n)) is rejected at compile time
+         * (compile error [HOT]).
+         */
+        hotcode(),
+
+        /**
+         * Requests compact struct layout with no inter-field alignment
+         * padding on a class struct { ... } block.
+         */
+        packed(),
+
+        /**
+         * Hints the C23 emitter and host C compiler to inline the annotated
+         * method at call sites for zero call overhead.
+         */
+        inline()
+    }
+}

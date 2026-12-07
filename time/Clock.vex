@@ -1,0 +1,359 @@
+#package core.time
+
+#import core.re.SpinLock
+
+/**
+ * Nanosecond virtual clock with lock-free cross-thread reads.
+ *
+ * Tracks simulation, media, animation, or window time separately from raw
+ * hardware time: monotonic nanosecond deltas accrue into a virtual timeline
+ * scaled by timeScale, and pause freezes accrual while advancing the real
+ * anchor so resuming never dumps a backlog. Reads use a seqlock sequence
+ * counter so concurrent readers observe a consistent snapshot without mutex
+ * contention.
+ *
+ * @field seq               seqlock sequence (even = stable, odd = writer active)
+ * @field writeLock         spinlock serializing writer updates
+ * @field timeScale         multiplier on elapsed real time (default 1.0, >= 0.0)
+ * @field baseRealMillis    Unix wall-clock anchor at create/reset
+ * @field lastTickRealNanos previous tick monotonic nanosecond reading
+ * @field virtualTimeNanos  accumulated scaled virtual nanoseconds
+ * @field paused            freezes accrual when true
+ */
+class Clock {
+    extern "shim/time_os.h" {
+        u64 vex_time_mono_nanos();
+        u64 vex_time_wall_millis();
+        fn vex_time_yield();
+    }
+
+    final u64 U64_MAX = 0xFFFFFFFFFFFFFFFF;
+
+    struct {
+        atomic u64 seq,
+        SpinLock writeLock,
+        f64 timeScale,
+        u64 baseRealMillis,
+        u64 lastTickRealNanos,
+        u64 virtualTimeNanos,
+        bool paused
+    }
+
+    /**
+     * Constructs a virtual clock anchored at now with timeScale 1.0 and unpaused.
+     */
+    construct() {
+        self.seq = (atomic) ((u64) 0);
+        self.writeLock = SpinLock();
+        self.timeScale = 1.0;
+        self.baseRealMillis = vex_time_wall_millis();
+        self.lastTickRealNanos = vex_time_mono_nanos();
+        self.virtualTimeNanos = 0;
+        self.paused = false;
+    }
+
+    /**
+     * Reports whether x is a finite floating-point number.
+     *
+     * @param x value to test
+     * @return true if x is neither NaN nor infinite
+     */
+    private bool isFinite(f64 x) {
+        return (x == x) && ((x - x) == 0.0);
+    }
+
+    /**
+     * Scales elapsed real nanoseconds by scale, clamping to U64_MAX.
+     *
+     * @param elapsedRealNanos elapsed monotonic nanoseconds
+     * @param scale            timeScale multiplier
+     * @return scaled nanoseconds
+     */
+    private u64 scaleDelta(u64 elapsedRealNanos, f64 scale) {
+        if (elapsedRealNanos == 0 || !Clock.isFinite(scale) || scale <= 0.0) {
+            return 0;
+        }
+        f64 scaled = (f64) elapsedRealNanos * scale;
+        if (!Clock.isFinite(scaled) || scaled <= 0.0) {
+            return 0;
+        }
+        if (scaled >= (f64) U64_MAX) {
+            return U64_MAX;
+        }
+        return (u64) scaled;
+    }
+
+    /**
+     * Accrues elapsed real nanoseconds into virtualTimeNanos while writeLock is held.
+     *
+     * @param self target Clock
+     * @param now  current monotonic nanoseconds
+     * @return scaled delta accrued in nanoseconds
+     */
+    private u64 accrueLocked(self, u64 now) {
+        u64 lastReal = self.lastTickRealNanos;
+        u64 elapsedReal = (now > lastReal) ? (now - lastReal) : 0;
+        self.lastTickRealNanos = now;
+
+        if (self.paused) {
+            return 0;
+        }
+
+        u64 delta = Clock.scaleDelta(elapsedReal, self.timeScale);
+        if (delta > 0) {
+            u64 cur = self.virtualTimeNanos;
+            if ((U64_MAX - cur) < delta) {
+                self.virtualTimeNanos = U64_MAX;
+            } else {
+                self.virtualTimeNanos = cur + delta;
+            }
+        }
+        return delta;
+    }
+
+    /**
+     * Advances the virtual timeline by elapsed monotonic nanoseconds scaled by
+     * timeScale unless paused.
+     *
+     * @param self target Clock
+     */
+    fn tick(self) {
+        (discard) Clock.stepNanos(self);
+    }
+
+    /**
+     * Advances the virtual timeline and returns the scaled delta accrued in nanoseconds.
+     *
+     * @param self target Clock
+     * @return scaled delta in nanoseconds (0 when paused)
+     */
+    u64 stepNanos(self) {
+        u64 now = vex_time_mono_nanos();
+        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+            return 0;
+        }
+        self.seq++;
+        u64 delta = Clock.accrueLocked(self, now);
+        self.seq++;
+        SpinLock.unlock(self.writeLock);
+        return delta;
+    }
+
+    /**
+     * Advances the virtual timeline and returns the scaled delta accrued in seconds.
+     *
+     * @param self target Clock
+     * @return scaled delta in seconds (0.0 when paused)
+     */
+    f64 stepSeconds(self) {
+        return (f64) Clock.stepNanos(self) / 1000000000.0;
+    }
+
+    /**
+     * Sets the multiplier applied to elapsed real time. Non-finite or negative
+     * values are rejected without mutating the clock.
+     *
+     * @param self  target Clock
+     * @param scale finite multiplier >= 0.0
+     */
+    fn setTimeScale(self, f64 scale) {
+        if (!Clock.isFinite(scale) || scale < 0.0) {
+            return;
+        }
+        u64 now = vex_time_mono_nanos();
+        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+            return;
+        }
+        self.seq++;
+        (discard) Clock.accrueLocked(self, now);
+        self.timeScale = scale;
+        self.seq++;
+        SpinLock.unlock(self.writeLock);
+    }
+
+    /**
+     * Returns the configured timeScale multiplier using a lock-free seqlock read.
+     *
+     * @param self target Clock
+     * @return current timeScale
+     */
+    f64 timeScale(self) {
+        for (;;) {
+            u64 s1 = (u64) self.seq;
+            if ((s1 & 1) != 0) {
+                vex_time_yield();
+                continue;
+            }
+            f64 sc = self.timeScale;
+            u64 s2 = (u64) self.seq;
+            if (s1 == s2) {
+                return sc;
+            }
+        }
+    }
+
+    /**
+     * Enables or disables virtual-time accrual while keeping the real anchor
+     * advancing so resuming never produces a jump.
+     *
+     * @param self   target Clock
+     * @param paused true to freeze accrual
+     */
+    fn setPaused(self, bool paused) {
+        u64 now = vex_time_mono_nanos();
+        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+            return;
+        }
+        self.seq++;
+        (discard) Clock.accrueLocked(self, now);
+        self.paused = paused;
+        self.seq++;
+        SpinLock.unlock(self.writeLock);
+    }
+
+    /**
+     * Reports whether virtual-time accrual is paused using a lock-free seqlock read.
+     *
+     * @param self target Clock
+     * @return true if paused
+     */
+    bool isPaused(self) {
+        for (;;) {
+            u64 s1 = (u64) self.seq;
+            if ((s1 & 1) != 0) {
+                vex_time_yield();
+                continue;
+            }
+            bool pa = self.paused;
+            u64 s2 = (u64) self.seq;
+            if (s1 == s2) {
+                return pa;
+            }
+        }
+    }
+
+    /**
+     * Returns ticked virtual milliseconds accrued since create/reset.
+     *
+     * @param self target Clock
+     * @return accumulated virtual milliseconds
+     */
+    u64 virtualTimeMillis(self) {
+        for (;;) {
+            u64 s1 = (u64) self.seq;
+            if ((s1 & 1) != 0) {
+                vex_time_yield();
+                continue;
+            }
+            u64 vn = self.virtualTimeNanos;
+            u64 s2 = (u64) self.seq;
+            if (s1 == s2) {
+                return vn / 1000000;
+            }
+        }
+    }
+
+    /**
+     * Returns lock-free continuous virtual time in nanoseconds on any thread.
+     *
+     * @param self target Clock
+     * @return continuous virtual nanoseconds
+     */
+    u64 virtualNanos(self) {
+        u64 vn = 0;
+        u64 lr = 0;
+        f64 sc = 1.0;
+        bool pa = false;
+        for (;;) {
+            u64 s1 = (u64) self.seq;
+            if ((s1 & 1) != 0) {
+                vex_time_yield();
+                continue;
+            }
+            vn = self.virtualTimeNanos;
+            lr = self.lastTickRealNanos;
+            sc = self.timeScale;
+            pa = self.paused;
+            u64 s2 = (u64) self.seq;
+            if (s1 == s2) {
+                break;
+            }
+        }
+
+        if (pa) {
+            return vn;
+        }
+        u64 now = vex_time_mono_nanos();
+        if (now <= lr) {
+            return vn;
+        }
+        u64 delta = Clock.scaleDelta(now - lr, sc);
+        if ((U64_MAX - vn) < delta) {
+            return U64_MAX;
+        }
+        return vn + delta;
+    }
+
+    /**
+     * Returns lock-free continuous virtual time in seconds on any thread.
+     *
+     * @param self target Clock
+     * @return continuous virtual seconds
+     */
+    f64 virtualSeconds(self) {
+        return (f64) Clock.virtualNanos(self) / 1000000000.0;
+    }
+
+    /**
+     * Returns the Unix wall-clock millisecond anchor captured at create/reset.
+     *
+     * @param self target Clock
+     * @return Unix wall milliseconds at anchor
+     */
+    u64 baseRealMillis(self) {
+        for (;;) {
+            u64 s1 = (u64) self.seq;
+            if ((s1 & 1) != 0) {
+                vex_time_yield();
+                continue;
+            }
+            u64 bm = self.baseRealMillis;
+            u64 s2 = (u64) self.seq;
+            if (s1 == s2) {
+                return bm;
+            }
+        }
+    }
+
+    /**
+     * Zeroes the virtual timeline and re-anchors both monotonic and wall clocks.
+     *
+     * @param self target Clock
+     */
+    fn reset(self) {
+        u64 wall = vex_time_wall_millis();
+        u64 mono = vex_time_mono_nanos();
+        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+            return;
+        }
+        self.seq++;
+        self.baseRealMillis = wall;
+        self.lastTickRealNanos = mono;
+        self.virtualTimeNanos = 0;
+        self.seq++;
+        SpinLock.unlock(self.writeLock);
+    }
+
+    /**
+     * Idempotently resets the Clock state.
+     *
+     * @param self target Clock
+     */
+    fn close(self) {
+        self.timeScale = 0.0;
+        self.baseRealMillis = 0;
+        self.lastTickRealNanos = 0;
+        self.virtualTimeNanos = 0;
+        self.paused = true;
+    }
+}

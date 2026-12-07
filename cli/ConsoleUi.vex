@@ -1,0 +1,86 @@
+#package core.cli
+
+#import core.lang.Console
+
+/**
+ * Bare synchronous cold stdout output, not a managed terminal API.
+ *
+ * Control bytes are escaped as \xHH so each call produces exactly one line
+ * with no heap allocation or queue. Lifecycle methods init, drain, and
+ * shutdown remain compatibility no-ops for System callers.
+ */
+final class ConsoleUi {
+    extern "stdio.h" {
+        i32 putchar(i32 c);
+    }
+
+    /**
+     * Compatibility no-op initializer; never acquires or clears a terminal.
+     */
+    fn init() {
+    }
+
+    /**
+     * Compatibility no-op drain; output is synchronous and unbuffered by queue.
+     */
+    fn drain() {
+    }
+
+    /**
+     * Compatibility no-op shutdown; never releases a terminal.
+     */
+    fn shutdown() {
+    }
+
+    /**
+     * Writes a single line to stdout with control bytes escaped as \xHH.
+     *
+     * Rejects null messages via Console.throw. Reports output failures via
+     * Console.throw without rolling back any prefix already written.
+     *
+     * @param message NUL-terminated UTF-8 text to write
+     */
+    fn log(string message) {
+        if (message == null) {
+            Console.throw("ConsoleUi log: null message");
+            return;
+        }
+        string hexDigits = "0123456789ABCDEF";
+        bool ok = true;
+        bytes n = message.len;
+        for (bytes i = 0; i < n; i++) {
+            u8 ch = (u8) message[i];
+            if (ch < (u8) 32 || ch == (u8) 127) {
+                u8 hi = (ch >> (u8) 4) & (u8) 0x0F;
+                u8 lo = ch & (u8) 0x0F;
+                if (putchar((i32) '\\') < 0 || putchar((i32) 'x') < 0 ||
+                    putchar((i32) hexDigits[(bytes) hi]) < 0 ||
+                    putchar((i32) hexDigits[(bytes) lo]) < 0) {
+                    ok = false;
+                }
+            } else if (putchar((i32) ch) < 0) {
+                ok = false;
+            }
+            if (!ok) {
+                break;
+            }
+        }
+        if (ok) {
+            if (putchar((i32) '\n') < 0) {
+                ok = false;
+            }
+        }
+        if (!ok) {
+            Console.throw("ConsoleUi log: output failed");
+        }
+    }
+
+    /**
+     * Logs a string message as a single escaped line to stdout.
+     *
+     * @param message string to log
+     */
+    fn logString(string message) {
+        ConsoleUi.log(message);
+    }
+}

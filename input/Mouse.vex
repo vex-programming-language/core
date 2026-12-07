@@ -1,0 +1,879 @@
+#package core.input
+
+#import core.event.MouseHandler
+#import core.input.Key
+#import core.time.Nanotime
+
+/**
+ * Mouse buttons, cursor position, and packed 64-bit event stream.
+ *
+ * Maintains 16 button state slots with windowed multi-click settlement,
+ * a 1024-entry packed 64-bit event ring, live cursor coordinates, and global
+ * as well as window-scoped MouseHandler listener registries that grow
+ * exponentially on demand.
+ *
+ * @field pressTimes           per-button press timestamp in nanoseconds (0 when up)
+ * @field lastReleaseTimes     per-button release timestamp in nanoseconds
+ * @field pendingUntils        per-button click-window close timestamp in nanoseconds
+ * @field lastHoldDurations    per-button completed hold duration in nanoseconds
+ * @field taps                 per-button multi-click counter
+ * @field lastTapMods          per-button 4-bit modifier mask at last press
+ * @field longPressFired       per-button one-shot LONG_PRESS latch
+ * @field posX                 last dispatched cursor X coordinate
+ * @field posY                 last dispatched cursor Y coordinate
+ * @field keys                 optional Key instance for modifier queries
+ * @field queuePacked          packed 64-bit ring payload slots
+ * @field queueWindowIds       target window ID per queued event (0 = broadcast)
+ * @field queueHead            ring consumer index
+ * @field queueTail            ring producer index
+ * @field queueCount           number of queued events
+ * @field listeners            global MouseHandler listener array
+ * @field listenerCount        number of active global listeners
+ * @field listenerCap          allocated global listener capacity
+ * @field winListenerWindowIds window ID per window-scoped listener entry
+ * @field winListeners         window-scoped MouseHandler listener array
+ * @field winListenerCount     number of active window-scoped listeners
+ * @field winListenerCap       allocated window-scoped listener capacity
+ * @field ready                true while state arrays and ring are initialized
+ */
+class Mouse {
+    final i32 MOUSE_LEFT = 0;
+    final i32 MOUSE_RIGHT = 1;
+    final i32 MOUSE_MIDDLE = 2;
+    final i32 MOUSE_BUTTON_4 = 3;
+    final i32 MOUSE_BUTTON_5 = 4;
+    final i32 MOUSE_BUTTON_6 = 5;
+    final i32 MOUSE_BUTTON_7 = 6;
+    final i32 MOUSE_BUTTON_8 = 7;
+
+    final i32 MOUSE_TAP_NONE = 0;
+    final i32 MOUSE_TAP_PENDING = 1;
+    final i32 MOUSE_TAP_SINGLE = 2;
+    final i32 MOUSE_TAP_DOUBLE = 3;
+    final i32 MOUSE_TAP_TRIPLE = 4;
+
+    final i32 BUTTON_COUNT = 16;
+    final i32 QUEUE_CAPACITY = 1024;
+    final u32 FOCUS_BROADCAST = 0;
+
+    struct {
+        u64[] pressTimes,
+        u64[] lastReleaseTimes,
+        u64[] pendingUntils,
+        u64[] lastHoldDurations,
+        i32[] taps,
+        u8[] lastTapMods,
+        bool[] longPressFired,
+        f64 posX,
+        f64 posY,
+        Key keys,
+        u64[] queuePacked,
+        u32[] queueWindowIds,
+        i32 queueHead,
+        i32 queueTail,
+        i32 queueCount,
+        MouseHandler[] listeners,
+        i32 listenerCount,
+        i32 listenerCap,
+        u32[] winListenerWindowIds,
+        MouseHandler[] winListeners,
+        i32 winListenerCount,
+        i32 winListenerCap,
+        bool ready
+    }
+
+    /**
+     * Constructs a Mouse state tracker with 16 button slots and a 1024-entry event ring.
+     */
+    construct() {
+        Nanotime.init();
+        self.pressTimes = u64[Mouse.BUTTON_COUNT];
+        self.lastReleaseTimes = u64[Mouse.BUTTON_COUNT];
+        self.pendingUntils = u64[Mouse.BUTTON_COUNT];
+        self.lastHoldDurations = u64[Mouse.BUTTON_COUNT];
+        self.taps = i32[Mouse.BUTTON_COUNT];
+        self.lastTapMods = u8[Mouse.BUTTON_COUNT];
+        self.longPressFired = bool[Mouse.BUTTON_COUNT];
+        self.posX = 0.0;
+        self.posY = 0.0;
+        self.keys = null;
+        self.queuePacked = u64[Mouse.QUEUE_CAPACITY];
+        self.queueWindowIds = u32[Mouse.QUEUE_CAPACITY];
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listeners = MouseHandler[0];
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerWindowIds = u32[0];
+        self.winListeners = MouseHandler[0];
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.ready = true;
+    }
+
+    /**
+     * Releases all backing slot, ring, and listener arrays idempotently.
+     *
+     * @param self Mouse instance
+     */
+    fn close(self) {
+        if (!self.ready && self.pressTimes.len == 0 && self.listeners.len == 0 && self.winListeners.len == 0) {
+            return;
+        }
+        if (self.pressTimes.len > 0) {
+            deconstruct(self.pressTimes);
+        }
+        if (self.lastReleaseTimes.len > 0) {
+            deconstruct(self.lastReleaseTimes);
+        }
+        if (self.pendingUntils.len > 0) {
+            deconstruct(self.pendingUntils);
+        }
+        if (self.lastHoldDurations.len > 0) {
+            deconstruct(self.lastHoldDurations);
+        }
+        if (self.taps.len > 0) {
+            deconstruct(self.taps);
+        }
+        if (self.lastTapMods.len > 0) {
+            deconstruct(self.lastTapMods);
+        }
+        if (self.longPressFired.len > 0) {
+            deconstruct(self.longPressFired);
+        }
+        if (self.queuePacked.len > 0) {
+            deconstruct(self.queuePacked);
+        }
+        if (self.queueWindowIds.len > 0) {
+            deconstruct(self.queueWindowIds);
+        }
+        if (self.listeners.len > 0) {
+            deconstruct(self.listeners);
+        }
+        if (self.winListenerWindowIds.len > 0) {
+            deconstruct(self.winListenerWindowIds);
+        }
+        if (self.winListeners.len > 0) {
+            deconstruct(self.winListeners);
+        }
+        self.keys = null;
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.ready = false;
+    }
+
+    /**
+     * Attaches an optional Key tracker used to sample modifier state on button events.
+     *
+     * @param self Mouse instance
+     * @param keys Key instance, or null to clear
+     */
+    fn setKeyState(self, Key keys) {
+        self.keys = keys;
+    }
+
+    /**
+     * Registers a global MouseHandler listener, growing storage exponentially.
+     *
+     * @param self     Mouse instance
+     * @param listener MouseHandler instance to register
+     */
+    fn addListener(self, MouseHandler listener) {
+        if (listener == null) {
+            return;
+        }
+        if (self.listenerCount >= self.listenerCap) {
+            i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
+            MouseHandler[] nb = MouseHandler[newCap];
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                nb[i] = self.listeners[i];
+            }
+            if (self.listeners.len > 0) {
+                deconstruct(self.listeners);
+            }
+            self.listeners = nb;
+            self.listenerCap = newCap;
+        }
+        self.listeners[self.listenerCount] = listener;
+        self.listenerCount = self.listenerCount + 1;
+    }
+
+    /**
+     * Removes a previously registered global MouseHandler listener.
+     *
+     * @param self     Mouse instance
+     * @param listener MouseHandler instance to remove
+     * @return true if found and removed
+     */
+    bool removeListener(self, MouseHandler listener) {
+        for (i32 i = 0; i < self.listenerCount; i++) {
+            if (Class.equals(self.listeners[i], listener)) {
+                self.listenerCount = self.listenerCount - 1;
+                self.listeners[i] = self.listeners[self.listenerCount];
+                self.listeners[self.listenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers a window-scoped MouseHandler listener for a nonzero window ID.
+     *
+     * @param self     Mouse instance
+     * @param windowId target OS window ID (0 is ignored)
+     * @param listener MouseHandler instance to attach
+     */
+    fn attachWindow(self, u32 windowId, MouseHandler listener) {
+        if (listener == null || windowId == 0) {
+            return;
+        }
+        if (self.winListenerCount >= self.winListenerCap) {
+            i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
+            u32[] nIds = u32[newCap];
+            MouseHandler[] nHandlers = MouseHandler[newCap];
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                nIds[i] = self.winListenerWindowIds[i];
+                nHandlers[i] = self.winListeners[i];
+            }
+            if (self.winListenerWindowIds.len > 0) {
+                deconstruct(self.winListenerWindowIds);
+            }
+            if (self.winListeners.len > 0) {
+                deconstruct(self.winListeners);
+            }
+            self.winListenerWindowIds = nIds;
+            self.winListeners = nHandlers;
+            self.winListenerCap = newCap;
+        }
+        self.winListenerWindowIds[self.winListenerCount] = windowId;
+        self.winListeners[self.winListenerCount] = listener;
+        self.winListenerCount = self.winListenerCount + 1;
+    }
+
+    /**
+     * Detaches a window-scoped MouseHandler listener from windowId.
+     *
+     * @param self     Mouse instance
+     * @param windowId target OS window ID
+     * @param listener MouseHandler instance to detach
+     * @return true if found and detached
+     */
+    bool detachWindow(self, u32 windowId, MouseHandler listener) {
+        if (listener == null || windowId == 0) {
+            return false;
+        }
+        for (i32 i = 0; i < self.winListenerCount; i++) {
+            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Detaches all window-scoped listeners associated with windowId.
+     *
+     * @param self     Mouse instance
+     * @param windowId target OS window ID
+     */
+    fn detachWindowAll(self, u32 windowId) {
+        if (windowId == 0) {
+            return;
+        }
+        i32 i = 0;
+        while (i < self.winListenerCount) {
+            if (self.winListenerWindowIds[i] == windowId) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+            } else {
+                i = i + 1;
+            }
+        }
+    }
+
+    /**
+     * Pushes a packed mouse event onto the ring if capacity remains.
+     *
+     * @param self     Mouse instance
+     * @param windowId receiving OS window ID
+     * @param packed   64-bit packed wire payload
+     */
+    fn enqueue(self, u32 windowId, u64 packed) {
+        if (self.queueCount >= Mouse.QUEUE_CAPACITY) {
+            return;
+        }
+        self.queuePacked[self.queueTail] = packed;
+        self.queueWindowIds[self.queueTail] = windowId;
+        self.queueTail = (self.queueTail + 1) % Mouse.QUEUE_CAPACITY;
+        self.queueCount = self.queueCount + 1;
+    }
+
+    /**
+     * Packs two coordinates into bits [47:16] as signed 16-bit halves.
+     *
+     * @param head low 16-bit header word
+     * @param x    first coordinate
+     * @param y    second coordinate
+     * @return packed 64-bit payload
+     */
+    u64 packCoords(u64 head, f64 x, f64 y) {
+        u64 lo = (u64) ((u16) ((i32) x));
+        u64 hi = (u64) ((u16) ((i32) y));
+        return head | (lo << 16) | (hi << 32);
+    }
+
+    /**
+     * Unpacks the first signed 16-bit coordinate from bits [31:16].
+     *
+     * @param packed packed 64-bit payload
+     * @return decoded coordinate
+     */
+    f64 coordA(u64 packed) {
+        return (f64) ((i16) ((packed >> 16) & 0xFFFF));
+    }
+
+    /**
+     * Unpacks the second signed 16-bit coordinate from bits [47:32].
+     *
+     * @param packed packed 64-bit payload
+     * @return decoded coordinate
+     */
+    f64 coordB(u64 packed) {
+        return (f64) ((i16) ((packed >> 32) & 0xFFFF));
+    }
+
+    /**
+     * Updates button state and enqueues a button press, release, or repeat event.
+     *
+     * @param self           Mouse instance
+     * @param windowId       receiving OS window ID (0 = FOCUS_BROADCAST)
+     * @param button         MOUSE_* button index (0..15)
+     * @param action         Key.KEY_ACTION_UP, KEY_ACTION_DOWN, or KEY_ACTION_REPEAT
+     * @param tapWindowNanos multi-click settlement window in nanoseconds
+     */
+    fn pushButtonEvent(self, u32 windowId, i32 button, i32 action, u64 tapWindowNanos) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return;
+        }
+        u64 now = Nanotime.now();
+        u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
+        i32 rawMods = (self.keys != null) ? (Key.modifierMask(self.keys) & 0xF) : 0;
+
+        if (action == Key.KEY_ACTION_DOWN) {
+            if (self.pressTimes[button] != 0) {
+                u64 repPacked = (micros << 18)
+                    | (((u64) rawMods & 0xF) << 14)
+                    | (((u64) button & 0xFFF) << 2)
+                    | (u64) Key.KEY_ACTION_REPEAT;
+                Mouse.enqueue(self, windowId, repPacked);
+                return;
+            }
+            u64 lastRelease = self.lastReleaseTimes[button];
+            u8 modsNow = (u8) rawMods;
+            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && self.lastTapMods[button] == modsNow) {
+                self.taps[button] = self.taps[button] + 1;
+            } else {
+                self.taps[button] = 1;
+            }
+            self.lastTapMods[button] = modsNow;
+            self.pendingUntils[button] = now + tapWindowNanos;
+            self.pressTimes[button] = now;
+        } else if (action == Key.KEY_ACTION_UP) {
+            if (self.pressTimes[button] != 0 && now >= self.pressTimes[button]) {
+                self.lastHoldDurations[button] = now - self.pressTimes[button];
+            }
+            self.lastReleaseTimes[button] = now;
+            self.pressTimes[button] = 0;
+            self.longPressFired[button] = false;
+        }
+
+        u64 packed = (micros << 18)
+            | (((u64) rawMods & 0xF) << 14)
+            | (((u64) button & 0xFFF) << 2)
+            | ((u64) action & 0x3);
+        Mouse.enqueue(self, windowId, packed);
+    }
+
+    /**
+     * Enqueues an absolute cursor move event.
+     *
+     * @param self     Mouse instance
+     * @param windowId receiving OS window ID
+     * @param x        cursor X coordinate
+     * @param y        cursor Y coordinate
+     */
+    fn pushMoveEvent(self, u32 windowId, f64 x, f64 y) {
+        if (!self.ready) {
+            return;
+        }
+        Mouse.enqueue(self, windowId, Mouse.packCoords((255 << 8) | 5, x, y));
+    }
+
+    /**
+     * Enqueues a relative locked-cursor delta move event.
+     *
+     * @param self     Mouse instance
+     * @param windowId receiving OS window ID
+     * @param dx       horizontal delta
+     * @param dy       vertical delta
+     */
+    fn pushMoveDeltaEvent(self, u32 windowId, f64 dx, f64 dy) {
+        if (!self.ready) {
+            return;
+        }
+        Mouse.enqueue(self, windowId, Mouse.packCoords((255 << 8) | 9, dx, dy));
+    }
+
+    /**
+     * Enqueues a pointer drag event for a held button.
+     *
+     * @param self     Mouse instance
+     * @param windowId receiving OS window ID
+     * @param button   MOUSE_* button index
+     * @param x        cursor X coordinate
+     * @param y        cursor Y coordinate
+     */
+    fn pushDragEvent(self, u32 windowId, i32 button, f64 x, f64 y) {
+        if (!self.ready) {
+            return;
+        }
+        Mouse.enqueue(self, windowId, Mouse.packCoords(((u64) button << 8) | 7, x, y));
+    }
+
+    /**
+     * Enqueues a scroll wheel or trackpad pan event (clamped to signed 16-bit * 100).
+     *
+     * @param self     Mouse instance
+     * @param windowId receiving OS window ID
+     * @param dx       horizontal scroll delta
+     * @param dy       vertical scroll delta
+     */
+    fn pushScrollEvent(self, u32 windowId, f64 dx, f64 dy) {
+        if (!self.ready) {
+            return;
+        }
+        f64 sx = dx * 100.0;
+        f64 sy = dy * 100.0;
+        if (sx > 32767.0) {
+            sx = 32767.0;
+        }
+        if (sx < -32768.0) {
+            sx = -32768.0;
+        }
+        if (sy > 32767.0) {
+            sy = 32767.0;
+        }
+        if (sy < -32768.0) {
+            sy = -32768.0;
+        }
+        Mouse.enqueue(self, windowId, Mouse.packCoords((254 << 8) | 6, sx, sy));
+    }
+
+    /**
+     * Enqueues a trackpad pinch-to-zoom magnification event.
+     *
+     * @param self          Mouse instance
+     * @param windowId      receiving OS window ID
+     * @param magnification zoom magnification delta
+     */
+    fn pushZoomEvent(self, u32 windowId, f64 magnification) {
+        if (!self.ready) {
+            return;
+        }
+        i32 scaled = (i32) (magnification * 1000000.0);
+        u64 packed = (255 << 8) | 8 | (((u64) ((u32) scaled)) << 16);
+        Mouse.enqueue(self, windowId, packed);
+    }
+
+    /**
+     * Invokes one MouseHandler for a motion-class event.
+     *
+     * @param l       MouseHandler target
+     * @param action8 motion opcode (5=move, 9=delta, 6=scroll, 7=drag)
+     * @param button  dragged button index when action8 == 7
+     * @param a       first coordinate or delta
+     * @param b       second coordinate or delta
+     */
+    fn deliverMotionOne(MouseHandler l, i32 action8, i32 button, f64 a, f64 b) {
+        if (action8 == 5) {
+            MouseHandler.dispatchMouseMove(l, a, b);
+        } else if (action8 == 9) {
+            MouseHandler.dispatchMouseMoveDelta(l, a, b);
+        } else if (action8 == 6) {
+            MouseHandler.dispatchMouseScroll(l, a, b);
+        } else if (action8 == 7) {
+            MouseHandler.dispatchMouseDrag(l, button, a, b);
+        }
+    }
+
+    /**
+     * Invokes one MouseHandler for a button-class event.
+     *
+     * @param l          MouseHandler target
+     * @param action     Key.KEY_ACTION_DOWN, KEY_ACTION_UP, or KEY_ACTION_REPEAT
+     * @param mouseEvent packed button and KEY_MOD_* flags
+     * @param exactNanos reconstructed monotonic timestamp
+     */
+    fn deliverButtonOne(MouseHandler l, i32 action, i32 mouseEvent, u64 exactNanos) {
+        if (action == Key.KEY_ACTION_DOWN) {
+            MouseHandler.dispatchMouseDown(l, mouseEvent, exactNanos);
+        } else if (action == Key.KEY_ACTION_UP) {
+            MouseHandler.dispatchMouseUp(l, mouseEvent, exactNanos);
+        } else if (action == Key.KEY_ACTION_REPEAT) {
+            MouseHandler.dispatchMouseRepeat(l, mouseEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Drains queued mouse events into global and matching window-scoped listeners.
+     *
+     * @param self Mouse instance
+     */
+    fn dispatchEvents(self) {
+        if (!self.ready) {
+            return;
+        }
+        while (self.queueCount > 0) {
+            u64 packed = self.queuePacked[self.queueHead];
+            u32 windowId = self.queueWindowIds[self.queueHead];
+            self.queueHead = (self.queueHead + 1) % Mouse.QUEUE_CAPACITY;
+            self.queueCount = self.queueCount - 1;
+
+            i32 action8 = (i32) (packed & 0xFF);
+            i32 marker = (i32) ((packed >> 8) & 0xFF);
+
+            if (marker == 255) {
+                if (action8 == 5) {
+                    self.posX = Mouse.coordA(packed);
+                    self.posY = Mouse.coordB(packed);
+                    for (i32 i = 0; i < self.listenerCount; i++) {
+                        Mouse.deliverMotionOne(self.listeners[i], 5, 0, self.posX, self.posY);
+                    }
+                    for (i32 i = 0; i < self.winListenerCount; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                            Mouse.deliverMotionOne(self.winListeners[i], 5, 0, self.posX, self.posY);
+                        }
+                    }
+                } else if (action8 == 9) {
+                    f64 dx = Mouse.coordA(packed);
+                    f64 dy = Mouse.coordB(packed);
+                    for (i32 i = 0; i < self.listenerCount; i++) {
+                        Mouse.deliverMotionOne(self.listeners[i], 9, 0, dx, dy);
+                    }
+                    for (i32 i = 0; i < self.winListenerCount; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                            Mouse.deliverMotionOne(self.winListeners[i], 9, 0, dx, dy);
+                        }
+                    }
+                } else if (action8 == 8) {
+                    i32 scaled = (i32) ((u32) ((packed >> 16) & 0xFFFFFFFF));
+                    f64 mag = (f64) scaled / 1000000.0;
+                    for (i32 i = 0; i < self.listenerCount; i++) {
+                        MouseHandler.dispatchMouseZoom(self.listeners[i], mag);
+                    }
+                    for (i32 i = 0; i < self.winListenerCount; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                            MouseHandler.dispatchMouseZoom(self.winListeners[i], mag);
+                        }
+                    }
+                }
+                continue;
+            }
+
+            if (marker == 254 && action8 == 6) {
+                f64 dx = Mouse.coordA(packed) / 100.0;
+                f64 dy = Mouse.coordB(packed) / 100.0;
+                for (i32 i = 0; i < self.listenerCount; i++) {
+                    Mouse.deliverMotionOne(self.listeners[i], 6, 0, dx, dy);
+                }
+                for (i32 i = 0; i < self.winListenerCount; i++) {
+                    if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                        Mouse.deliverMotionOne(self.winListeners[i], 6, 0, dx, dy);
+                    }
+                }
+                continue;
+            }
+
+            if (action8 == 7) {
+                self.posX = Mouse.coordA(packed);
+                self.posY = Mouse.coordB(packed);
+                i32 btn = marker;
+                for (i32 i = 0; i < self.listenerCount; i++) {
+                    Mouse.deliverMotionOne(self.listeners[i], 7, btn, self.posX, self.posY);
+                }
+                for (i32 i = 0; i < self.winListenerCount; i++) {
+                    if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                        Mouse.deliverMotionOne(self.winListeners[i], 7, btn, self.posX, self.posY);
+                    }
+                }
+                continue;
+            }
+
+            i32 action = (i32) (packed & 0x3);
+            i32 button = (i32) ((packed >> 2) & 0xFFF);
+            i32 modifiers = (i32) ((packed >> 14) & 0xF);
+            u64 exactNanos = Nanotime.startNanos() + (((packed >> 18) & 0x3FFFFFFFFFFF) * 1000);
+            i32 mouseEvent = button | Key.mapWireModifiers(modifiers);
+
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                Mouse.deliverButtonOne(self.listeners[i], action, mouseEvent, exactNanos);
+            }
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                    Mouse.deliverButtonOne(self.winListeners[i], action, mouseEvent, exactNanos);
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns true if the specified mouse button is currently pressed.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return true when down
+     */
+    bool isDown(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return false;
+        }
+        return self.pressTimes[button] != 0;
+    }
+
+    /**
+     * Returns the press timestamp in nanoseconds for button, or 0 if up.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return press timestamp in nanoseconds
+     */
+    u64 pressTime(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return 0;
+        }
+        return self.pressTimes[button];
+    }
+
+    /**
+     * Returns the most recent release timestamp in nanoseconds for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return release timestamp in nanoseconds
+     */
+    u64 lastReleaseTime(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return 0;
+        }
+        return self.lastReleaseTimes[button];
+    }
+
+    /**
+     * Returns the most recent completed hold duration in nanoseconds for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return last hold duration in nanoseconds
+     */
+    u64 lastHoldDurationNanos(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return 0;
+        }
+        return self.lastHoldDurations[button];
+    }
+
+    /**
+     * Returns the elapsed hold duration in nanoseconds if button is currently down.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return current hold duration in nanoseconds, or 0 when up
+     */
+    u64 currentHoldDurationNanos(self, i32 button) {
+        u64 p = Mouse.pressTime(self, button);
+        if (p == 0) {
+            return 0;
+        }
+        return Nanotime.now() - p;
+    }
+
+    /**
+     * Returns the current multi-click counter for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return click count
+     */
+    i32 taps(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return 0;
+        }
+        return self.taps[button];
+    }
+
+    /**
+     * Resets the multi-click counter for button to 0.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     */
+    fn resetTaps(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return;
+        }
+        self.taps[button] = 0;
+    }
+
+    /**
+     * Returns the windowed click-settlement phase for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return MOUSE_TAP_NONE, MOUSE_TAP_PENDING, MOUSE_TAP_SINGLE, MOUSE_TAP_DOUBLE, or MOUSE_TAP_TRIPLE
+     */
+    i32 tapPhase(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return Mouse.MOUSE_TAP_NONE;
+        }
+        i32 count = self.taps[button];
+        if (count == 0) {
+            return Mouse.MOUSE_TAP_NONE;
+        }
+        if (Nanotime.now() < self.pendingUntils[button]) {
+            return Mouse.MOUSE_TAP_PENDING;
+        }
+        if (count >= 3) {
+            return Mouse.MOUSE_TAP_TRIPLE;
+        }
+        if (count == 2) {
+            return Mouse.MOUSE_TAP_DOUBLE;
+        }
+        return Mouse.MOUSE_TAP_SINGLE;
+    }
+
+    /**
+     * Returns true if the one-shot LONG_PRESS latch is set for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @return true when long-press has fired
+     */
+    bool isLongPressFired(self, i32 button) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return false;
+        }
+        return self.longPressFired[button];
+    }
+
+    /**
+     * Sets or clears the one-shot LONG_PRESS latch for button.
+     *
+     * @param self   Mouse instance
+     * @param button MOUSE_* button index
+     * @param fired  new latch state
+     */
+    fn setLongPressFired(self, i32 button, bool fired) {
+        if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
+            return;
+        }
+        self.longPressFired[button] = fired;
+    }
+
+    /**
+     * Returns the last dispatched cursor X coordinate.
+     *
+     * @param self Mouse instance
+     * @return cursor X coordinate
+     */
+    f64 x(self) {
+        return self.posX;
+    }
+
+    /**
+     * Returns the last dispatched cursor Y coordinate.
+     *
+     * @param self Mouse instance
+     * @return cursor Y coordinate
+     */
+    f64 y(self) {
+        return self.posY;
+    }
+
+    /**
+     * Extracts the button index from a packed mouseEvent integer.
+     *
+     * @param mouseEvent packed mouseEvent value
+     * @return button index
+     */
+    i32 button(i32 mouseEvent) {
+        return mouseEvent & 0xFFFF;
+    }
+
+    /**
+     * Returns true if the shift modifier bit is set in mouseEvent.
+     *
+     * @param mouseEvent packed mouseEvent value
+     * @return true when shift is set
+     */
+    bool hasShift(i32 mouseEvent) {
+        return (mouseEvent & Key.KEY_MOD_SHIFT) != 0;
+    }
+
+    /**
+     * Returns true if the control modifier bit is set in mouseEvent.
+     *
+     * @param mouseEvent packed mouseEvent value
+     * @return true when control is set
+     */
+    bool hasControl(i32 mouseEvent) {
+        return (mouseEvent & Key.KEY_MOD_CONTROL) != 0;
+    }
+
+    /**
+     * Returns true if the option/alt modifier bit is set in mouseEvent.
+     *
+     * @param mouseEvent packed mouseEvent value
+     * @return true when option/alt is set
+     */
+    bool hasOption(i32 mouseEvent) {
+        return (mouseEvent & Key.KEY_MOD_OPTION) != 0;
+    }
+
+    /**
+     * Returns true if the command/super modifier bit is set in mouseEvent.
+     *
+     * @param mouseEvent packed mouseEvent value
+     * @return true when command/super is set
+     */
+    bool hasCommand(i32 mouseEvent) {
+        return (mouseEvent & Key.KEY_MOD_COMMAND) != 0;
+    }
+
+    /**
+     * Returns the human-readable name for a MOUSE_* button index.
+     *
+     * @param button MOUSE_* button index
+     * @return button name string
+     */
+    string name(i32 button) {
+        switch (button) {
+            case Mouse.MOUSE_LEFT: { return "Left"; }
+            case Mouse.MOUSE_RIGHT: { return "Right"; }
+            case Mouse.MOUSE_MIDDLE: { return "Middle"; }
+            default: { return "Button"; }
+        }
+    }
+}

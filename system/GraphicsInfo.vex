@@ -1,0 +1,343 @@
+#package core.system
+
+/**
+ * GPU and graphics capabilities query snapshot.
+ *
+ * Exposes GPU name, vendor/device IDs, primary graphics API, unified-memory,
+ * compute/mesh/ray-tracing feature flags, max texture size, and VRAM totals.
+ * Getters lazily trigger native discovery once before first read; setters
+ * allow callers or tests to override reported values.
+ *
+ * @field gpuName                    GPU device name
+ * @field gpuVendorId                PCI/Apple GPU vendor identifier
+ * @field gpuDeviceId                GPU device identifier
+ * @field primaryGraphicsApi         primary graphics API label
+ * @field unifiedMemoryEnabled       true if unified memory architecture is active
+ * @field computeShadersEnabled      true if compute shaders are supported
+ * @field meshShadersEnabled         true if mesh shaders are supported
+ * @field hardwareRayTracingEnabled  true if hardware ray tracing is supported
+ * @field maxTextureSize             maximum 2D texture dimension in pixels
+ * @field vramTotal                  total video memory in bytes
+ * @field vramAvailable              available video memory in bytes
+ * @field discovered                 true after lazy native discovery has populated fields
+ */
+final class GraphicsInfo {
+    extern "shim/system_mac.h" {
+        fn vex_sys_disc_bootstrap();
+        fn vex_sys_disc_refresh();
+        string vex_sys_disc_gpu_name();
+        i32 vex_sys_disc_gpu_vendor_id();
+        i32 vex_sys_disc_gpu_device_id();
+        string vex_sys_disc_gpu_api();
+        bool vex_sys_disc_gpu_unified_memory();
+        bool vex_sys_disc_gpu_compute_shaders();
+        bool vex_sys_disc_gpu_mesh_shaders();
+        bool vex_sys_disc_gpu_ray_tracing();
+        i32 vex_sys_disc_gpu_max_texture_size();
+        u64 vex_sys_disc_gpu_vram_total();
+        u64 vex_sys_disc_gpu_vram_available();
+    }
+
+    struct {
+        string gpuName,
+        i32 gpuVendorId,
+        i32 gpuDeviceId,
+        string primaryGraphicsApi,
+        bool unifiedMemoryEnabled,
+        bool computeShadersEnabled,
+        bool meshShadersEnabled,
+        bool hardwareRayTracingEnabled,
+        i32 maxTextureSize,
+        u64 vramTotal,
+        u64 vramAvailable,
+        bool discovered
+    }
+
+    /**
+     * Constructs a GraphicsInfo query handle with lazy discovery on first read.
+     */
+    construct() {
+        self.gpuName = "Apple M-Series GPU";
+        self.gpuVendorId = 0x106B;
+        self.gpuDeviceId = 0;
+        self.primaryGraphicsApi = "Metal/Vulkan";
+        self.unifiedMemoryEnabled = true;
+        self.computeShadersEnabled = true;
+        self.meshShadersEnabled = true;
+        self.hardwareRayTracingEnabled = true;
+        self.maxTextureSize = 16384;
+        self.vramTotal = (u64) 0;
+        self.vramAvailable = (u64) 0;
+        self.discovered = false;
+    }
+
+    /**
+     * Populates fields from native discovery on first read.
+     *
+     * @param self GraphicsInfo instance
+     */
+    private fn ensureDiscovered(self) {
+        if (self.discovered) {
+            return;
+        }
+        vex_sys_disc_bootstrap();
+        self.gpuName = vex_sys_disc_gpu_name();
+        self.gpuVendorId = vex_sys_disc_gpu_vendor_id();
+        self.gpuDeviceId = vex_sys_disc_gpu_device_id();
+        self.primaryGraphicsApi = vex_sys_disc_gpu_api();
+        self.unifiedMemoryEnabled = vex_sys_disc_gpu_unified_memory();
+        self.computeShadersEnabled = vex_sys_disc_gpu_compute_shaders();
+        self.meshShadersEnabled = vex_sys_disc_gpu_mesh_shaders();
+        self.hardwareRayTracingEnabled = vex_sys_disc_gpu_ray_tracing();
+        self.maxTextureSize = vex_sys_disc_gpu_max_texture_size();
+        self.vramTotal = vex_sys_disc_gpu_vram_total();
+        self.vramAvailable = vex_sys_disc_gpu_vram_available();
+        self.discovered = true;
+    }
+
+    /**
+     * Refreshes GPU discovery and reloads all fields.
+     *
+     * @param self GraphicsInfo instance
+     */
+    fn refresh(self) {
+        vex_sys_disc_refresh();
+        self.discovered = false;
+        GraphicsInfo.ensureDiscovered(self);
+    }
+
+    /**
+     * Returns the GPU device name.
+     *
+     * @param self GraphicsInfo instance
+     * @return GPU name string
+     */
+    string getGpuName(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.gpuName;
+    }
+
+    /**
+     * Overrides the GPU device name.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  GPU name string
+     */
+    fn setGpuName(self, string val) {
+        if (val != null) {
+            self.gpuName = val;
+        }
+    }
+
+    /**
+     * Returns the GPU vendor identifier.
+     *
+     * @param self GraphicsInfo instance
+     * @return vendor ID
+     */
+    i32 getGpuVendorId(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.gpuVendorId;
+    }
+
+    /**
+     * Overrides the GPU vendor identifier.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  vendor ID
+     */
+    fn setGpuVendorId(self, i32 val) {
+        self.gpuVendorId = val;
+    }
+
+    /**
+     * Returns the GPU device identifier.
+     *
+     * @param self GraphicsInfo instance
+     * @return device ID
+     */
+    i32 getGpuDeviceId(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.gpuDeviceId;
+    }
+
+    /**
+     * Overrides the GPU device identifier.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  device ID
+     */
+    fn setGpuDeviceId(self, i32 val) {
+        self.gpuDeviceId = val;
+    }
+
+    /**
+     * Returns the primary graphics API label.
+     *
+     * @param self GraphicsInfo instance
+     * @return graphics API string
+     */
+    string getPrimaryGraphicsApi(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.primaryGraphicsApi;
+    }
+
+    /**
+     * Overrides the primary graphics API label.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  graphics API string
+     */
+    fn setPrimaryGraphicsApi(self, string val) {
+        if (val != null) {
+            self.primaryGraphicsApi = val;
+        }
+    }
+
+    /**
+     * Reports whether unified memory is enabled.
+     *
+     * @param self GraphicsInfo instance
+     * @return true if unified memory is enabled
+     */
+    bool getUnifiedMemoryEnabled(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.unifiedMemoryEnabled;
+    }
+
+    /**
+     * Overrides whether unified memory is enabled.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  unified memory flag
+     */
+    fn setUnifiedMemoryEnabled(self, bool val) {
+        self.unifiedMemoryEnabled = val;
+    }
+
+    /**
+     * Reports whether compute shaders are supported.
+     *
+     * @param self GraphicsInfo instance
+     * @return true if compute shaders are supported
+     */
+    bool getComputeShadersEnabled(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.computeShadersEnabled;
+    }
+
+    /**
+     * Overrides whether compute shaders are supported.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  compute shader support flag
+     */
+    fn setComputeShadersEnabled(self, bool val) {
+        self.computeShadersEnabled = val;
+    }
+
+    /**
+     * Reports whether mesh shaders are supported.
+     *
+     * @param self GraphicsInfo instance
+     * @return true if mesh shaders are supported
+     */
+    bool getMeshShadersEnabled(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.meshShadersEnabled;
+    }
+
+    /**
+     * Overrides whether mesh shaders are supported.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  mesh shader support flag
+     */
+    fn setMeshShadersEnabled(self, bool val) {
+        self.meshShadersEnabled = val;
+    }
+
+    /**
+     * Reports whether hardware ray tracing is supported.
+     *
+     * @param self GraphicsInfo instance
+     * @return true if hardware ray tracing is supported
+     */
+    bool getHardwareRayTracingEnabled(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.hardwareRayTracingEnabled;
+    }
+
+    /**
+     * Overrides whether hardware ray tracing is supported.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  ray tracing support flag
+     */
+    fn setHardwareRayTracingEnabled(self, bool val) {
+        self.hardwareRayTracingEnabled = val;
+    }
+
+    /**
+     * Returns the maximum supported 2D texture dimension in pixels.
+     *
+     * @param self GraphicsInfo instance
+     * @return maximum texture size
+     */
+    i32 getMaxTextureSize(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.maxTextureSize;
+    }
+
+    /**
+     * Overrides the maximum supported 2D texture dimension in pixels.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  maximum texture size
+     */
+    fn setMaxTextureSize(self, i32 val) {
+        self.maxTextureSize = val;
+    }
+
+    /**
+     * Returns total video memory in bytes.
+     *
+     * @param self GraphicsInfo instance
+     * @return total VRAM in bytes
+     */
+    u64 getVramTotal(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.vramTotal;
+    }
+
+    /**
+     * Overrides total video memory in bytes.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  total VRAM in bytes
+     */
+    fn setVramTotal(self, u64 val) {
+        self.vramTotal = val;
+    }
+
+    /**
+     * Returns available video memory in bytes.
+     *
+     * @param self GraphicsInfo instance
+     * @return available VRAM in bytes
+     */
+    u64 getVramAvailable(self) {
+        GraphicsInfo.ensureDiscovered(self);
+        return self.vramAvailable;
+    }
+
+    /**
+     * Overrides available video memory in bytes.
+     *
+     * @param self GraphicsInfo instance
+     * @param val  available VRAM in bytes
+     */
+    fn setVramAvailable(self, u64 val) {
+        self.vramAvailable = val;
+    }
+}

@@ -1,0 +1,151 @@
+#package core.re
+
+/**
+ * OS-backed file descriptor wrapper with class-owned close(self).
+ *
+ * Calling deconstruct(file) automatically invokes close(self) on the OS fd.
+ *
+ * @field fd   POSIX file descriptor (-1 when closed)
+ * @field path opened file path
+ */
+class File {
+    extern "vex_os_shim.h" {
+        i32 vex_os_file_open(string path, i32 mode);
+        i64 vex_os_file_read(i32 fd, chars buf, bytes maxBytes);
+        i64 vex_os_file_write_str(i32 fd, string data, bytes len);
+        i64 vex_os_file_write_chars(i32 fd, chars data);
+        i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence);
+        i64 vex_os_file_size(string path);
+        bool vex_os_file_exists(string path);
+        bool vex_os_file_remove(string path);
+        fn vex_os_file_close(i32 fd);
+    }
+
+    enum OpenMode = {
+        readOnly = 0,
+        writeTruncate = 1,
+        readWrite = 2,
+        append = 3
+    };
+
+    struct {
+        i32 fd,
+        public string path
+    }
+
+    /**
+     * Opens a file at path with the specified OpenMode.
+     *
+     * @param path filesystem path
+     * @param mode open mode
+     */
+    construct(string path, OpenMode mode) {
+        self.path = path;
+        i32 m = 0;
+        switch (mode) {
+            case OpenMode.readOnly: { m = 0; }
+            case OpenMode.writeTruncate: { m = 1; }
+            case OpenMode.readWrite: { m = 2; }
+            case OpenMode.append: { m = 3; }
+        }
+        self.fd = vex_os_file_open(path, m);
+    }
+
+    /**
+     * Returns true when the underlying OS file descriptor is open.
+     *
+     * @param self file handle
+     * @return true if fd >= 0
+     */
+    bool isOpen(self) {
+        return self.fd >= 0;
+    }
+
+    /**
+     * Reads up to maxBytes into a mutable chars buffer.
+     *
+     * @param self     file handle
+     * @param buf      destination chars buffer
+     * @param maxBytes maximum bytes to read
+     * @return bytes read, or -1 on error
+     */
+    i64 readInto(self, chars buf, bytes maxBytes) {
+        return vex_os_file_read(self.fd, buf, maxBytes);
+    }
+
+    /**
+     * Writes an immutable string to the file.
+     *
+     * @param self file handle
+     * @param data string payload
+     * @return bytes written, or -1 on error
+     */
+    i64 writeString(self, string data) {
+        return vex_os_file_write_str(self.fd, data, data.len);
+    }
+
+    /**
+     * Writes a mutable chars buffer to the file.
+     *
+     * @param self file handle
+     * @param data chars payload
+     * @return bytes written, or -1 on error
+     */
+    i64 writeChars(self, chars data) {
+        return vex_os_file_write_chars(self.fd, data);
+    }
+
+    /**
+     * Repositions the file offset.
+     *
+     * @param self   file handle
+     * @param offset byte offset
+     * @param whence 0=SET, 1=CUR, 2=END
+     * @return new offset or -1 on error
+     */
+    i64 seek(self, i64 offset, i32 whence) {
+        return vex_os_file_seek(self.fd, offset, whence);
+    }
+
+    /**
+     * Closes the underlying OS file descriptor. Invoked automatically by deconstruct(file).
+     *
+     * @param self file handle
+     */
+    fn close(self) {
+        if (self.fd >= 0) {
+            vex_os_file_close(self.fd);
+            self.fd = -1;
+        }
+    }
+
+    /**
+     * Returns true when path exists on disk.
+     *
+     * @param path filesystem path
+     * @return true if accessible
+     */
+    bool exists(string path) {
+        return vex_os_file_exists(path);
+    }
+
+    /**
+     * Returns byte size of file at path, or -1 on error.
+     *
+     * @param path filesystem path
+     * @return file size in bytes
+     */
+    i64 sizeOf(string path) {
+        return vex_os_file_size(path);
+    }
+
+    /**
+     * Removes a file from disk.
+     *
+     * @param path filesystem path
+     * @return true on success
+     */
+    bool remove(string path) {
+        return vex_os_file_remove(path);
+    }
+}

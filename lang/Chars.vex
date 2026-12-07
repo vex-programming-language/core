@@ -1,0 +1,24 @@
+#package core.lang
+
+/**
+ * Compiler-intrinsic helpers for mutable UTF-8 `chars` slices.
+ */
+final class Chars {
+    /**
+     * Copies a mutable `chars` slice into an immutable NUL-terminated `string`.
+     *
+     * @param c source mutable chars
+     * @return immutable string copy
+     */
+    #native
+    intrinsic string toString(chars c);
+
+    /**
+     * Copies an immutable `string` into a mutable `chars` slice in context.arena.
+     *
+     * @param s source immutable string
+     * @return mutable chars copy
+     */
+    #native
+    intrinsic chars fromString(string s);
+}

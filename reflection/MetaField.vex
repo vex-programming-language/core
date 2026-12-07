@@ -1,0 +1,395 @@
+#package core.reflection
+
+#import core.lang.Str
+#import core.oop.VexspokeType
+#import core.reflection.MetaVariable
+
+/**
+ * Metadata descriptor for a struct or class field with reader, writer, and layout.
+ *
+ * Embeds a MetaVariable for name, reader, and target, and adds a setter
+ * callback alongside physical layout metadata (typeId, byte offset, byte size,
+ * and field flags).
+ *
+ * @field variable embedded MetaVariable holding name, reader, and target
+ * @field setter   callback invoked to write the field value
+ * @field typeId   64-bit value type identifier
+ * @field offset   byte offset within the owning struct row
+ * @field size     byte width of the field
+ * @field flags    bitmask of FLAG_NULLABLE, FLAG_KEY, and FLAG_INDEXED
+ */
+final class MetaField {
+    final u32 FLAG_NONE = (u32) 0;
+    final u32 FLAG_NULLABLE = (u32) 1;
+    final u32 FLAG_KEY = (u32) 2;
+    final u32 FLAG_INDEXED = (u32) 4;
+
+    struct {
+        MetaVariable variable,
+        fn(any, any) setter,
+        u64 typeId,
+        u32 offset,
+        u32 size,
+        u32 flags
+    }
+
+    /**
+     * Constructs an empty MetaField with default layout metadata.
+     */
+    construct() {
+        self.variable = MetaVariable();
+        self.setter = null;
+        self.typeId = (u64) 0;
+        self.offset = (u32) 0;
+        self.size = (u32) 0;
+        self.flags = MetaField.FLAG_NONE;
+    }
+
+    /**
+     * Constructs a MetaField with the given name.
+     *
+     * @param name field identifier
+     */
+    construct(string name) {
+        self.variable = MetaVariable(name);
+        self.setter = null;
+        self.typeId = (u64) 0;
+        self.offset = (u32) 0;
+        self.size = (u32) 0;
+        self.flags = MetaField.FLAG_NONE;
+    }
+
+    /**
+     * Constructs a MetaField with a name and reader callback.
+     *
+     * @param name   field identifier
+     * @param reader reader callback
+     */
+    construct(string name, any fn(any) reader) {
+        self.variable = MetaVariable(name, reader);
+        self.setter = null;
+        self.typeId = (u64) 0;
+        self.offset = (u32) 0;
+        self.size = (u32) 0;
+        self.flags = MetaField.FLAG_NONE;
+    }
+
+    /**
+     * Constructs a MetaField with a name, reader callback, and setter callback.
+     *
+     * @param name   field identifier
+     * @param reader reader callback
+     * @param setter setter callback
+     */
+    construct(string name, any fn(any) reader, fn(any, any) setter) {
+        self.variable = MetaVariable(name, reader);
+        self.setter = setter;
+        self.typeId = (u64) 0;
+        self.offset = (u32) 0;
+        self.size = (u32) 0;
+        self.flags = MetaField.FLAG_NONE;
+    }
+
+    /**
+     * Constructs a MetaField with a name, reader, setter, and target handle.
+     *
+     * @param name   field identifier
+     * @param reader reader callback
+     * @param setter setter callback
+     * @param target owner or default receiver handle
+     */
+    construct(string name, any fn(any) reader, fn(any, any) setter, any target) {
+        self.variable = MetaVariable(name, reader, target);
+        self.setter = setter;
+        self.typeId = (u64) 0;
+        self.offset = (u32) 0;
+        self.size = (u32) 0;
+        self.flags = MetaField.FLAG_NONE;
+    }
+
+    /**
+     * Returns the 64-bit reflection type identifier for MetaField.
+     *
+     * @param self MetaField instance
+     * @return encoded 64-bit type id
+     */
+    u64 kind(self) {
+        return VexspokeType.make((u8) 0x02, VexspokeType.ID_REFLECT_FIELD, false);
+    }
+
+    /**
+     * Returns true if typeId matches MetaField's type identifier.
+     *
+     * @param self   MetaField instance
+     * @param typeId candidate 64-bit type id
+     * @return true if typeId matches
+     */
+    bool check(self, u64 typeId) {
+        return MetaField.kind(self) == typeId;
+    }
+
+    /**
+     * Returns the embedded MetaVariable descriptor.
+     *
+     * @param self MetaField instance
+     * @return embedded MetaVariable
+     */
+    MetaVariable getVariable(self) {
+        return self.variable;
+    }
+
+    /**
+     * Reads the field value from receiver through the embedded reader.
+     *
+     * @param self     MetaField instance
+     * @param receiver target object handle
+     * @return field value, or null if no reader is bound
+     */
+    any read(self, any receiver) {
+        return MetaVariable.read(self.variable, receiver);
+    }
+
+    /**
+     * Writes value to receiver through the field setter callback if bound.
+     *
+     * @param self     MetaField instance
+     * @param receiver target object handle
+     * @param value    new field value
+     */
+    fn write(self, any receiver, any value) {
+        if (self.setter != null) {
+            self.setter(receiver, value);
+        }
+    }
+
+    /**
+     * Sets the field name.
+     *
+     * @param self MetaField instance
+     * @param name new field identifier
+     * @return true if set
+     */
+    bool setName(self, string name) {
+        return MetaVariable.setName(self.variable, name);
+    }
+
+    /**
+     * Returns the field name.
+     *
+     * @param self MetaField instance
+     * @return field identifier
+     */
+    string getName(self) {
+        return MetaVariable.getName(self.variable);
+    }
+
+    /**
+     * Sets the reader callback.
+     *
+     * @param self   MetaField instance
+     * @param reader reader callback
+     */
+    fn setRead(self, any fn(any) reader) {
+        MetaVariable.setRead(self.variable, reader);
+    }
+
+    /**
+     * Returns true if a reader callback is bound.
+     *
+     * @param self MetaField instance
+     * @return true if reader is non-null
+     */
+    bool hasRead(self) {
+        return MetaVariable.hasRead(self.variable);
+    }
+
+    /**
+     * Sets the setter callback.
+     *
+     * @param self   MetaField instance
+     * @param setter setter callback
+     */
+    fn setSet(self, fn(any, any) setter) {
+        self.setter = setter;
+    }
+
+    /**
+     * Returns true if a setter callback is bound.
+     *
+     * @param self MetaField instance
+     * @return true if setter is non-null
+     */
+    bool hasSet(self) {
+        return self.setter != null;
+    }
+
+    /**
+     * Sets the target handle on the embedded variable.
+     *
+     * @param self   MetaField instance
+     * @param target target handle
+     */
+    fn setTarget(self, any target) {
+        MetaVariable.setTarget(self.variable, target);
+    }
+
+    /**
+     * Returns the target handle from the embedded variable.
+     *
+     * @param self MetaField instance
+     * @return target handle
+     */
+    any getTarget(self) {
+        return MetaVariable.getTarget(self.variable);
+    }
+
+    /**
+     * Sets the field value type identifier.
+     *
+     * @param self   MetaField instance
+     * @param typeId 64-bit type identifier
+     */
+    fn setTypeId(self, u64 typeId) {
+        self.typeId = typeId;
+    }
+
+    /**
+     * Returns the field value type identifier.
+     *
+     * @param self MetaField instance
+     * @return 64-bit type identifier
+     */
+    u64 getTypeId(self) {
+        return self.typeId;
+    }
+
+    /**
+     * Sets the byte offset of this field within its owning struct row.
+     *
+     * @param self   MetaField instance
+     * @param offset byte offset
+     */
+    fn setOffset(self, u32 offset) {
+        self.offset = offset;
+    }
+
+    /**
+     * Returns the byte offset of this field within its owning struct row.
+     *
+     * @param self MetaField instance
+     * @return byte offset
+     */
+    u32 getOffset(self) {
+        return self.offset;
+    }
+
+    /**
+     * Sets the byte size of this field.
+     *
+     * @param self MetaField instance
+     * @param size byte size
+     */
+    fn setSize(self, u32 size) {
+        self.size = size;
+    }
+
+    /**
+     * Returns the byte size of this field.
+     *
+     * @param self MetaField instance
+     * @return byte size
+     */
+    u32 getSize(self) {
+        return self.size;
+    }
+
+    /**
+     * Sets the physical layout flags bitmask.
+     *
+     * @param self  MetaField instance
+     * @param flags flag bitmask
+     */
+    fn setFlags(self, u32 flags) {
+        self.flags = flags;
+    }
+
+    /**
+     * Returns the physical layout flags bitmask.
+     *
+     * @param self MetaField instance
+     * @return flag bitmask
+     */
+    u32 getFlags(self) {
+        return self.flags;
+    }
+
+    /**
+     * Returns true if FLAG_NULLABLE is set.
+     *
+     * @param self MetaField instance
+     * @return true if nullable
+     */
+    bool isNullable(self) {
+        return (self.flags & MetaField.FLAG_NULLABLE) != (u32) 0;
+    }
+
+    /**
+     * Returns true if FLAG_KEY is set.
+     *
+     * @param self MetaField instance
+     * @return true if key field
+     */
+    bool isKey(self) {
+        return (self.flags & MetaField.FLAG_KEY) != (u32) 0;
+    }
+
+    /**
+     * Returns true if FLAG_INDEXED is set.
+     *
+     * @param self MetaField instance
+     * @return true if indexed
+     */
+    bool isIndexed(self) {
+        return (self.flags & MetaField.FLAG_INDEXED) != (u32) 0;
+    }
+
+    /**
+     * Writes a concise string representation into dest.
+     *
+     * @param self MetaField instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toString(self, Str dest) {
+        Str.put(dest, "MetaField(");
+        Str.putQuoted(dest, MetaVariable.getName(self.variable));
+        Str.put(dest, ", offset=");
+        Str.putU64(dest, (u64) self.offset);
+        Str.put(dest, ", size=");
+        Str.putU64(dest, (u64) self.size);
+        Str.put(dest, ")");
+        return !dest.truncated;
+    }
+
+    /**
+     * Writes a by-name field dump into dest.
+     *
+     * @param self MetaField instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toStringStruct(self, Str dest) {
+        Str.put(dest, "MetaField { name=");
+        Str.putQuoted(dest, MetaVariable.getName(self.variable));
+        Str.put(dest, ", typeId=");
+        Str.putU64(dest, self.typeId);
+        Str.put(dest, ", offset=");
+        Str.putU64(dest, (u64) self.offset);
+        Str.put(dest, ", size=");
+        Str.putU64(dest, (u64) self.size);
+        Str.put(dest, ", flags=");
+        Str.putU64(dest, (u64) self.flags);
+        Str.put(dest, " }");
+        return !dest.truncated;
+    }
+}

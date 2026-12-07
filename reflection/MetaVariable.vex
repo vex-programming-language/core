@@ -1,0 +1,196 @@
+#package core.reflection
+
+#import core.lang.Str
+#import core.oop.VexspokeType
+
+/**
+ * Metadata descriptor for a named readable variable binding.
+ *
+ * Holds a variable name, a reader callback, and an optional target/owner
+ * handle. Forms the base metadata record embedded by MetaField.
+ *
+ * @field name   variable identifier
+ * @field reader callback invoked to read the variable value
+ * @field target optional owner or default receiver handle
+ */
+final class MetaVariable {
+    struct {
+        string name,
+        any fn(any) reader,
+        any target
+    }
+
+    /**
+     * Constructs an empty MetaVariable with no name, reader, or target.
+     */
+    construct() {
+        self.name = "";
+        self.reader = null;
+        self.target = (any) 0;
+    }
+
+    /**
+     * Constructs a MetaVariable with the given name.
+     *
+     * @param name variable identifier
+     */
+    construct(string name) {
+        self.name = name;
+        self.reader = null;
+        self.target = (any) 0;
+    }
+
+    /**
+     * Constructs a MetaVariable with a name and reader callback.
+     *
+     * @param name   variable identifier
+     * @param reader reader callback
+     */
+    construct(string name, any fn(any) reader) {
+        self.name = name;
+        self.reader = reader;
+        self.target = (any) 0;
+    }
+
+    /**
+     * Constructs a MetaVariable with a name, reader callback, and target handle.
+     *
+     * @param name   variable identifier
+     * @param reader reader callback
+     * @param target owner or default receiver handle
+     */
+    construct(string name, any fn(any) reader, any target) {
+        self.name = name;
+        self.reader = reader;
+        self.target = target;
+    }
+
+    /**
+     * Returns the 64-bit reflection type identifier for MetaVariable.
+     *
+     * @param self MetaVariable instance
+     * @return encoded 64-bit type id
+     */
+    u64 kind(self) {
+        return VexspokeType.make((u8) 0x02, VexspokeType.ID_REFLECT_VARIABLE, false);
+    }
+
+    /**
+     * Returns true if typeId matches MetaVariable's type identifier.
+     *
+     * @param self   MetaVariable instance
+     * @param typeId candidate 64-bit type id
+     * @return true if typeId matches
+     */
+    bool check(self, u64 typeId) {
+        return MetaVariable.kind(self) == typeId;
+    }
+
+    /**
+     * Reads the variable value through its reader callback, or returns null.
+     *
+     * @param self MetaVariable instance
+     * @param arg  receiver or context argument passed to reader
+     * @return read value, or null if no reader is bound
+     */
+    any read(self, any arg) {
+        if (self.reader == null) {
+            return (any) 0;
+        }
+        return self.reader(arg);
+    }
+
+    /**
+     * Sets the variable name.
+     *
+     * @param self MetaVariable instance
+     * @param name new variable identifier
+     * @return true if set
+     */
+    bool setName(self, string name) {
+        self.name = name;
+        return true;
+    }
+
+    /**
+     * Returns the variable name.
+     *
+     * @param self MetaVariable instance
+     * @return variable identifier
+     */
+    string getName(self) {
+        return self.name;
+    }
+
+    /**
+     * Sets the reader callback.
+     *
+     * @param self   MetaVariable instance
+     * @param reader reader callback
+     */
+    fn setRead(self, any fn(any) reader) {
+        self.reader = reader;
+    }
+
+    /**
+     * Returns true if a reader callback is bound.
+     *
+     * @param self MetaVariable instance
+     * @return true if reader is non-null
+     */
+    bool hasRead(self) {
+        return self.reader != null;
+    }
+
+    /**
+     * Sets the target or default receiver handle.
+     *
+     * @param self   MetaVariable instance
+     * @param target target handle
+     */
+    fn setTarget(self, any target) {
+        self.target = target;
+    }
+
+    /**
+     * Returns the target or default receiver handle.
+     *
+     * @param self MetaVariable instance
+     * @return target handle
+     */
+    any getTarget(self) {
+        return self.target;
+    }
+
+    /**
+     * Writes a concise string representation into dest.
+     *
+     * @param self MetaVariable instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toString(self, Str dest) {
+        Str.put(dest, "MetaVariable(");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ")");
+        return !dest.truncated;
+    }
+
+    /**
+     * Writes a by-name field dump into dest.
+     *
+     * @param self MetaVariable instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toStringStruct(self, Str dest) {
+        Str.put(dest, "MetaVariable { name=");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ", read=");
+        Str.put(dest, (self.reader != null) ? "set" : "null");
+        Str.put(dest, ", target=");
+        Str.put(dest, (self.target.ptr != nullptr) ? "set" : "null");
+        Str.put(dest, " }");
+        return !dest.truncated;
+    }
+}

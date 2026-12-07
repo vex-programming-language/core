@@ -1,0 +1,39 @@
+#package core.algo
+
+/**
+ * Stateless spatial indexing helpers for 3D Morton (Z-order) encoding.
+ *
+ * Interleaves the low 21 bits of each 32-bit coordinate into a single 63-bit
+ * Morton code with no hidden allocations or mutable global state.
+ */
+final class Spatial {
+    /**
+     * Spreads the low 21 bits of a 32-bit coordinate into every third bit of a 64-bit integer.
+     *
+     * @param coordinate input coordinate (low 21 bits used)
+     * @return bit-spread 64-bit value
+     */
+    private u64 spreadAxisBits(u32 coordinate) {
+        u64 value = (u64) (coordinate & 0x1FFFFF);
+        value = (value | (value << 32)) & 0x1F00000000FFFF;
+        value = (value | (value << 16)) & 0x1F0000FF0000FF;
+        value = (value | (value << 8)) & 0x100F00F00F00F00F;
+        value = (value | (value << 4)) & 0x10C30C30C30C30C3;
+        value = (value | (value << 2)) & 0x1249249249249249;
+        return value;
+    }
+
+    /**
+     * Interleaves the low 21 bits of x, y, and z into a 63-bit Morton code.
+     *
+     * @param x X-axis coordinate
+     * @param y Y-axis coordinate
+     * @param z Z-axis coordinate
+     * @return 63-bit Morton (Z-order) code
+     */
+    u64 morton3D(u32 x, u32 y, u32 z) {
+        return (Spatial.spreadAxisBits(x) << 2)
+            | (Spatial.spreadAxisBits(y) << 1)
+            | Spatial.spreadAxisBits(z);
+    }
+}

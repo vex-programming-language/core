@@ -1,0 +1,71 @@
+#package core.objects
+
+#import core.re.SpinLock
+
+/**
+ * Asynchronous single-assignment Future object wrapper.
+ *
+ * Stores an atomic fulfillment flag, a 64-bit payload, and a ticket spinlock
+ * so the first writer via setDesiredValue wins and subsequent writers are
+ * rejected.
+ *
+ * @field isGiven atomic fulfillment flag
+ * @field value   resolved 64-bit payload (0 until fulfilled)
+ * @field lock    spinlock serializing single-assignment fulfillment
+ */
+class Future {
+    struct {
+        atomic bool isGiven,
+        u64 value,
+        SpinLock lock
+    }
+
+    /**
+     * Constructs an unresolved Future with a zero payload.
+     */
+    construct() {
+        self.isGiven = (atomic) false;
+        self.value = (u64) 0;
+        self.lock = SpinLock();
+    }
+
+    /**
+     * Reports whether this Future has been fulfilled.
+     *
+     * @param self future instance
+     * @return true if fulfilled
+     */
+    bool isGiven(self) {
+        return (bool) self.isGiven;
+    }
+
+    /**
+     * Returns the resolved 64-bit payload, or 0 if not yet fulfilled.
+     *
+     * @param self future instance
+     * @return resolved payload
+     */
+    u64 get(self) {
+        return self.value;
+    }
+
+    /**
+     * Atomically fulfills this Future with value if not already fulfilled.
+     *
+     * @param self  future instance
+     * @param value resolved payload to store
+     * @return true if this call fulfilled the Future, false if already fulfilled
+     */
+    bool setDesiredValue(self, u64 value) {
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return false;
+        }
+        bool won = !(bool) self.isGiven;
+        if (won) {
+            self.value = value;
+            self.isGiven = (atomic) true;
+        }
+        SpinLock.unlock(self.lock);
+        return won;
+    }
+}

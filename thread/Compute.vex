@@ -1,0 +1,295 @@
+#package core.thread
+
+#import core.oop.VexspokeType
+#import core.thread.VexThread
+
+/**
+ * Heavy-work compute job descriptor and fixed-size worker pool.
+ *
+ * Mirrors vexspoke/thread/compute.c: a Compute instance can represent either a
+ * self-describing job (tag, runFn, ctx, onDone) recognized across all role
+ * threads via Compute.isJob/Compute.runJob, or a round-robin pool of up to 8
+ * supervised VexThread workers.
+ *
+ * @field tag       magic tag (COMPUTE_JOB_TAG) when constructed as a job
+ * @field runFn     primary compute callback receiving ctx
+ * @field ctx       opaque context forwarded to runFn and onDone
+ * @field onDone    optional completion callback invoked after runFn on the worker
+ * @field pool      fixed-capacity array of pooled compute workers
+ * @field poolCount number of lazily started workers in pool
+ * @field rr        atomic round-robin dispatch cursor
+ * @field closed    idempotency guard for close()
+ */
+class Compute {
+    final u64 COMPUTE_JOB_TAG = 0x434F4D50554A4F42;
+    final bytes COMPUTE_POOL_MAX = 8;
+    final bytes DEFAULT_QUEUE_CAPACITY = 4096;
+
+    struct {
+        u64 tag,
+        fn(any) runFn,
+        any ctx,
+        fn(any) onDone,
+        VexThread[] pool,
+        bytes poolCount,
+        atomic bytes rr,
+        bool closed
+    }
+
+    /**
+     * Constructs an empty Compute worker pool with capacity for up to 8 workers.
+     */
+    construct() {
+        self.tag = (u64) 0;
+        self.runFn = null;
+        self.ctx = (any) 0;
+        self.onDone = null;
+        self.pool = VexThread[COMPUTE_POOL_MAX];
+        self.poolCount = 0;
+        self.rr = (atomic) ((bytes) 0);
+        self.closed = false;
+    }
+
+    /**
+     * Constructs a tagged Compute job descriptor.
+     *
+     * @param runFn  compute callback receiving ctx
+     * @param ctx    opaque context forwarded to callbacks
+     * @param onDone optional completion callback receiving ctx
+     */
+    construct(fn(any) runFn, any ctx, fn(any) onDone) {
+        self.tag = COMPUTE_JOB_TAG;
+        self.runFn = runFn;
+        self.ctx = ctx;
+        self.onDone = onDone;
+        self.pool = VexThread[0];
+        self.poolCount = 0;
+        self.rr = (atomic) ((bytes) 0);
+        self.closed = false;
+    }
+
+    /**
+     * Creates a tagged Compute job descriptor.
+     *
+     * @param runFn  compute callback receiving ctx
+     * @param ctx    opaque context forwarded to callbacks
+     * @param onDone optional completion callback receiving ctx
+     * @return new Compute job instance
+     */
+    Compute makeJob(fn(any) runFn, any ctx, fn(any) onDone) {
+        return Compute(runFn, ctx, onDone);
+    }
+
+    /**
+     * Replaces the primary compute callback on a job descriptor.
+     *
+     * @param self  Compute job instance
+     * @param runFn new compute callback
+     */
+    fn setRun(self, fn(any) runFn) {
+        self.runFn = runFn;
+    }
+
+    /**
+     * Replaces the opaque context on a job descriptor.
+     *
+     * @param self Compute job instance
+     * @param ctx  new opaque context
+     */
+    fn setContext(self, any ctx) {
+        self.ctx = ctx;
+    }
+
+    /**
+     * Replaces the completion callback on a job descriptor.
+     *
+     * @param self   Compute job instance
+     * @param onDone new completion callback
+     */
+    fn setOnDone(self, fn(any) onDone) {
+        self.onDone = onDone;
+    }
+
+    /**
+     * Returns true when task is a non-null Compute instance carrying COMPUTE_JOB_TAG.
+     *
+     * @param task candidate task handle
+     * @return true if task is a tagged Compute job
+     */
+    bool isJob(any task) {
+        Class cls = Class.of(task);
+        if (task.ptr == nullptr || cls == nullptr) {
+            return false;
+        }
+        if (strcmp(Class.name(cls), "Compute") != 0) {
+            return false;
+        }
+        Compute job = (Compute) task;
+        return !job.closed && job.tag == COMPUTE_JOB_TAG;
+    }
+
+    /**
+     * Recognizes and executes a Compute job on the calling thread.
+     *
+     * @param task candidate task handle
+     * @return true if task was a valid Compute job and was executed
+     */
+    bool runJob(any task) {
+        if (!Compute.isJob(task)) {
+            return false;
+        }
+        Compute job = (Compute) task;
+        if (job.runFn != null) {
+            job.runFn(job.ctx);
+        }
+        if (job.onDone != null) {
+            job.onDone(job.ctx);
+        }
+        return true;
+    }
+
+    /**
+     * Worker loop body executed by each compute VexThread.
+     *
+     * @param worker backing VexThread handle
+     * @param task   submitted Compute job
+     */
+    private fn computeJob(VexThread worker, any task) {
+        Compute.runJob(task);
+    }
+
+    /**
+     * Spawns a standalone running compute worker owned by the caller.
+     *
+     * @return running VexThread worker, or null on failure
+     */
+    VexThread invoke() {
+        u64 typeId = VexspokeType.make((u8) 0, VexspokeType.ID_THREAD_COMPUTE, false);
+        VexThread worker = VexThread(typeId, Compute::computeJob, DEFAULT_QUEUE_CAPACITY, false, false);
+        if (VexThread.run(worker)) {
+            return worker;
+        }
+        VexThread.close(worker);
+        deconstruct(worker);
+        return null;
+    }
+
+    /**
+     * Lazily starts count workers in the pool (clamped to [1, COMPUTE_POOL_MAX]).
+     *
+     * @param self  Compute pool instance
+     * @param count requested worker count
+     * @return true if all requested workers are live, false if closed or spawn failed
+     */
+    bool start(self, bytes count) {
+        if (self.closed || self.pool.len == 0) {
+            return false;
+        }
+        bytes target = count;
+        if (target == 0) {
+            target = 1;
+        }
+        if (target > COMPUTE_POOL_MAX) {
+            target = COMPUTE_POOL_MAX;
+        }
+        for (bytes i = 0; i < target; i++) {
+            if (self.pool[i] != null) {
+                continue;
+            }
+            VexThread worker = Compute.invoke();
+            if (worker == null) {
+                return false;
+            }
+            self.pool[i] = worker;
+            if (self.poolCount < i + 1) {
+                self.poolCount = i + 1;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Submits a Compute job to the pool using round-robin worker selection.
+     *
+     * @param self Compute pool instance
+     * @param job  Compute job descriptor
+     * @return true if enqueued on a worker, false if closed, empty pool, or full
+     */
+    bool submit(self, Compute job) {
+        if (self.closed || job == null || self.poolCount == 0 || job.tag != COMPUTE_JOB_TAG) {
+            return false;
+        }
+        bytes start = self.rr++;
+        for (bytes i = 0; i < self.poolCount; i++) {
+            VexThread worker = self.pool[(start + i) % self.poolCount];
+            if (worker != null && VexThread.submit(worker, (any) job)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Submits a Compute job to a specific established worker of any role.
+     *
+     * @param worker target VexThread worker
+     * @param job    Compute job descriptor
+     * @return true if enqueued
+     */
+    bool submitTo(VexThread worker, Compute job) {
+        if (worker == null || job == null || job.tag != COMPUTE_JOB_TAG) {
+            return false;
+        }
+        return VexThread.submit(worker, (any) job);
+    }
+
+    /**
+     * Requests all pooled workers to stop and join with bounded timeouts.
+     *
+     * @param self Compute pool instance
+     */
+    fn stop(self) {
+        if (self.closed) {
+            return;
+        }
+        for (bytes i = 0; i < self.pool.len; i++) {
+            if (self.pool[i] != null) {
+                VexThread.stop(self.pool[i]);
+            }
+        }
+    }
+
+    /**
+     * Returns the number of live workers in the pool.
+     *
+     * @param self Compute pool instance
+     * @return worker count
+     */
+    bytes count(self) {
+        return self.poolCount;
+    }
+
+    /**
+     * Idempotently closes all pooled workers and releases owned slices.
+     *
+     * @param self Compute instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        for (bytes i = 0; i < self.pool.len; i++) {
+            VexThread w = self.pool[i];
+            if (w != null) {
+                self.pool[i] = null;
+                VexThread.close(w);
+                deconstruct(w);
+            }
+        }
+        if (self.pool.len > 0) {
+            deconstruct(self.pool);
+        }
+        self.poolCount = 0;
+    }
+}

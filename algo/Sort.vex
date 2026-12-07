@@ -1,0 +1,606 @@
+#package core.algo
+
+
+/**
+ * Stateless sorting and partitioning algorithms over caller-owned slices.
+ *
+ * Comparison sorts operate in place on byte slices with a caller-supplied
+ * element size and comparator taking (slice, offsetA, offsetB). Merge sort
+ * uses a caller-provided scratch slice. Unsigned LSD radix sorts allocate
+ * temporary blocks via T[n] and deconstruct them before returning.
+ */
+final class Sort {
+    /**
+     * Swaps two fixed-width elements inside a byte slice.
+     *
+     * @param values      target byte slice
+     * @param leftOffset  byte offset of the first element
+     * @param rightOffset byte offset of the second element
+     * @param elementSize size of each element in bytes
+     */
+    private fn swapElements(u8[] values, bytes leftOffset, bytes rightOffset, bytes elementSize) {
+        if (leftOffset == rightOffset) {
+            return;
+        }
+        for (bytes i = 0; i < elementSize; i++) {
+            u8 b = values[leftOffset + i];
+            values[leftOffset + i] = values[rightOffset + i];
+            values[rightOffset + i] = b;
+        }
+    }
+
+    /**
+     * Copies one fixed-width element between byte slices.
+     *
+     * @param dest        destination byte slice
+     * @param destOffset  byte offset in destination
+     * @param src         source byte slice
+     * @param srcOffset   byte offset in source
+     * @param elementSize size of each element in bytes
+     */
+    private fn copyElement(u8[] dest, bytes destOffset, u8[] src, bytes srcOffset, bytes elementSize) {
+        for (bytes i = 0; i < elementSize; i++) {
+            dest[destOffset + i] = src[srcOffset + i];
+        }
+    }
+
+    /**
+     * Validates that a comparison sort range fits within the target byte slice.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     element comparator
+     * @return true if the range and comparator are valid
+     */
+    private bool validComparisonRange(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (count == 0) {
+            return true;
+        }
+        if (elementSize == 0 || compare == null) {
+            return false;
+        }
+        return values.len / elementSize >= count;
+    }
+
+    /**
+     * Sorts [begin, end) in place using insertion sort.
+     *
+     * @param values      target byte slice
+     * @param begin       inclusive start element index
+     * @param end         exclusive end element index
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     */
+    private fn insertionSortRange(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (begin >= end) {
+            return;
+        }
+        for (bytes i = begin + 1; i < end; i++) {
+            bytes current = i;
+            while (current > begin) {
+                bytes curOff = current * elementSize;
+                bytes prevOff = (current - 1) * elementSize;
+                if (compare(curOff, prevOff) >= 0) {
+                    break;
+                }
+                Sort.swapElements(values, curOff, prevOff, elementSize);
+                current--;
+            }
+        }
+    }
+
+    /**
+     * Sorts count elements in place using insertion sort.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    bool insertionSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        Sort.insertionSortRange(values, 0, count, elementSize, compare);
+        return true;
+    }
+
+    /**
+     * Sorts count elements in place using selection sort.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    bool selectionSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        for (bytes first = 0; first < count; first++) {
+            bytes minimum = first;
+            for (bytes candidate = first + 1; candidate < count; candidate++) {
+                if (compare(candidate * elementSize, minimum * elementSize) < 0) {
+                    minimum = candidate;
+                }
+            }
+            Sort.swapElements(values, first * elementSize, minimum * elementSize, elementSize);
+        }
+        return true;
+    }
+
+    /**
+     * Sorts count elements in place using bubble sort with early exit.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    bool bubbleSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        for (bytes unsorted = count; unsorted > 1; unsorted--) {
+            bool changed = false;
+            for (bytes i = 1; i < unsorted; i++) {
+                bytes curOff = i * elementSize;
+                bytes prevOff = (i - 1) * elementSize;
+                if (compare(curOff, prevOff) < 0) {
+                    Sort.swapElements(values, curOff, prevOff, elementSize);
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Restores the max-heap property rooted at root within [begin, begin + count).
+     *
+     * @param values      target byte slice
+     * @param begin       base element index of the heap
+     * @param root        heap-relative root index
+     * @param count       number of elements in the heap
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     */
+    private fn siftDown(u8[] values, bytes begin, bytes root, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        while (root < count / 2) {
+            bytes child = root * 2 + 1;
+            if (child + 1 < count) {
+                if (compare((begin + child) * elementSize, (begin + child + 1) * elementSize) < 0) {
+                    child++;
+                }
+            }
+            bytes rootOff = (begin + root) * elementSize;
+            bytes childOff = (begin + child) * elementSize;
+            if (compare(rootOff, childOff) >= 0) {
+                return;
+            }
+            Sort.swapElements(values, rootOff, childOff, elementSize);
+            root = child;
+        }
+    }
+
+    /**
+     * Sorts [begin, end) in place using heapsort.
+     *
+     * @param values      target byte slice
+     * @param begin       inclusive start element index
+     * @param end         exclusive end element index
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     */
+    private fn heapSortRange(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        bytes count = end - begin;
+        if (count < 2) {
+            return;
+        }
+        for (bytes parent = count / 2; parent > 0; parent--) {
+            Sort.siftDown(values, begin, parent - 1, count, elementSize, compare);
+        }
+        for (bytes remaining = count; remaining > 1; remaining--) {
+            Sort.swapElements(values, begin * elementSize, (begin + remaining - 1) * elementSize, elementSize);
+            Sort.siftDown(values, begin, 0, remaining - 1, elementSize, compare);
+        }
+    }
+
+    /**
+     * Sorts count elements in place using heapsort.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    bool heapSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        Sort.heapSortRange(values, 0, count, elementSize, compare);
+        return true;
+    }
+
+    /**
+     * Partitions [begin, end) using median-of-three pivot selection.
+     *
+     * @param values      target byte slice
+     * @param begin       inclusive start element index
+     * @param end         exclusive end element index
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return final pivot element index
+     */
+    private bytes partitionRange(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        bytes last = end - 1;
+        bytes middle = begin + (last - begin) / 2;
+        if (compare(begin * elementSize, middle * elementSize) > 0) {
+            Sort.swapElements(values, begin * elementSize, middle * elementSize, elementSize);
+        }
+        if (compare(middle * elementSize, last * elementSize) > 0) {
+            Sort.swapElements(values, middle * elementSize, last * elementSize, elementSize);
+        }
+        if (compare(begin * elementSize, middle * elementSize) > 0) {
+            Sort.swapElements(values, begin * elementSize, middle * elementSize, elementSize);
+        }
+        Sort.swapElements(values, middle * elementSize, last * elementSize, elementSize);
+
+        bytes boundary = begin;
+        bytes lastOff = last * elementSize;
+        for (bytes candidate = begin; candidate < last; candidate++) {
+            bytes candOff = candidate * elementSize;
+            if (compare(candOff, lastOff) < 0) {
+                Sort.swapElements(values, boundary * elementSize, candOff, elementSize);
+                boundary++;
+            }
+        }
+        Sort.swapElements(values, boundary * elementSize, lastOff, elementSize);
+        return boundary;
+    }
+
+    /**
+     * Sorts [begin, end) in place using introspective quicksort.
+     *
+     * @param values      target byte slice
+     * @param begin       inclusive start element index
+     * @param end         exclusive end element index
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @param depthLimit  remaining recursion depth before heapsort fallback
+     */
+    private fn quickSortRange(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare, bytes depthLimit) {
+        while (end - begin > 16) {
+            if (depthLimit == 0) {
+                Sort.heapSortRange(values, begin, end, elementSize, compare);
+                return;
+            }
+            depthLimit--;
+            bytes pivot = Sort.partitionRange(values, begin, end, elementSize, compare);
+            bytes leftCount = pivot - begin;
+            bytes rightBegin = pivot + 1;
+            bytes rightCount = end - rightBegin;
+            if (leftCount < rightCount) {
+                Sort.quickSortRange(values, begin, pivot, elementSize, compare, depthLimit);
+                begin = rightBegin;
+            } else {
+                Sort.quickSortRange(values, rightBegin, end, elementSize, compare, depthLimit);
+                end = pivot;
+            }
+        }
+        Sort.insertionSortRange(values, begin, end, elementSize, compare);
+    }
+
+    /**
+     * Sorts count elements in place using introspective quicksort.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    bool quickSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        bytes depthLimit = 0;
+        bytes remaining = count;
+        while (remaining > 1) {
+            depthLimit += 2;
+            remaining = remaining >> 1;
+        }
+        Sort.quickSortRange(values, 0, count, elementSize, compare, depthLimit);
+        return true;
+    }
+
+    /**
+     * Sorts count elements stably using bottom-up merge sort and caller scratch space.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @param scratch     caller-owned scratch byte slice of at least count * elementSize bytes
+     * @return true on valid input, false otherwise
+     */
+    bool mergeSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare, u8[] scratch) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        if (count <= 1) {
+            return true;
+        }
+        if (scratch.len / elementSize < count) {
+            return false;
+        }
+        bytes[] order = bytes[count];
+        bytes[] orderScratch = bytes[count];
+        for (bytes i = 0; i < count; i++) {
+            order[i] = i;
+        }
+        bytes[] source = order;
+        bytes[] destination = orderScratch;
+        for (bytes run = 1; run < count;) {
+            bytes left = 0;
+            while (left < count) {
+                bytes remLeft = count - left;
+                bytes middle = left + (run < remLeft ? run : remLeft);
+                bytes remMid = count - middle;
+                bytes right = middle + (run < remMid ? run : remMid);
+                bytes a = left;
+                bytes b = middle;
+                bytes out = left;
+                while (a < middle && b < right) {
+                    if (compare(source[a] * elementSize, source[b] * elementSize) <= 0) {
+                        destination[out] = source[a];
+                        out++;
+                        a++;
+                    } else {
+                        destination[out] = source[b];
+                        out++;
+                        b++;
+                    }
+                }
+                while (a < middle) {
+                    destination[out] = source[a];
+                    out++;
+                    a++;
+                }
+                while (b < right) {
+                    destination[out] = source[b];
+                    out++;
+                    b++;
+                }
+                left = right;
+            }
+            bytes[] swap = source;
+            source = destination;
+            destination = swap;
+            run = run > count / 2 ? count : run * 2;
+        }
+        for (bytes i = 0; i < count; i++) {
+            Sort.copyElement(scratch, i * elementSize, values, source[i] * elementSize, elementSize);
+        }
+        bytes byteCount = count * elementSize;
+        for (bytes i = 0; i < byteCount; i++) {
+            values[i] = scratch[i];
+        }
+        deconstruct(order);
+        deconstruct(orderScratch);
+        return true;
+    }
+
+    /**
+     * Partitions count i32 elements into [0, boundary) < pivot and [boundary, count) >= pivot.
+     *
+     * @param values target i32 slice
+     * @param count  number of elements to partition
+     * @param pivot  pivot value
+     * @return boundary index (0 if empty or invalid)
+     */
+    bytes partitionInt32(i32[] values, bytes count, i32 pivot) {
+        if (count == 0 || values.len < count) {
+            return 0;
+        }
+        bytes boundary = 0;
+        for (bytes i = 0; i < count; i++) {
+            if (values[i] < pivot) {
+                i32 val = values[boundary];
+                values[boundary] = values[i];
+                values[i] = val;
+                boundary++;
+            }
+        }
+        return boundary;
+    }
+
+    /**
+     * Stably sorts count u32 values in ascending order using LSD radix sort.
+     *
+     * @param values target u32 slice
+     * @param count  number of elements to sort
+     * @return true on success, false if count exceeds slice length
+     */
+    bool radixSortUint32(u32[] values, bytes count) {
+        if (count <= 1) {
+            return values.len >= count;
+        }
+        if (values.len < count) {
+            return false;
+        }
+        u32[] temporary = u32[count];
+        bytes[] bucketCounts = bytes[256];
+        bytes[] bucketOffsets = bytes[256];
+        u32[] source = values;
+        u32[] destination = temporary;
+        bool sourceIsValues = true;
+        for (u32 pass = 0; pass < 4; pass++) {
+            for (bytes b = 0; b < 256; b++) {
+                bucketCounts[b] = 0;
+            }
+            u32 shift = pass * 8;
+            for (bytes i = 0; i < count; i++) {
+                bytes bucket = (bytes) ((source[i] >> shift) & 0xFF);
+                bucketCounts[bucket]++;
+            }
+            bytes offset = 0;
+            for (bytes b = 0; b < 256; b++) {
+                bucketOffsets[b] = offset;
+                offset += bucketCounts[b];
+            }
+            for (bytes i = 0; i < count; i++) {
+                u32 key = source[i];
+                bytes bucket = (bytes) ((key >> shift) & 0xFF);
+                bytes target = bucketOffsets[bucket];
+                bucketOffsets[bucket] = target + 1;
+                destination[target] = key;
+            }
+            u32[] swap = source;
+            source = destination;
+            destination = swap;
+            sourceIsValues = !sourceIsValues;
+        }
+        if (!sourceIsValues) {
+            for (bytes i = 0; i < count; i++) {
+                values[i] = source[i];
+            }
+        }
+        deconstruct(temporary);
+        deconstruct(bucketCounts);
+        deconstruct(bucketOffsets);
+        return true;
+    }
+
+    /**
+     * Stably sorts count u64 values in ascending order using LSD radix sort.
+     *
+     * @param values target u64 slice
+     * @param count  number of elements to sort
+     * @return true on success, false if count exceeds slice length
+     */
+    bool radixSortUint64(u64[] values, bytes count) {
+        if (count <= 1) {
+            return values.len >= count;
+        }
+        if (values.len < count) {
+            return false;
+        }
+        u64[] temporary = u64[count];
+        bytes[] bucketCounts = bytes[256];
+        bytes[] bucketOffsets = bytes[256];
+        u64[] source = values;
+        u64[] destination = temporary;
+        bool sourceIsValues = true;
+        for (u32 pass = 0; pass < 8; pass++) {
+            for (bytes b = 0; b < 256; b++) {
+                bucketCounts[b] = 0;
+            }
+            u32 shift = pass * 8;
+            for (bytes i = 0; i < count; i++) {
+                bytes bucket = (bytes) ((source[i] >> shift) & (u64) 0xFF);
+                bucketCounts[bucket]++;
+            }
+            bytes offset = 0;
+            for (bytes b = 0; b < 256; b++) {
+                bucketOffsets[b] = offset;
+                offset += bucketCounts[b];
+            }
+            for (bytes i = 0; i < count; i++) {
+                u64 key = source[i];
+                bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                bytes target = bucketOffsets[bucket];
+                bucketOffsets[bucket] = target + 1;
+                destination[target] = key;
+            }
+            u64[] swap = source;
+            source = destination;
+            destination = swap;
+            sourceIsValues = !sourceIsValues;
+        }
+        if (!sourceIsValues) {
+            for (bytes i = 0; i < count; i++) {
+                values[i] = source[i];
+            }
+        }
+        deconstruct(temporary);
+        deconstruct(bucketCounts);
+        deconstruct(bucketOffsets);
+        return true;
+    }
+
+    /**
+     * Stably sorts count (u64 key, any value) pairs in ascending key order using LSD radix sort.
+     *
+     * @param keys   key slice
+     * @param values parallel value slice
+     * @param count  number of pairs to sort
+     * @return true on success, false if count exceeds either slice length
+     */
+    bool radixSortPairsUint64(u64[] keys, any[] values, bytes count) {
+        if (count <= 1) {
+            return keys.len >= count && values.len >= count;
+        }
+        if (keys.len < count || values.len < count) {
+            return false;
+        }
+        u64[] temporaryKeys = u64[count];
+        any[] temporaryValues = any[count];
+        bytes[] bucketCounts = bytes[256];
+        bytes[] bucketOffsets = bytes[256];
+        u64[] sourceKeys = keys;
+        u64[] destinationKeys = temporaryKeys;
+        any[] sourceValues = values;
+        any[] destinationValues = temporaryValues;
+        bool sourceIsInput = true;
+        for (u32 pass = 0; pass < 8; pass++) {
+            for (bytes b = 0; b < 256; b++) {
+                bucketCounts[b] = 0;
+            }
+            u32 shift = pass * 8;
+            for (bytes i = 0; i < count; i++) {
+                bytes bucket = (bytes) ((sourceKeys[i] >> shift) & (u64) 0xFF);
+                bucketCounts[bucket]++;
+            }
+            bytes offset = 0;
+            for (bytes b = 0; b < 256; b++) {
+                bucketOffsets[b] = offset;
+                offset += bucketCounts[b];
+            }
+            for (bytes i = 0; i < count; i++) {
+                u64 key = sourceKeys[i];
+                bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                bytes target = bucketOffsets[bucket];
+                bucketOffsets[bucket] = target + 1;
+                destinationKeys[target] = key;
+                destinationValues[target] = sourceValues[i];
+            }
+            u64[] keySwap = sourceKeys;
+            sourceKeys = destinationKeys;
+            destinationKeys = keySwap;
+            any[] valueSwap = sourceValues;
+            sourceValues = destinationValues;
+            destinationValues = valueSwap;
+            sourceIsInput = !sourceIsInput;
+        }
+        if (!sourceIsInput) {
+            for (bytes i = 0; i < count; i++) {
+                keys[i] = sourceKeys[i];
+                values[i] = sourceValues[i];
+            }
+        }
+        deconstruct(temporaryKeys);
+        deconstruct(temporaryValues);
+        deconstruct(bucketCounts);
+        deconstruct(bucketOffsets);
+        return true;
+    }
+}

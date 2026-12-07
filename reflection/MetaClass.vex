@@ -1,0 +1,321 @@
+#package core.reflection
+
+#import core.lang.Str
+#import core.oop.VexspokeType
+#import core.reflection.MetaMethod
+#import core.reflection.MetaStruct
+
+/**
+ * Top-level reflection descriptor combining a MetaStruct layout, constructor, and methods.
+ *
+ * Represents a runtime class definition with a name, an optional factory
+ * constructor callback, a borrowed MetaStruct field layout, and a growable
+ * list of MetaMethod descriptors.
+ *
+ * @field name           class identifier
+ * @field ctor           optional constructor callback
+ * @field layout         borrowed MetaStruct field layout
+ * @field hasLayout      true if a MetaStruct layout is attached
+ * @field methods        growable slice of MetaMethod descriptors
+ * @field methodCount    number of registered methods
+ * @field methodCapacity allocated method slot capacity
+ */
+final class MetaClass {
+    final u32 METHOD_NONE = (u32) 0xFFFFFFFF;
+    final u32 SEED_CAPACITY = (u32) 8;
+
+    struct {
+        string name,
+        any fn(any) ctor,
+        MetaStruct layout,
+        bool hasLayout,
+        MetaMethod[] methods,
+        u32 methodCount,
+        u32 methodCapacity
+    }
+
+    /**
+     * Constructs an empty unnamed MetaClass.
+     */
+    construct() {
+        self.name = "";
+        self.ctor = null;
+        self.layout = MetaStruct();
+        self.hasLayout = false;
+        self.methods = MetaMethod[0];
+        self.methodCount = (u32) 0;
+        self.methodCapacity = (u32) 0;
+    }
+
+    /**
+     * Constructs a MetaClass with the given name.
+     *
+     * @param name class identifier
+     */
+    construct(string name) {
+        self.name = name;
+        self.ctor = null;
+        self.layout = MetaStruct();
+        self.hasLayout = false;
+        self.methods = MetaMethod[0];
+        self.methodCount = (u32) 0;
+        self.methodCapacity = (u32) 0;
+    }
+
+    /**
+     * Constructs a MetaClass with a name and MetaStruct field layout.
+     *
+     * @param name   class identifier
+     * @param layout borrowed MetaStruct field layout
+     */
+    construct(string name, MetaStruct layout) {
+        self.name = name;
+        self.ctor = null;
+        self.layout = layout;
+        self.hasLayout = true;
+        self.methods = MetaMethod[0];
+        self.methodCount = (u32) 0;
+        self.methodCapacity = (u32) 0;
+    }
+
+    /**
+     * Constructs a MetaClass with a name, MetaStruct layout, and constructor callback.
+     *
+     * @param name   class identifier
+     * @param layout borrowed MetaStruct field layout
+     * @param ctor   factory constructor callback
+     */
+    construct(string name, MetaStruct layout, any fn(any) ctor) {
+        self.name = name;
+        self.ctor = ctor;
+        self.layout = layout;
+        self.hasLayout = true;
+        self.methods = MetaMethod[0];
+        self.methodCount = (u32) 0;
+        self.methodCapacity = (u32) 0;
+    }
+
+    /**
+     * Releases the backing MetaMethod slice and resets counts to zero.
+     *
+     * @param self MetaClass instance
+     */
+    fn close(self) {
+        if (self.methods.len > 0) {
+            deconstruct(self.methods);
+            self.methods = MetaMethod[0];
+        }
+        self.methodCount = (u32) 0;
+        self.methodCapacity = (u32) 0;
+    }
+
+    /**
+     * Returns the 64-bit reflection type identifier for MetaClass.
+     *
+     * @param self MetaClass instance
+     * @return encoded 64-bit type id
+     */
+    u64 kind(self) {
+        return VexspokeType.make((u8) 0x02, VexspokeType.ID_REFLECT_CLASS, false);
+    }
+
+    /**
+     * Returns true if typeId matches MetaClass's type identifier.
+     *
+     * @param self   MetaClass instance
+     * @param typeId candidate 64-bit type id
+     * @return true if typeId matches
+     */
+    bool check(self, u64 typeId) {
+        return MetaClass.kind(self) == typeId;
+    }
+
+    /**
+     * Invokes the class constructor callback with arg, or returns null if unbound.
+     *
+     * @param self MetaClass instance
+     * @param arg  constructor argument handle
+     * @return newly constructed instance handle, or null
+     */
+    any newInstance(self, any arg) {
+        if (self.ctor == null) {
+            return (any) 0;
+        }
+        return self.ctor(arg);
+    }
+
+    /**
+     * Returns the attached MetaStruct field layout.
+     *
+     * @param self MetaClass instance
+     * @return MetaStruct layout
+     */
+    MetaStruct getLayout(self) {
+        return self.layout;
+    }
+
+    /**
+     * Returns true if a MetaStruct layout has been attached.
+     *
+     * @param self MetaClass instance
+     * @return true if layout is attached
+     */
+    bool hasLayout(self) {
+        return self.hasLayout;
+    }
+
+    /**
+     * Attaches or replaces the MetaStruct field layout.
+     *
+     * @param self   MetaClass instance
+     * @param layout MetaStruct layout
+     */
+    fn setLayout(self, MetaStruct layout) {
+        self.layout = layout;
+        self.hasLayout = true;
+    }
+
+    /**
+     * Sets the factory constructor callback.
+     *
+     * @param self MetaClass instance
+     * @param ctor constructor callback
+     */
+    fn setConstruct(self, any fn(any) ctor) {
+        self.ctor = ctor;
+    }
+
+    /**
+     * Returns true if a constructor callback is bound.
+     *
+     * @param self MetaClass instance
+     * @return true if constructor is non-null
+     */
+    bool hasConstruct(self) {
+        return self.ctor != null;
+    }
+
+    /**
+     * Appends a MetaMethod descriptor to this class and returns its index.
+     *
+     * @param self   MetaClass instance
+     * @param method MetaMethod descriptor
+     * @return new method index, or MetaClass.METHOD_NONE on failure
+     */
+    u32 addMethod(self, MetaMethod method) {
+        if (self.methodCount >= self.methodCapacity) {
+            u32 next = (self.methodCapacity > (u32) 0) ? (self.methodCapacity * (u32) 2) : MetaClass.SEED_CAPACITY;
+            MetaMethod[] grown = MetaMethod[(bytes) next];
+            for (u32 i = 0; i < self.methodCount; i++) {
+                grown[(bytes) i] = self.methods[(bytes) i];
+            }
+            if (self.methods.len > 0) {
+                deconstruct(self.methods);
+            }
+            self.methods = grown;
+            self.methodCapacity = next;
+        }
+        u32 index = self.methodCount;
+        self.methods[(bytes) index] = method;
+        self.methodCount = self.methodCount + (u32) 1;
+        return index;
+    }
+
+    /**
+     * Returns the MetaMethod at index, or an empty MetaMethod if out of range.
+     *
+     * @param self  MetaClass instance
+     * @param index method index
+     * @return MetaMethod at index
+     */
+    MetaMethod getMethod(self, u32 index) {
+        if (index >= self.methodCount) {
+            return MetaMethod();
+        }
+        return self.methods[(bytes) index];
+    }
+
+    /**
+     * Returns the number of registered methods.
+     *
+     * @param self MetaClass instance
+     * @return method count
+     */
+    u32 methodCount(self) {
+        return self.methodCount;
+    }
+
+    /**
+     * Visits every method in order, passing (method, index, userdata) to visitor.
+     *
+     * @param self     MetaClass instance
+     * @param visitor  visitor callback
+     * @param userdata opaque context pointer
+     */
+    fn forEachMethod(self, fn(MetaMethod, u32, any) visitor, any userdata) {
+        if (visitor == null) {
+            return;
+        }
+        for (u32 i = 0; i < self.methodCount; i++) {
+            visitor(self.methods[(bytes) i], i, userdata);
+        }
+    }
+
+    /**
+     * Sets the class name.
+     *
+     * @param self MetaClass instance
+     * @param name new class identifier
+     * @return true if set
+     */
+    bool setName(self, string name) {
+        self.name = name;
+        return true;
+    }
+
+    /**
+     * Returns the class name.
+     *
+     * @param self MetaClass instance
+     * @return class identifier
+     */
+    string getName(self) {
+        return self.name;
+    }
+
+    /**
+     * Writes a concise string representation into dest.
+     *
+     * @param self MetaClass instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toString(self, Str dest) {
+        Str.put(dest, "MetaClass(");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ", methods=");
+        Str.putU64(dest, (u64) self.methodCount);
+        Str.put(dest, ")");
+        return !dest.truncated;
+    }
+
+    /**
+     * Writes a by-name field dump into dest.
+     *
+     * @param self MetaClass instance
+     * @param dest bounded Str builder
+     * @return true if output fit without truncation
+     */
+    bool toStringStruct(self, Str dest) {
+        Str.put(dest, "MetaClass { name=");
+        Str.putQuoted(dest, self.name);
+        Str.put(dest, ", hasLayout=");
+        Str.put(dest, self.hasLayout ? "true" : "false");
+        Str.put(dest, ", methodCount=");
+        Str.putU64(dest, (u64) self.methodCount);
+        Str.put(dest, ", construct=");
+        Str.put(dest, (self.ctor != null) ? "set" : "null");
+        Str.put(dest, " }");
+        return !dest.truncated;
+    }
+}

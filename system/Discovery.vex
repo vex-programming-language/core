@@ -1,0 +1,40 @@
+#package core.system
+
+/**
+ * Native hardware, GPU, and display discovery bootstrapper.
+ *
+ * Triggers one-time native platform discovery (sysctl, CoreGraphics,
+ * AppKit, Metal, IOKit) via the system_mac shim and supports explicit
+ * re-discovery via refresh().
+ */
+final class Discovery {
+    extern "shim/system_mac.h" {
+        fn vex_sys_disc_bootstrap();
+        fn vex_sys_disc_refresh();
+        bool vex_sys_disc_is_bootstrapped();
+    }
+
+    /**
+     * Runs one-time native hardware, GPU, and display discovery.
+     * Safe to call repeatedly; subsequent calls are no-ops.
+     */
+    fn bootstrap() {
+        vex_sys_disc_bootstrap();
+    }
+
+    /**
+     * Forces re-discovery of hardware, GPU, and display state.
+     */
+    fn refresh() {
+        vex_sys_disc_refresh();
+    }
+
+    /**
+     * Reports whether native discovery has completed at least once.
+     *
+     * @return true after bootstrap() has run
+     */
+    bool isBootstrapped() {
+        return vex_sys_disc_is_bootstrapped();
+    }
+}

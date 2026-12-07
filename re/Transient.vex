@@ -1,0 +1,27 @@
+#package core.re
+
+/**
+ * Thread-local transient scratch arena controls.
+ */
+final class Transient {
+    extern "vex_os_shim.h" {
+        u64 vex_os_temp_mark();
+        fn vex_os_temp_reset();
+    }
+
+    /**
+     * Captures a scratch watermark mark for the current thread.
+     *
+     * @return opaque watermark offset
+     */
+    u64 mark() {
+        return vex_os_temp_mark();
+    }
+
+    /**
+     * Resets the thread-local scratch arena back to empty, releasing extra chunks.
+     */
+    fn reset() {
+        vex_os_temp_reset();
+    }
+}

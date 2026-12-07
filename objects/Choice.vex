@@ -1,0 +1,78 @@
+#package core.objects
+
+
+/**
+ * Immutable deterministic choice and branch dispatcher.
+ *
+ * Holds a fixed array of option object payloads and a deterministic branch
+ * dispatcher callback invoked by option index.
+ *
+ * @field objectPtrs array of option object payload values
+ * @field dispatcher branch callback invoked with (index, objectPtr, userdata)
+ * @field count      number of live options
+ */
+class Choice {
+    struct {
+        u64[] objectPtrs,
+        fn(bytes, u64, any) dispatcher,
+        bytes count
+    }
+
+    /**
+     * Constructs a Choice with count option payloads and a branch dispatcher.
+     *
+     * @param objectPtrs array of option object payloads
+     * @param dispatcher callback invoked when an option is triggered
+     * @param count      number of options
+     */
+    construct(u64[] objectPtrs, fn(bytes, u64, any) dispatcher, bytes count) {
+        bytes n = (objectPtrs.len < count) ? objectPtrs.len : count;
+        u64[] copy = u64[n];
+        for (bytes i = 0; i < n; i++) {
+            copy[i] = objectPtrs[i];
+        }
+        self.objectPtrs = copy;
+        self.dispatcher = dispatcher;
+        self.count = n;
+    }
+
+    /**
+     * Returns the number of options in this Choice.
+     *
+     * @param self choice instance
+     * @return option count
+     */
+    bytes length(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns the object payload at index, or 0 if out of bounds.
+     *
+     * @param self  choice instance
+     * @param index zero-based option index
+     * @return option object payload or 0
+     */
+    u64 getObject(self, bytes index) {
+        if (index >= self.count) {
+            return (u64) 0;
+        }
+        return self.objectPtrs[index];
+    }
+
+    /**
+     * Invokes the dispatcher callback for the option at index with its payload and userdata.
+     *
+     * @param self     choice instance
+     * @param index    zero-based option index
+     * @param userdata caller context passed to the dispatcher
+     */
+    fn trigger(self, bytes index, any userdata) {
+        if (index >= self.count) {
+            return;
+        }
+        if (self.dispatcher != null) {
+            self.dispatcher(index, self.objectPtrs[index], userdata);
+        }
+    }
+}

@@ -1,0 +1,374 @@
+#package core.io
+
+#import core.re.File
+#import core.re.Platform
+#import core.re.StringBuilder
+
+/**
+ * Per-user engine home directory layout policy above core.re.File.
+ *
+ * Resolves the host user-data root using platform-specific precedence
+ * ($VEX_HOME override first, then macOS Application Support, Windows
+ * LOCALAPPDATA/USERPROFILE, XDG_DATA_HOME, and $HOME/.local/share/vexgraph),
+ * derives projects, logs, fonts, placeholder, and cache subpaths, and
+ * idempotently creates the directory tree and cache dictionary.ini index.
+ *
+ * @field ensured true once ensure(self) has created the standard layout
+ */
+final class VexHome {
+    extern "stdlib.h" {
+        string getenv(string name);
+    }
+
+    extern "sys/stat.h" {
+        i32 mkdir(string path, u32 mode);
+    }
+
+    extern "time.h" {
+        i64 time(u64 ptr);
+    }
+
+    struct {
+        bool ensured
+    }
+
+    /**
+     * Constructs a VexHome layout manager.
+     */
+    construct() {
+        self.ensured = false;
+    }
+
+    /**
+     * Resolves the Windows per-user vexgraph directory from LOCALAPPDATA,
+     * USERPROFILE, or the home fallback.
+     *
+     * @param home fallback user home directory
+     * @return resolved Windows base directory path
+     */
+    private string resolveWindowsBase(string home) {
+        StringBuilder sb = StringBuilder(128);
+        string localAppData = getenv("LOCALAPPDATA");
+        if (localAppData != null && localAppData.len > 0) {
+            StringBuilder.append(sb, localAppData);
+            StringBuilder.append(sb, "\\vexgraph");
+            return StringBuilder.toString(sb);
+        }
+        string userProfile = getenv("USERPROFILE");
+        if (userProfile != null && userProfile.len > 0) {
+            StringBuilder.append(sb, userProfile);
+            StringBuilder.append(sb, "\\vexgraph");
+            return StringBuilder.toString(sb);
+        }
+        StringBuilder.append(sb, home);
+        StringBuilder.append(sb, "/vex");
+        return StringBuilder.toString(sb);
+    }
+
+    /**
+     * Resolves the per-user home root using platform-specific precedence.
+     *
+     * @return resolved root directory path
+     */
+    private string resolveBase() {
+        string vexHome = getenv("VEX_HOME");
+        if (vexHome != null && vexHome.len > 0) {
+            return vexHome;
+        }
+
+        string home = getenv("HOME");
+        if (home == null || home.len == 0) {
+            home = ".";
+        }
+
+        StringBuilder sb = StringBuilder(128);
+        switch (Platform.current()) {
+            case Platform.Target.appleSilicon: {
+                StringBuilder.append(sb, home);
+                StringBuilder.append(sb, "/Library/Application Support/vexgraph");
+                return StringBuilder.toString(sb);
+            }
+            case Platform.Target.appleX86_64: {
+                StringBuilder.append(sb, home);
+                StringBuilder.append(sb, "/Library/Application Support/vexgraph");
+                return StringBuilder.toString(sb);
+            }
+            case Platform.Target.windowsX86_64: {
+                return VexHome.resolveWindowsBase(home);
+            }
+            case Platform.Target.windowsArm64: {
+                return VexHome.resolveWindowsBase(home);
+            }
+            default: {
+                string xdgDataHome = getenv("XDG_DATA_HOME");
+                if (xdgDataHome != null && xdgDataHome.len > 0) {
+                    StringBuilder.append(sb, xdgDataHome);
+                    StringBuilder.append(sb, "/vexgraph");
+                    return StringBuilder.toString(sb);
+                }
+                StringBuilder.append(sb, home);
+                StringBuilder.append(sb, "/.local/share/vexgraph");
+                return StringBuilder.toString(sb);
+            }
+        }
+    }
+
+    /**
+     * Resolves the home root and appends a non-empty relative subdirectory name.
+     *
+     * @param sub relative subdirectory name (may be empty)
+     * @return joined path string
+     */
+    private string buildPath(string sub) {
+        string base = VexHome.resolveBase();
+        if (sub == null || sub.len == 0) {
+            return base;
+        }
+        StringBuilder sb = StringBuilder(base.len + sub.len + 2);
+        StringBuilder.append(sb, base);
+        StringBuilder.appendChar(sb, (utf8) '/');
+        StringBuilder.append(sb, sub);
+        return StringBuilder.toString(sb);
+    }
+
+    /**
+     * Resolves the cache root and appends an optional subsystem component.
+     *
+     * @param subsystem optional cache subsystem name (may be null or empty)
+     * @return cache directory path
+     */
+    private string buildCachePath(string subsystem) {
+        string base = VexHome.resolveBase();
+        StringBuilder sb = StringBuilder(base.len + 32);
+        StringBuilder.append(sb, base);
+        StringBuilder.append(sb, "/cache");
+        if (subsystem != null && subsystem.len > 0) {
+            StringBuilder.appendChar(sb, (utf8) '/');
+            StringBuilder.append(sb, subsystem);
+        }
+        return StringBuilder.toString(sb);
+    }
+
+    /**
+     * Creates a directory and any missing parent directories idempotently.
+     *
+     * @param path directory path to create
+     * @return true if the directory exists or was created
+     */
+    private bool mkdirs(string path) {
+        if (path == null || path.len == 0) {
+            return false;
+        }
+        if (File.exists(path)) {
+            return true;
+        }
+        StringBuilder sb = StringBuilder(path.len + 1);
+        for (bytes i = 0; i < path.len; i++) {
+            utf8 ch = path[i];
+            if (i > 0 && (ch == (utf8) '/' || ch == (utf8) '\\')) {
+                string prefix = StringBuilder.toString(sb);
+                if (!File.exists(prefix)) {
+                    mkdir(prefix, 0x1ED);
+                }
+            }
+            StringBuilder.appendChar(sb, ch);
+        }
+        string full = StringBuilder.toString(sb);
+        if (!File.exists(full)) {
+            mkdir(full, 0x1ED);
+        }
+        return File.exists(full);
+    }
+
+    /**
+     * Formats the current UTC date as YYYY-MM-DD using civil-from-days arithmetic.
+     *
+     * @return formatted date string
+     */
+    private string currentDate() {
+        i64 now = time(0);
+        i64 days = (now / 86400) + 719468;
+        i64 era = (days >= 0 ? days : days - 146096) / 146097;
+        u64 doe = (u64) (days - era * 146097);
+        u64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        i64 y = (i64) yoe + era * 400;
+        u64 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        u64 mp = (5 * doy + 2) / 153;
+        u64 d = doy - (153 * mp + 2) / 5 + 1;
+        u64 m = (mp < 10) ? (mp + 3) : (mp - 9);
+        if (m <= 2) {
+            y = y + 1;
+        }
+
+        StringBuilder sb = StringBuilder(12);
+        StringBuilder.appendI64(sb, y);
+        StringBuilder.appendChar(sb, (utf8) '-');
+        if (m < 10) {
+            StringBuilder.appendChar(sb, (utf8) '0');
+        }
+        StringBuilder.appendU64(sb, m);
+        StringBuilder.appendChar(sb, (utf8) '-');
+        if (d < 10) {
+            StringBuilder.appendChar(sb, (utf8) '0');
+        }
+        StringBuilder.appendU64(sb, d);
+        return StringBuilder.toString(sb);
+    }
+
+    /**
+     * Returns the resolved per-user engine home directory path.
+     *
+     * @return resolved root directory path
+     */
+    string root() {
+        return VexHome.buildPath("");
+    }
+
+    /**
+     * Returns the projects directory path under the engine home root.
+     *
+     * @return projects directory path
+     */
+    string projects() {
+        return VexHome.buildPath("projects");
+    }
+
+    /**
+     * Returns the logs directory path under the engine home root.
+     *
+     * @return logs directory path
+     */
+    string logs() {
+        return VexHome.buildPath("logs");
+    }
+
+    /**
+     * Returns the fonts directory path under the engine home root.
+     *
+     * @return fonts directory path
+     */
+    string fonts() {
+        return VexHome.buildPath("fonts");
+    }
+
+    /**
+     * Returns the placeholder-assets directory path under the engine home root.
+     *
+     * @return placeholder directory path
+     */
+    string placeholder() {
+        return VexHome.buildPath("placeholder");
+    }
+
+    /**
+     * Returns the cache directory path for a subsystem, or the shared cache root.
+     *
+     * @param subsystem optional cache subsystem name (may be null or empty)
+     * @return cache directory path
+     */
+    string cache(string subsystem) {
+        return VexHome.buildCachePath(subsystem);
+    }
+
+    /**
+     * Returns the subsystem cache's dictionary.ini index file path.
+     *
+     * @param subsystem optional cache subsystem name (may be null or empty)
+     * @return path to dictionary.ini
+     */
+    string cacheIndex(string subsystem) {
+        string cacheDir = VexHome.cache(subsystem);
+        StringBuilder sb = StringBuilder(cacheDir.len + 16);
+        StringBuilder.append(sb, cacheDir);
+        StringBuilder.append(sb, "/dictionary.ini");
+        return StringBuilder.toString(sb);
+    }
+
+    /**
+     * Ensures the subsystem cache directory exists and creates dictionary.ini if absent.
+     *
+     * @param subsystem optional cache subsystem name (may be null or empty)
+     * @return true if directory and index exist or were created successfully
+     */
+    bool cacheEnsure(string subsystem) {
+        string cacheDir = VexHome.cache(subsystem);
+        if (!VexHome.mkdirs(cacheDir)) {
+            return false;
+        }
+        string indexPath = VexHome.cacheIndex(subsystem);
+        if (File.exists(indexPath)) {
+            return true;
+        }
+
+        File f = File(indexPath, File.OpenMode.writeTruncate);
+        if (!File.isOpen(f)) {
+            return false;
+        }
+
+        string sub = (subsystem != null) ? subsystem : "";
+        string dateStr = VexHome.currentDate();
+        StringBuilder sb = StringBuilder(160);
+        StringBuilder.append(sb, "# vexgraph cache index, created by VexHome.cacheEnsure\n");
+        StringBuilder.append(sb, "[cache]\n");
+        StringBuilder.append(sb, "subsystem = ");
+        StringBuilder.append(sb, sub);
+        StringBuilder.appendChar(sb, (utf8) '\n');
+        StringBuilder.append(sb, "created = ");
+        StringBuilder.append(sb, dateStr);
+        StringBuilder.appendChar(sb, (utf8) '\n');
+        StringBuilder.append(sb, "version = 1\n");
+
+        string content = StringBuilder.toString(sb);
+        i64 written = File.writeString(f, content);
+        bool ok = (written == (i64) content.len);
+        deconstruct(f);
+        return ok;
+    }
+
+    /**
+     * Idempotently creates the root and standard projects, logs, fonts, placeholder, and cache directories.
+     *
+     * @param self VexHome instance
+     * @return true if all directories exist or were created successfully
+     */
+    bool ensure(self) {
+        if (self.ensured) {
+            return true;
+        }
+        if (!VexHome.mkdirs(VexHome.root())) {
+            return false;
+        }
+        if (!VexHome.mkdirs(VexHome.projects())) {
+            return false;
+        }
+        if (!VexHome.mkdirs(VexHome.logs())) {
+            return false;
+        }
+        if (!VexHome.mkdirs(VexHome.fonts())) {
+            return false;
+        }
+        if (!VexHome.mkdirs(VexHome.placeholder())) {
+            return false;
+        }
+        if (!VexHome.mkdirs(VexHome.cache(""))) {
+            return false;
+        }
+        self.ensured = true;
+        return true;
+    }
+
+    /**
+     * Ensures the home layout and returns the default engine.bin log path.
+     *
+     * @param self VexHome instance
+     * @return path to engine.bin in the logs directory
+     */
+    string defaultLogPath(self) {
+        VexHome.ensure(self);
+        string logsDir = VexHome.logs();
+        StringBuilder sb = StringBuilder(logsDir.len + 16);
+        StringBuilder.append(sb, logsDir);
+        StringBuilder.append(sb, "/engine.bin");
+        return StringBuilder.toString(sb);
+    }
+}

@@ -1,0 +1,470 @@
+#package core.search
+
+#import core.math.StrictMath
+
+/**
+ * Allocation-free recursive-descent mathematical expression evaluator.
+ *
+ * Evaluates strings such as "sin(rad(90)) * atan(34) * pi" into f64 or f32
+ * scalars with full operator precedence (+, -, *, /, %, ^), unary +/-,
+ * constants (pi, e, tau), and scientific/trigonometric functions (sin, cos,
+ * tan, asin, acos, atan, atan2, rad, deg, sqrt, invsqrt, abs, round, floor,
+ * ceil, min, max, clamp, pow, exp, log).
+ *
+ * @field expr     input expression string
+ * @field pos      current byte cursor into expr
+ * @field len      total byte length of expr
+ * @field hasError syntax or domain error latch
+ */
+class Calc {
+    extern "math.h" {
+        f64 fmod(f64 x, f64 y);
+    }
+
+    struct {
+        string expr,
+        bytes pos,
+        bytes len,
+        bool hasError
+    }
+
+    /**
+     * Constructs a parser cursor over an expression string.
+     *
+     * @param expr expression string to parse
+     */
+    construct(string expr) {
+        self.expr = expr;
+        self.pos = 0;
+        if (expr != null) {
+            self.len = expr.len;
+        } else {
+            self.len = 0;
+        }
+        self.hasError = false;
+    }
+
+    /**
+     * Returns true if byte c is ASCII whitespace.
+     *
+     * @param c byte to test
+     * @return true if space, tab, newline, carriage return, vertical tab, or form feed
+     */
+    private bool isSpace(u8 c) {
+        return c == (u8) ' ' || c == (u8) '\t' || c == (u8) '\n' ||
+               c == (u8) '\r' || c == (u8) 11 || c == (u8) 12;
+    }
+
+    /**
+     * Returns true if byte c is an ASCII decimal digit.
+     *
+     * @param c byte to test
+     * @return true if '0'..'9'
+     */
+    private bool isDigit(u8 c) {
+        return c >= (u8) '0' && c <= (u8) '9';
+    }
+
+    /**
+     * Returns true if byte c is an ASCII alphabetic letter.
+     *
+     * @param c byte to test
+     * @return true if 'A'..'Z' or 'a'..'z'
+     */
+    private bool isAlpha(u8 c) {
+        return (c >= (u8) 'A' && c <= (u8) 'Z') || (c >= (u8) 'a' && c <= (u8) 'z');
+    }
+
+    /**
+     * Returns true if byte c is ASCII alphanumeric.
+     *
+     * @param c byte to test
+     * @return true if letter or digit
+     */
+    private bool isAlnum(u8 c) {
+        return Calc.isAlpha(c) || Calc.isDigit(c);
+    }
+
+    /**
+     * Lowercases an ASCII uppercase letter.
+     *
+     * @param c input byte
+     * @return lowercased byte
+     */
+    private u8 toLowerAscii(u8 c) {
+        if (c >= (u8) 'A' && c <= (u8) 'Z') {
+            return c + (u8) 32;
+        }
+        return c;
+    }
+
+    /**
+     * Advances the parser cursor past ASCII whitespace.
+     *
+     * @param self parser cursor
+     */
+    private fn skipWhitespace(self) {
+        while (self.pos < self.len && Calc.isSpace((u8) self.expr[self.pos])) {
+            self.pos = self.pos + 1;
+        }
+    }
+
+    /**
+     * Returns true if expr[start..end] matches lowercase target case-insensitively.
+     *
+     * @param self   parser cursor
+     * @param start  inclusive start offset in expr
+     * @param end    exclusive end offset in expr
+     * @param target lowercase identifier name to compare against
+     * @return true if equal
+     */
+    private bool matchName(self, bytes start, bytes end, string target) {
+        bytes n = end - start;
+        if (n != target.len) {
+            return false;
+        }
+        for (bytes i = 0; i < n; i++) {
+            if (Calc.toLowerAscii((u8) self.expr[start + i]) != (u8) target[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Parses a decimal floating-point literal with optional fraction and exponent.
+     *
+     * @param self parser cursor
+     * @return parsed f64 value, or 0.0 with hasError set on invalid syntax
+     */
+    private f64 parseNumber(self) {
+        f64 val = 0.0;
+        bool hasDigits = false;
+
+        while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
+            val = val * 10.0 + (f64) ((u8) self.expr[self.pos] - (u8) '0');
+            self.pos = self.pos + 1;
+            hasDigits = true;
+        }
+
+        if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) '.') {
+            self.pos = self.pos + 1;
+            f64 scale = 0.1;
+            while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
+                val = val + (f64) ((u8) self.expr[self.pos] - (u8) '0') * scale;
+                scale = scale * 0.1;
+                self.pos = self.pos + 1;
+                hasDigits = true;
+            }
+        }
+
+        if (!hasDigits) {
+            self.hasError = true;
+            return 0.0;
+        }
+
+        if (self.pos < self.len && ((u8) self.expr[self.pos] == (u8) 'e' || (u8) self.expr[self.pos] == (u8) 'E')) {
+            bytes expSave = self.pos;
+            self.pos = self.pos + 1;
+            bool expNeg = false;
+            if (self.pos < self.len && ((u8) self.expr[self.pos] == (u8) '+' || (u8) self.expr[self.pos] == (u8) '-')) {
+                expNeg = (u8) self.expr[self.pos] == (u8) '-';
+                self.pos = self.pos + 1;
+            }
+            i32 expVal = 0;
+            bool expDigits = false;
+            while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
+                if (expVal < 10000) {
+                    expVal = expVal * 10 + (i32) ((u8) self.expr[self.pos] - (u8) '0');
+                }
+                self.pos = self.pos + 1;
+                expDigits = true;
+            }
+            if (!expDigits) {
+                self.pos = expSave;
+            } else {
+                f64 signedExp = (f64) (expNeg ? -expVal : expVal);
+                val = val * StrictMath.powD(10.0, signedExp);
+            }
+        }
+
+        return val;
+    }
+
+    /**
+     * Evaluates a named math function with up to 3 arguments.
+     *
+     * @param self  parser cursor
+     * @param start inclusive start offset of function name
+     * @param end   exclusive end offset of function name
+     * @param arg1  first argument
+     * @param arg2  second argument
+     * @param arg3  third argument
+     * @return computed result, or 0.0 with hasError set if unknown
+     */
+    private f64 evalFunction(self, bytes start, bytes end, f64 arg1, f64 arg2, f64 arg3) {
+        if (Calc.matchName(self, start, end, "sin")) { return StrictMath.sinD(arg1); }
+        if (Calc.matchName(self, start, end, "cos")) { return StrictMath.cosD(arg1); }
+        if (Calc.matchName(self, start, end, "tan")) { return StrictMath.tanD(arg1); }
+        if (Calc.matchName(self, start, end, "asin")) { return StrictMath.asinD(arg1); }
+        if (Calc.matchName(self, start, end, "acos")) { return StrictMath.acosD(arg1); }
+        if (Calc.matchName(self, start, end, "atan")) { return StrictMath.atanD(arg1); }
+        if (Calc.matchName(self, start, end, "atan2")) { return StrictMath.atan2D(arg1, arg2); }
+        if (Calc.matchName(self, start, end, "rad")) { return arg1 * StrictMath.DEG_TO_RAD; }
+        if (Calc.matchName(self, start, end, "deg")) { return arg1 * StrictMath.RAD_TO_DEG; }
+        if (Calc.matchName(self, start, end, "sqrt")) {
+            return arg1 >= 0.0 ? StrictMath.sqrtD(arg1) : 0.0;
+        }
+        if (Calc.matchName(self, start, end, "invsqrt")) {
+            return arg1 > 0.0 ? StrictMath.invSqrtD(arg1) : 0.0;
+        }
+        if (Calc.matchName(self, start, end, "abs")) { return StrictMath.absD(arg1); }
+        if (Calc.matchName(self, start, end, "round")) { return StrictMath.roundD(arg1); }
+        if (Calc.matchName(self, start, end, "floor")) { return StrictMath.floorD(arg1); }
+        if (Calc.matchName(self, start, end, "ceil")) { return StrictMath.ceilD(arg1); }
+        if (Calc.matchName(self, start, end, "min")) {
+            return arg1 < arg2 ? arg1 : arg2;
+        }
+        if (Calc.matchName(self, start, end, "max")) {
+            return arg1 > arg2 ? arg1 : arg2;
+        }
+        if (Calc.matchName(self, start, end, "clamp")) { return StrictMath.clampD(arg1, arg2, arg3); }
+        if (Calc.matchName(self, start, end, "pow")) { return StrictMath.powD(arg1, arg2); }
+        if (Calc.matchName(self, start, end, "exp")) { return StrictMath.expD(arg1); }
+        if (Calc.matchName(self, start, end, "log")) {
+            return arg1 > 0.0 ? StrictMath.logD(arg1) : 0.0;
+        }
+        self.hasError = true;
+        return 0.0;
+    }
+
+    /**
+     * Parses a number, parenthesized expression, constant, or function call.
+     *
+     * @param self parser cursor
+     * @return evaluated primary value
+     */
+    private f64 parsePrimary(self) {
+        Calc.skipWhitespace(self);
+        if (self.pos >= self.len) {
+            self.hasError = true;
+            return 0.0;
+        }
+
+        u8 ch = (u8) self.expr[self.pos];
+        if (ch == (u8) '+') {
+            self.pos = self.pos + 1;
+            return Calc.parsePrimary(self);
+        }
+        if (ch == (u8) '-') {
+            self.pos = self.pos + 1;
+            return -Calc.parsePrimary(self);
+        }
+
+        if (ch == (u8) '(') {
+            self.pos = self.pos + 1;
+            f64 val = Calc.parseExpression(self);
+            Calc.skipWhitespace(self);
+            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ')') {
+                self.pos = self.pos + 1;
+            } else {
+                self.hasError = true;
+            }
+            return val;
+        }
+
+        if (Calc.isDigit(ch) || ch == (u8) '.') {
+            return Calc.parseNumber(self);
+        }
+
+        if (Calc.isAlpha(ch) || ch == (u8) '_') {
+            bytes start = self.pos;
+            while (self.pos < self.len && (Calc.isAlnum((u8) self.expr[self.pos]) || (u8) self.expr[self.pos] == (u8) '_')) {
+                self.pos = self.pos + 1;
+            }
+            bytes end = self.pos;
+            Calc.skipWhitespace(self);
+
+            if (Calc.matchName(self, start, end, "pi")) { return StrictMath.PI; }
+            if (Calc.matchName(self, start, end, "e")) { return StrictMath.E; }
+            if (Calc.matchName(self, start, end, "tau")) { return StrictMath.TAU; }
+
+            if (self.pos >= self.len || (u8) self.expr[self.pos] != (u8) '(') {
+                self.hasError = true;
+                return 0.0;
+            }
+            self.pos = self.pos + 1;
+
+            f64 arg1 = Calc.parseExpression(self);
+            f64 arg2 = 0.0;
+            f64 arg3 = 0.0;
+            Calc.skipWhitespace(self);
+            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ',') {
+                self.pos = self.pos + 1;
+                arg2 = Calc.parseExpression(self);
+                Calc.skipWhitespace(self);
+                if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ',') {
+                    self.pos = self.pos + 1;
+                    arg3 = Calc.parseExpression(self);
+                    Calc.skipWhitespace(self);
+                }
+            }
+            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ')') {
+                self.pos = self.pos + 1;
+            } else {
+                self.hasError = true;
+                return 0.0;
+            }
+
+            return Calc.evalFunction(self, start, end, arg1, arg2, arg3);
+        }
+
+        self.hasError = true;
+        return 0.0;
+    }
+
+    /**
+     * Parses exponentiation with right-associative precedence.
+     *
+     * @param self parser cursor
+     * @return evaluated factor value
+     */
+    private f64 parseFactor(self) {
+        f64 base = Calc.parsePrimary(self);
+        Calc.skipWhitespace(self);
+        while (self.pos < self.len && (u8) self.expr[self.pos] == (u8) '^') {
+            self.pos = self.pos + 1;
+            f64 expVal = Calc.parseFactor(self);
+            base = StrictMath.powD(base, expVal);
+            Calc.skipWhitespace(self);
+        }
+        return base;
+    }
+
+    /**
+     * Parses multiplication, division, and remainder above additive precedence.
+     *
+     * @param self parser cursor
+     * @return evaluated term value
+     */
+    private f64 parseTerm(self) {
+        f64 left = Calc.parseFactor(self);
+        Calc.skipWhitespace(self);
+        while (self.pos < self.len &&
+               ((u8) self.expr[self.pos] == (u8) '*' ||
+                (u8) self.expr[self.pos] == (u8) '/' ||
+                (u8) self.expr[self.pos] == (u8) '%')) {
+            u8 op = (u8) self.expr[self.pos];
+            self.pos = self.pos + 1;
+            f64 right = Calc.parseFactor(self);
+            if (op == (u8) '*') {
+                left = left * right;
+            } else if (op == (u8) '/') {
+                if (right == 0.0) {
+                    self.hasError = true;
+                    return 0.0;
+                }
+                left = left / right;
+            } else {
+                if (right == 0.0) {
+                    self.hasError = true;
+                    return 0.0;
+                }
+                left = fmod(left, right);
+            }
+            Calc.skipWhitespace(self);
+        }
+        return left;
+    }
+
+    /**
+     * Parses left-associative addition and subtraction expressions.
+     *
+     * @param self parser cursor
+     * @return evaluated expression value
+     */
+    private f64 parseExpression(self) {
+        f64 left = Calc.parseTerm(self);
+        Calc.skipWhitespace(self);
+        while (self.pos < self.len &&
+               ((u8) self.expr[self.pos] == (u8) '+' ||
+                (u8) self.expr[self.pos] == (u8) '-')) {
+            u8 op = (u8) self.expr[self.pos];
+            self.pos = self.pos + 1;
+            f64 right = Calc.parseTerm(self);
+            if (op == (u8) '+') {
+                left = left + right;
+            } else {
+                left = left - right;
+            }
+            Calc.skipWhitespace(self);
+        }
+        return left;
+    }
+
+    /**
+     * Evaluates a mathematical expression string into outValue[0].
+     *
+     * Leaves outValue unchanged when expr is null, empty, or contains a
+     * syntax or domain error.
+     *
+     * @param expr     expression string
+     * @param outValue 1-element slice receiving the computed f64 result
+     * @return true on success, false on error
+     */
+    bool eval(string expr, f64[] outValue) {
+        if (expr == null || outValue.len == 0) {
+            return false;
+        }
+        Calc cp = Calc(expr);
+        Calc.skipWhitespace(cp);
+        bool ok = false;
+        if (cp.pos < cp.len) {
+            f64 res = Calc.parseExpression(cp);
+            Calc.skipWhitespace(cp);
+            if (!cp.hasError && cp.pos == cp.len) {
+                outValue[0] = res;
+                ok = true;
+            }
+        }
+        deconstruct(cp);
+        return ok;
+    }
+
+    /**
+     * Evaluates a mathematical expression string into outValue[0] as f32.
+     *
+     * @param expr     expression string
+     * @param outValue 1-element slice receiving the computed f32 result
+     * @return true on success, false on error
+     */
+    bool evalFloat(string expr, f32[] outValue) {
+        if (outValue.len == 0) {
+            return false;
+        }
+        f64[] buf = f64[1];
+        bool ok = Calc.eval(expr, buf);
+        if (ok) {
+            outValue[0] = (f32) buf[0];
+        }
+        deconstruct(buf);
+        return ok;
+    }
+
+    /**
+     * Evaluates an expression, returning fallback when parsing or evaluation fails.
+     *
+     * @param expr     expression string
+     * @param fallback value returned on error
+     * @return computed value or fallback
+     */
+    f64 evalWithFallback(string expr, f64 fallback) {
+        f64[] buf = f64[1];
+        f64 result = fallback;
+        if (Calc.eval(expr, buf)) {
+            result = buf[0];
+        }
+        deconstruct(buf);
+        return result;
+    }
+}

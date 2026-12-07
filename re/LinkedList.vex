@@ -1,0 +1,291 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Arena-backed intrusive index doubly-linked list with zero raw pointers.
+ *
+ * All links use 32-bit slot indices (-1 denotes null) with O(1) pushFront,
+ * pushBack, popFront, and popBack operations and automatic capacity doubling.
+ *
+ * @field vals      element storage array
+ * @field nextIdx   next slot index per node (-1 if tail)
+ * @field prevIdx   previous slot index per node (-1 if head)
+ * @field used      occupancy flag per slot (0 = free, 1 = active)
+ * @field head      index of the front element (-1 when empty)
+ * @field tail      index of the back element (-1 when empty)
+ * @field count     number of active elements in the list
+ * @field cap       total allocated slot capacity
+ * @field freeList  stack of freed slot indices for O(1) reuse
+ * @field freeCount number of indices currently on freeList
+ * @field nextBump  next never-used slot index
+ */
+class LinkedList {
+    struct<T> {
+        T[] vals,
+        i32[] nextIdx,
+        i32[] prevIdx,
+        u8[] used,
+        i32 head,
+        i32 tail,
+        bytes count,
+        bytes cap,
+        i32[] freeList,
+        bytes freeCount,
+        bytes nextBump
+    }
+
+    /**
+     * Constructs an empty LinkedList with at least initialCap slots.
+     *
+     * @param initialCap initial slot capacity (clamped to at least 8)
+     */
+    construct(bytes initialCap) {
+        bytes c = initialCap;
+        if (c < 8) {
+            c = 8;
+        }
+        self.vals = T[c];
+        self.nextIdx = i32[c];
+        self.prevIdx = i32[c];
+        self.used = u8[c];
+        self.freeList = i32[c];
+        for (bytes i = 0; i < c; i++) {
+            self.nextIdx[i] = -1;
+            self.prevIdx[i] = -1;
+        }
+        self.head = -1;
+        self.tail = -1;
+        self.count = 0;
+        self.cap = c;
+        self.freeCount = 0;
+        self.nextBump = 0;
+    }
+
+    /**
+     * Doubles the backing slot capacity while preserving all active nodes.
+     *
+     * @param self list instance
+     */
+    fn grow(self) {
+        bytes oldCap = self.cap;
+        bytes newCap = oldCap * 2;
+        T[] newVals = T[newCap];
+        i32[] newNext = i32[newCap];
+        i32[] newPrev = i32[newCap];
+        u8[] newUsed = u8[newCap];
+        i32[] newFree = i32[newCap];
+
+        for (bytes i = 0; i < oldCap; i++) {
+            newVals[i] = self.vals[i];
+            newNext[i] = self.nextIdx[i];
+            newPrev[i] = self.prevIdx[i];
+            newUsed[i] = self.used[i];
+        }
+        for (bytes i = oldCap; i < newCap; i++) {
+            newNext[i] = -1;
+            newPrev[i] = -1;
+        }
+        for (bytes i = 0; i < self.freeCount; i++) {
+            newFree[i] = self.freeList[i];
+        }
+
+        self.vals = newVals;
+        self.nextIdx = newNext;
+        self.prevIdx = newPrev;
+        self.used = newUsed;
+        self.freeList = newFree;
+        self.cap = newCap;
+    }
+
+    /**
+     * Allocates a free slot index in O(1) amortized time.
+     *
+     * @param self list instance
+     * @return available slot index
+     */
+    i32 allocSlot(self) {
+        if (self.freeCount > 0) {
+            self.freeCount = self.freeCount - 1;
+            return self.freeList[self.freeCount];
+        }
+        if (self.nextBump >= self.cap) {
+            self.grow();
+        }
+        i32 idx = (i32) self.nextBump;
+        self.nextBump = self.nextBump + 1;
+        return idx;
+    }
+
+    /**
+     * Returns a slot index to the free list in O(1) time.
+     *
+     * @param self list instance
+     * @param idx  slot index to release
+     */
+    fn freeSlot(self, i32 idx) {
+        self.used[idx] = 0;
+        self.nextIdx[idx] = -1;
+        self.prevIdx[idx] = -1;
+        self.freeList[self.freeCount] = idx;
+        self.freeCount = self.freeCount + 1;
+    }
+
+    /**
+     * Prepends val to the front of the list in O(1) amortized time.
+     *
+     * @param self list instance
+     * @param val  value to prepend
+     */
+    fn pushFront(self, T val) {
+        i32 idx = self.allocSlot();
+        self.vals[idx] = val;
+        self.used[idx] = 1;
+        self.prevIdx[idx] = -1;
+        self.nextIdx[idx] = self.head;
+        if (self.head != -1) {
+            self.prevIdx[self.head] = idx;
+        } else {
+            self.tail = idx;
+        }
+        self.head = idx;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Appends val to the back of the list in O(1) amortized time.
+     *
+     * @param self list instance
+     * @param val  value to append
+     */
+    fn pushBack(self, T val) {
+        i32 idx = self.allocSlot();
+        self.vals[idx] = val;
+        self.used[idx] = 1;
+        self.nextIdx[idx] = -1;
+        self.prevIdx[idx] = self.tail;
+        if (self.tail != -1) {
+            self.nextIdx[self.tail] = idx;
+        } else {
+            self.head = idx;
+        }
+        self.tail = idx;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Removes and returns the front element in O(1) time; crashes if empty.
+     *
+     * @param self list instance
+     * @return front element value
+     */
+    T popFront(self) {
+        if (self.head == -1) {
+            System.crash("LinkedList.popFront: list is empty");
+            return self.vals[0];
+        }
+        i32 idx = self.head;
+        T val = self.vals[idx];
+        i32 nxt = self.nextIdx[idx];
+        self.head = nxt;
+        if (nxt != -1) {
+            self.prevIdx[nxt] = -1;
+        } else {
+            self.tail = -1;
+        }
+        self.freeSlot(idx);
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Removes and returns the back element in O(1) time; crashes if empty.
+     *
+     * @param self list instance
+     * @return back element value
+     */
+    T popBack(self) {
+        if (self.tail == -1) {
+            System.crash("LinkedList.popBack: list is empty");
+            return self.vals[0];
+        }
+        i32 idx = self.tail;
+        T val = self.vals[idx];
+        i32 prv = self.prevIdx[idx];
+        self.tail = prv;
+        if (prv != -1) {
+            self.nextIdx[prv] = -1;
+        } else {
+            self.head = -1;
+        }
+        self.freeSlot(idx);
+        self.count = self.count - 1;
+        return val;
+    }
+
+    /**
+     * Returns the front element without removing it; crashes if empty.
+     *
+     * @param self list instance
+     * @return front element value
+     */
+    T front(self) {
+        if (self.head == -1) {
+            System.crash("LinkedList.front: list is empty");
+            return self.vals[0];
+        }
+        return self.vals[self.head];
+    }
+
+    /**
+     * Returns the back element without removing it; crashes if empty.
+     *
+     * @param self list instance
+     * @return back element value
+     */
+    T back(self) {
+        if (self.tail == -1) {
+            System.crash("LinkedList.back: list is empty");
+            return self.vals[0];
+        }
+        return self.vals[self.tail];
+    }
+
+    /**
+     * Returns the number of elements currently in the list.
+     *
+     * @param self list instance
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the list contains zero elements.
+     *
+     * @param self list instance
+     * @return true if count == 0
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Clears all elements from the list and resets slot allocation state.
+     *
+     * @param self list instance
+     */
+    fn clear(self) {
+        for (bytes i = 0; i < self.cap; i++) {
+            self.used[i] = 0;
+            self.nextIdx[i] = -1;
+            self.prevIdx[i] = -1;
+        }
+        self.head = -1;
+        self.tail = -1;
+        self.count = 0;
+        self.freeCount = 0;
+        self.nextBump = 0;
+    }
+}

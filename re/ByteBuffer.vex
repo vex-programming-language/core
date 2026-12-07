@@ -1,0 +1,195 @@
+#package core.re
+
+#import core.lang.System
+
+/**
+ * Growable byte buffer backed by an arena-allocated u8[] slice with little-endian I/O.
+ *
+ * @field buf   backing byte slice
+ * @field count number of valid bytes written
+ * @field cap   allocated capacity in bytes
+ */
+class ByteBuffer {
+    struct {
+        u8[] buf,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs a ByteBuffer with at least initialCap bytes of capacity.
+     *
+     * @param initialCap initial buffer capacity in bytes (minimum 16)
+     */
+    construct(bytes initialCap) {
+        bytes c = (initialCap < 16) ? 16 : initialCap;
+        self.buf = u8[c];
+        self.count = 0;
+        self.cap = c;
+    }
+
+    /**
+     * Constructs a ByteBuffer with a default capacity of 64 bytes.
+     */
+    construct() {
+        self.buf = u8[64];
+        self.count = 0;
+        self.cap = 64;
+    }
+
+    /**
+     * Ensures the backing slice has room for at least extra additional bytes.
+     *
+     * @param self  buffer instance
+     * @param extra number of additional bytes required
+     */
+    private fn ensureCap(self, bytes extra) {
+        bytes needed = self.count + extra;
+        if (needed <= self.cap) {
+            return;
+        }
+        bytes newCap = (self.cap > 0) ? self.cap : 16;
+        while (newCap < needed) {
+            newCap = newCap * 2;
+        }
+        u8[] next = u8[newCap];
+        for (bytes i = 0; i < self.count; i++) {
+            next[i] = self.buf[i];
+        }
+        self.buf = next;
+        self.cap = newCap;
+    }
+
+    /**
+     * Appends a single unsigned 8-bit integer to the buffer.
+     *
+     * @param self buffer instance
+     * @param v    byte value to write
+     */
+    fn writeU8(self, u8 v) {
+        ByteBuffer.ensureCap(self, 1);
+        self.buf[self.count] = v;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Appends an unsigned 16-bit integer in little-endian byte order.
+     *
+     * @param self buffer instance
+     * @param v    16-bit value to write
+     */
+    fn writeU16LE(self, u16 v) {
+        ByteBuffer.ensureCap(self, 2);
+        self.buf[self.count] = (u8) (v & 0xFF);
+        self.buf[self.count + 1] = (u8) ((v >> 8) & 0xFF);
+        self.count = self.count + 2;
+    }
+
+    /**
+     * Appends an unsigned 32-bit integer in little-endian byte order.
+     *
+     * @param self buffer instance
+     * @param v    32-bit value to write
+     */
+    fn writeU32LE(self, u32 v) {
+        ByteBuffer.ensureCap(self, 4);
+        self.buf[self.count] = (u8) (v & 0xFF);
+        self.buf[self.count + 1] = (u8) ((v >> 8) & 0xFF);
+        self.buf[self.count + 2] = (u8) ((v >> 16) & 0xFF);
+        self.buf[self.count + 3] = (u8) ((v >> 24) & 0xFF);
+        self.count = self.count + 4;
+    }
+
+    /**
+     * Appends an unsigned 64-bit integer in little-endian byte order.
+     *
+     * @param self buffer instance
+     * @param v    64-bit value to write
+     */
+    fn writeU64LE(self, u64 v) {
+        ByteBuffer.ensureCap(self, 8);
+        for (bytes i = 0; i < 8; i++) {
+            self.buf[self.count + i] = (u8) ((v >> ((u64) i * 8)) & 0xFF);
+        }
+        self.count = self.count + 8;
+    }
+
+    /**
+     * Appends all bytes from src to the buffer.
+     *
+     * @param self buffer instance
+     * @param src  source byte slice
+     */
+    fn writeBytes(self, u8[] src) {
+        bytes n = src.len;
+        if (n == 0) {
+            return;
+        }
+        ByteBuffer.ensureCap(self, n);
+        for (bytes i = 0; i < n; i++) {
+            self.buf[self.count + i] = src[i];
+        }
+        self.count = self.count + n;
+    }
+
+    /**
+     * Reads a single byte at the given byte offset.
+     *
+     * @param self   buffer instance
+     * @param offset zero-based byte offset
+     * @return byte at offset
+     */
+    u8 readU8(self, bytes offset) {
+        if (offset >= self.count) {
+            System.crash("ByteBuffer.readU8: offset out of bounds");
+        }
+        return self.buf[offset];
+    }
+
+    /**
+     * Reads a little-endian unsigned 32-bit integer starting at offset.
+     *
+     * @param self   buffer instance
+     * @param offset zero-based byte offset
+     * @return decoded 32-bit unsigned integer
+     */
+    u32 readU32LE(self, bytes offset) {
+        if (offset + 4 > self.count) {
+            System.crash("ByteBuffer.readU32LE: offset out of bounds");
+        }
+        u32 b0 = (u32) self.buf[offset];
+        u32 b1 = (u32) self.buf[offset + 1];
+        u32 b2 = (u32) self.buf[offset + 2];
+        u32 b3 = (u32) self.buf[offset + 3];
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+    }
+
+    /**
+     * Returns the number of bytes currently written to the buffer.
+     *
+     * @param self buffer instance
+     * @return written byte count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Resets the written byte count to zero while retaining allocated capacity.
+     *
+     * @param self buffer instance
+     */
+    fn clear(self) {
+        self.count = 0;
+    }
+
+    /**
+     * Returns a bounded slice view over the written bytes [0..len).
+     *
+     * @param self buffer instance
+     * @return slice view of written bytes
+     */
+    u8[] asSlice(self) {
+        return self.buf[0, self.count];
+    }
+}

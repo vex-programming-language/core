@@ -1,0 +1,401 @@
+#package core.system
+
+/**
+ * Host hardware information query snapshot.
+ *
+ * Captures OS name, architecture, device model, CPU brand/core/thread
+ * counts, RAM and storage totals/available, and battery state. Every
+ * getter lazily triggers native discovery once before first read; setters
+ * allow callers or tests to override values.
+ *
+ * @field operatingSystem       operating system name
+ * @field systemArchitecture    CPU architecture string
+ * @field deviceModel           hardware model identifier
+ * @field cpuBrand              CPU brand string
+ * @field cpuCoreCount          physical CPU core count
+ * @field cpuThreadCount        logical CPU thread count
+ * @field ramTotal              total physical memory in bytes
+ * @field ramAvailable          available physical memory in bytes
+ * @field storageTotalSpace     total root volume capacity in bytes
+ * @field storageAvailableSpace available root volume capacity in bytes
+ * @field hasBattery            true if host has an internal battery
+ * @field batteryLevel          battery charge percentage (0.0..100.0, or -1.0)
+ * @field batteryStatus         battery status label
+ * @field discovered            true after lazy native discovery has populated fields
+ */
+final class HardwareInfo {
+    extern "shim/system_mac.h" {
+        fn vex_sys_disc_bootstrap();
+        fn vex_sys_disc_refresh();
+        string vex_sys_disc_hw_os();
+        string vex_sys_disc_hw_arch();
+        string vex_sys_disc_hw_model();
+        string vex_sys_disc_hw_cpu_brand();
+        i32 vex_sys_disc_hw_cpu_cores();
+        i32 vex_sys_disc_hw_cpu_threads();
+        u64 vex_sys_disc_hw_ram_total();
+        u64 vex_sys_disc_hw_ram_available();
+        u64 vex_sys_disc_hw_storage_total();
+        u64 vex_sys_disc_hw_storage_available();
+        bool vex_sys_disc_hw_has_battery();
+        f32 vex_sys_disc_hw_battery_level();
+        string vex_sys_disc_hw_battery_status();
+    }
+
+    struct {
+        string operatingSystem,
+        string systemArchitecture,
+        string deviceModel,
+        string cpuBrand,
+        i32 cpuCoreCount,
+        i32 cpuThreadCount,
+        u64 ramTotal,
+        u64 ramAvailable,
+        u64 storageTotalSpace,
+        u64 storageAvailableSpace,
+        bool hasBattery,
+        f32 batteryLevel,
+        string batteryStatus,
+        bool discovered
+    }
+
+    /**
+     * Constructs a HardwareInfo query handle with lazy discovery on first read.
+     */
+    construct() {
+        self.operatingSystem = "macOS";
+        self.systemArchitecture = "arm64";
+        self.deviceModel = "";
+        self.cpuBrand = "";
+        self.cpuCoreCount = 0;
+        self.cpuThreadCount = 0;
+        self.ramTotal = (u64) 0;
+        self.ramAvailable = (u64) 0;
+        self.storageTotalSpace = (u64) 0;
+        self.storageAvailableSpace = (u64) 0;
+        self.hasBattery = false;
+        self.batteryLevel = -1.0;
+        self.batteryStatus = "None";
+        self.discovered = false;
+    }
+
+    /**
+     * Populates fields from native discovery on first read.
+     *
+     * @param self HardwareInfo instance
+     */
+    private fn ensureDiscovered(self) {
+        if (self.discovered) {
+            return;
+        }
+        vex_sys_disc_bootstrap();
+        self.operatingSystem = vex_sys_disc_hw_os();
+        self.systemArchitecture = vex_sys_disc_hw_arch();
+        self.deviceModel = vex_sys_disc_hw_model();
+        self.cpuBrand = vex_sys_disc_hw_cpu_brand();
+        self.cpuCoreCount = vex_sys_disc_hw_cpu_cores();
+        self.cpuThreadCount = vex_sys_disc_hw_cpu_threads();
+        self.ramTotal = vex_sys_disc_hw_ram_total();
+        self.ramAvailable = vex_sys_disc_hw_ram_available();
+        self.storageTotalSpace = vex_sys_disc_hw_storage_total();
+        self.storageAvailableSpace = vex_sys_disc_hw_storage_available();
+        self.hasBattery = vex_sys_disc_hw_has_battery();
+        self.batteryLevel = vex_sys_disc_hw_battery_level();
+        self.batteryStatus = vex_sys_disc_hw_battery_status();
+        self.discovered = true;
+    }
+
+    /**
+     * Refreshes hardware discovery and reloads all fields.
+     *
+     * @param self HardwareInfo instance
+     */
+    fn refresh(self) {
+        vex_sys_disc_refresh();
+        self.discovered = false;
+        HardwareInfo.ensureDiscovered(self);
+    }
+
+    /**
+     * Returns the operating system name.
+     *
+     * @param self HardwareInfo instance
+     * @return operating system name
+     */
+    string getOperatingSystem(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.operatingSystem;
+    }
+
+    /**
+     * Overrides the operating system name.
+     *
+     * @param self HardwareInfo instance
+     * @param val  operating system name
+     */
+    fn setOperatingSystem(self, string val) {
+        if (val != null) {
+            self.operatingSystem = val;
+        }
+    }
+
+    /**
+     * Returns the system CPU architecture string.
+     *
+     * @param self HardwareInfo instance
+     * @return architecture string
+     */
+    string getSystemArchitecture(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.systemArchitecture;
+    }
+
+    /**
+     * Overrides the system CPU architecture string.
+     *
+     * @param self HardwareInfo instance
+     * @param val  architecture string
+     */
+    fn setSystemArchitecture(self, string val) {
+        if (val != null) {
+            self.systemArchitecture = val;
+        }
+    }
+
+    /**
+     * Returns the hardware device model identifier.
+     *
+     * @param self HardwareInfo instance
+     * @return device model string
+     */
+    string getDeviceModel(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.deviceModel;
+    }
+
+    /**
+     * Overrides the hardware device model identifier.
+     *
+     * @param self HardwareInfo instance
+     * @param val  device model string
+     */
+    fn setDeviceModel(self, string val) {
+        if (val != null) {
+            self.deviceModel = val;
+        }
+    }
+
+    /**
+     * Returns the CPU brand string.
+     *
+     * @param self HardwareInfo instance
+     * @return CPU brand string
+     */
+    string getCpuBrand(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.cpuBrand;
+    }
+
+    /**
+     * Overrides the CPU brand string.
+     *
+     * @param self HardwareInfo instance
+     * @param val  CPU brand string
+     */
+    fn setCpuBrand(self, string val) {
+        if (val != null) {
+            self.cpuBrand = val;
+        }
+    }
+
+    /**
+     * Returns the physical CPU core count.
+     *
+     * @param self HardwareInfo instance
+     * @return physical core count
+     */
+    i32 getCpuCoreCount(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.cpuCoreCount;
+    }
+
+    /**
+     * Overrides the physical CPU core count.
+     *
+     * @param self HardwareInfo instance
+     * @param val  physical core count
+     */
+    fn setCpuCoreCount(self, i32 val) {
+        self.cpuCoreCount = val;
+    }
+
+    /**
+     * Returns the logical CPU thread count.
+     *
+     * @param self HardwareInfo instance
+     * @return logical thread count
+     */
+    i32 getCpuThreadCount(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.cpuThreadCount;
+    }
+
+    /**
+     * Overrides the logical CPU thread count.
+     *
+     * @param self HardwareInfo instance
+     * @param val  logical thread count
+     */
+    fn setCpuThreadCount(self, i32 val) {
+        self.cpuThreadCount = val;
+    }
+
+    /**
+     * Returns total physical RAM in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @return total RAM in bytes
+     */
+    u64 getRamTotal(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.ramTotal;
+    }
+
+    /**
+     * Overrides total physical RAM in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @param val  total RAM in bytes
+     */
+    fn setRamTotal(self, u64 val) {
+        self.ramTotal = val;
+    }
+
+    /**
+     * Returns available physical RAM in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @return available RAM in bytes
+     */
+    u64 getRamAvailable(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.ramAvailable;
+    }
+
+    /**
+     * Overrides available physical RAM in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @param val  available RAM in bytes
+     */
+    fn setRamAvailable(self, u64 val) {
+        self.ramAvailable = val;
+    }
+
+    /**
+     * Returns total root storage capacity in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @return total storage in bytes
+     */
+    u64 getStorageTotalSpace(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.storageTotalSpace;
+    }
+
+    /**
+     * Overrides total root storage capacity in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @param val  total storage in bytes
+     */
+    fn setStorageTotalSpace(self, u64 val) {
+        self.storageTotalSpace = val;
+    }
+
+    /**
+     * Returns available root storage capacity in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @return available storage in bytes
+     */
+    u64 getStorageAvailableSpace(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.storageAvailableSpace;
+    }
+
+    /**
+     * Overrides available root storage capacity in bytes.
+     *
+     * @param self HardwareInfo instance
+     * @param val  available storage in bytes
+     */
+    fn setStorageAvailableSpace(self, u64 val) {
+        self.storageAvailableSpace = val;
+    }
+
+    /**
+     * Reports whether the host has an internal battery.
+     *
+     * @param self HardwareInfo instance
+     * @return true if battery is present
+     */
+    bool hasBattery(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.hasBattery;
+    }
+
+    /**
+     * Overrides whether the host has an internal battery.
+     *
+     * @param self HardwareInfo instance
+     * @param val  battery presence flag
+     */
+    fn setHasBattery(self, bool val) {
+        self.hasBattery = val;
+    }
+
+    /**
+     * Returns the battery charge level percentage, or -1.0 if unavailable.
+     *
+     * @param self HardwareInfo instance
+     * @return battery percentage
+     */
+    f32 getBatteryLevel(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.batteryLevel;
+    }
+
+    /**
+     * Overrides the battery charge level percentage.
+     *
+     * @param self HardwareInfo instance
+     * @param val  battery percentage
+     */
+    fn setBatteryLevel(self, f32 val) {
+        self.batteryLevel = val;
+    }
+
+    /**
+     * Returns the battery status label.
+     *
+     * @param self HardwareInfo instance
+     * @return battery status string
+     */
+    string getBatteryStatus(self) {
+        HardwareInfo.ensureDiscovered(self);
+        return self.batteryStatus;
+    }
+
+    /**
+     * Overrides the battery status label.
+     *
+     * @param self HardwareInfo instance
+     * @param val  battery status string
+     */
+    fn setBatteryStatus(self, string val) {
+        if (val != null) {
+            self.batteryStatus = val;
+        }
+    }
+}

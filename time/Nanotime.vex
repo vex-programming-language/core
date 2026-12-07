@@ -1,0 +1,223 @@
+#package core.time
+
+#import core.time.Clock
+
+/**
+ * Monotonic hardware time, Unix wall-clock milliseconds, process-wide atomic
+ * application-start epoch, and synchronous frame-timer accumulator.
+ *
+ * CLOCK_MONOTONIC_RAW backs all delta and elapsed measurements so NTP slew
+ * never moves time backwards. Instances act as a synchronous tickable
+ * accumulator (NanoTimer) that can optionally apply a Clock's pause and
+ * timeScale state.
+ *
+ * @field startNanos   monotonic nanosecond anchor at construct/reset
+ * @field lastNanos    previous tick monotonic nanoseconds
+ * @field currentNanos latest tick monotonic nanoseconds
+ * @field deltaTime    latest scaled delta in seconds
+ * @field totalTime    cumulative scaled elapsed seconds
+ */
+class Nanotime {
+    extern "shim/time_os.h" {
+        fn vex_time_epoch_init();
+        u64 vex_time_mono_nanos();
+        u64 vex_time_wall_millis();
+        u64 vex_time_epoch_start_nanos();
+        u64 vex_time_epoch_elapsed_nanos();
+    }
+
+    struct {
+        u64 startNanos,
+        u64 lastNanos,
+        u64 currentNanos,
+        f64 deltaTime,
+        f64 totalTime
+    }
+
+    /**
+     * Constructs a synchronous timer anchored at now with zero deltas.
+     */
+    construct() {
+        u64 nowVal = vex_time_mono_nanos();
+        self.startNanos = nowVal;
+        self.lastNanos = nowVal;
+        self.currentNanos = nowVal;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+
+    /**
+     * Captures the process-wide monotonic engine epoch atomically. Idempotent.
+     */
+    fn init() {
+        vex_time_epoch_init();
+    }
+
+    /**
+     * Returns raw monotonic nanoseconds (CLOCK_MONOTONIC_RAW, never goes backwards).
+     *
+     * @return monotonic nanoseconds
+     */
+    u64 now() {
+        return vex_time_mono_nanos();
+    }
+
+    /**
+     * Returns current Unix wall-clock milliseconds since 1970-01-01T00:00:00Z.
+     *
+     * @return Unix wall milliseconds
+     */
+    u64 unixMillis() {
+        return vex_time_wall_millis();
+    }
+
+    /**
+     * Returns the engine start epoch in monotonic nanoseconds (0 before init).
+     *
+     * @return monotonic start epoch in nanoseconds
+     */
+    u64 startNanos() {
+        return vex_time_epoch_start_nanos();
+    }
+
+    /**
+     * Returns monotonic nanoseconds elapsed since Nanotime.init (0 before init).
+     *
+     * @return elapsed nanoseconds
+     */
+    u64 elapsedNanos() {
+        return vex_time_epoch_elapsed_nanos();
+    }
+
+    /**
+     * Returns monotonic milliseconds elapsed since Nanotime.init (0 before init).
+     *
+     * @return elapsed milliseconds
+     */
+    u64 elapsedMillis() {
+        return vex_time_epoch_elapsed_nanos() / 1000000;
+    }
+
+    /**
+     * Returns monotonic seconds elapsed since Nanotime.init (0.0 before init).
+     *
+     * @return elapsed seconds
+     */
+    f64 elapsedSeconds() {
+        return (f64) vex_time_epoch_elapsed_nanos() / 1000000000.0;
+    }
+
+    /**
+     * Anchors all timer fields at now with zero deltas.
+     *
+     * @param self target Nanotime timer
+     */
+    fn reset(self) {
+        u64 nowVal = vex_time_mono_nanos();
+        self.startNanos = nowVal;
+        self.lastNanos = nowVal;
+        self.currentNanos = nowVal;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+
+    /**
+     * Advances one step scaled by clock.
+     *
+     * @param self  target Nanotime timer
+     * @param clock virtual Clock supplying pause and timeScale
+     */
+    fn tickWithClock(self, Clock clock) {
+        u64 nowVal = vex_time_mono_nanos();
+        u64 current = self.currentNanos;
+
+        self.lastNanos = current;
+        self.currentNanos = nowVal;
+
+        u64 rawDelta = (nowVal > current) ? (nowVal - current) : 0;
+        f64 realDeltaSec = (f64) rawDelta / 1000000000.0;
+
+        f64 scale = 1.0;
+        if (Clock.isPaused(clock)) {
+            scale = 0.0;
+        } else {
+            scale = Clock.timeScale(clock);
+        }
+
+        f64 scaledDeltaSec = realDeltaSec * scale;
+        self.deltaTime = scaledDeltaSec;
+        self.totalTime = self.totalTime + scaledDeltaSec;
+    }
+
+    /**
+     * Advances one step using raw unscaled monotonic time.
+     *
+     * @param self target Nanotime timer
+     */
+    fn tick(self) {
+        u64 nowVal = vex_time_mono_nanos();
+        u64 current = self.currentNanos;
+
+        self.lastNanos = current;
+        self.currentNanos = nowVal;
+
+        u64 rawDelta = (nowVal > current) ? (nowVal - current) : 0;
+        f64 realDeltaSec = (f64) rawDelta / 1000000000.0;
+
+        self.deltaTime = realDeltaSec;
+        self.totalTime = self.totalTime + realDeltaSec;
+    }
+
+    /**
+     * Returns the latest scaled delta time in seconds.
+     *
+     * @param self target Nanotime timer
+     * @return delta time in seconds
+     */
+    f64 deltaTime(self) {
+        return self.deltaTime;
+    }
+
+    /**
+     * Returns the cumulative scaled elapsed time in seconds.
+     *
+     * @param self target Nanotime timer
+     * @return total elapsed time in seconds
+     */
+    f64 totalTime(self) {
+        return self.totalTime;
+    }
+
+    /**
+     * Returns the latest raw monotonic delta in nanoseconds.
+     *
+     * @param self target Nanotime timer
+     * @return raw delta nanoseconds
+     */
+    u64 deltaNanos(self) {
+        return (self.currentNanos > self.lastNanos) ? (self.currentNanos - self.lastNanos) : 0;
+    }
+
+    /**
+     * Returns total raw monotonic nanoseconds elapsed since construct/reset.
+     *
+     * @param self target Nanotime timer
+     * @return raw elapsed nanoseconds
+     */
+    u64 elapsedNanosOf(self) {
+        return (self.currentNanos > self.startNanos) ? (self.currentNanos - self.startNanos) : 0;
+    }
+
+    /**
+     * Idempotently zeroes all timer fields.
+     *
+     * @param self target Nanotime timer
+     */
+    fn close(self) {
+        self.startNanos = 0;
+        self.lastNanos = 0;
+        self.currentNanos = 0;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+}

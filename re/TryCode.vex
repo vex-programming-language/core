@@ -1,0 +1,17 @@
+#package core.re
+
+/**
+ * Standard non-unwinding result status codes for Try<T>.
+ */
+final class TryCode {
+    enum Code = {
+        ok = 0,
+        invalidArg = 1,
+        outOfBounds = 2,
+        notFound = 3,
+        ioError = 4,
+        exhausted = 5,
+        timeout = 6,
+        unsupported = 7
+    };
+}

@@ -1,0 +1,215 @@
+#package core.struct
+
+
+/**
+ * Binary min-heap priority queue over (i32 item, f32 priority) pairs.
+ *
+ * Uses 1-based indexing for heap arithmetic (slot 0 is unused) with sift-up on
+ * push and sift-down on pop so the lowest priority always rises to the root.
+ *
+ * @field items              1-based item array (length capacity + 1)
+ * @field priorities         1-based priority array (length capacity + 1)
+ * @field size               number of live entries
+ * @field capacity           maximum number of entries
+ * @field exhaustionCount    refused-insertion count since construction
+ * @field exhaustionReported whether exhaustion has been reported
+ */
+class MinHeap {
+    struct {
+        i32[] items,
+        f32[] priorities,
+        bytes size,
+        bytes capacity,
+        u64 exhaustionCount,
+        bool exhaustionReported
+    }
+
+    /**
+     * Constructs a MinHeap with default capacity of 16 entries.
+     */
+    construct() {
+        construct(16);
+    }
+
+    /**
+     * Constructs a MinHeap with room for capacity entries.
+     *
+     * @param capacity maximum number of entries
+     */
+    construct(bytes capacity) {
+        bytes slots = capacity + 1;
+        self.items = i32[slots];
+        self.priorities = f32[slots];
+        self.size = 0;
+        self.capacity = capacity;
+        self.exhaustionCount = (u64) 0;
+        self.exhaustionReported = false;
+    }
+
+    /**
+     * Restores the min-heap invariant upward from index.
+     *
+     * @param self  heap instance
+     * @param index 1-based starting slot index
+     */
+    private fn siftUp(self, bytes index) {
+        i32 item = self.items[index];
+        f32 prio = self.priorities[index];
+        while (index > 1) {
+            bytes parent = index / 2;
+            f32 parentPrio = self.priorities[parent];
+            if (prio >= parentPrio) {
+                break;
+            }
+            self.items[index] = self.items[parent];
+            self.priorities[index] = parentPrio;
+            index = parent;
+        }
+        self.items[index] = item;
+        self.priorities[index] = prio;
+    }
+
+    /**
+     * Restores the min-heap invariant downward from index.
+     *
+     * @param self  heap instance
+     * @param index 1-based starting slot index
+     */
+    private fn siftDown(self, bytes index) {
+        bytes sz = self.size;
+        i32 item = self.items[index];
+        f32 prio = self.priorities[index];
+        bytes half = sz / 2;
+        while (index <= half) {
+            bytes left = index * 2;
+            bytes right = left + 1;
+            bytes best = left;
+            f32 bestPrio = self.priorities[left];
+            if (right <= sz) {
+                f32 rightPrio = self.priorities[right];
+                if (rightPrio < bestPrio) {
+                    best = right;
+                    bestPrio = rightPrio;
+                }
+            }
+            if (prio <= bestPrio) {
+                break;
+            }
+            self.items[index] = self.items[best];
+            self.priorities[index] = bestPrio;
+            index = best;
+        }
+        self.items[index] = item;
+        self.priorities[index] = prio;
+    }
+
+    /**
+     * Returns the number of live entries in the heap.
+     *
+     * @param self heap instance
+     * @return live entry count
+     */
+    bytes size(self) {
+        return self.size;
+    }
+
+    /**
+     * Returns the maximum entry capacity of the heap.
+     *
+     * @param self heap instance
+     * @return maximum entry count
+     */
+    bytes capacity(self) {
+        return self.capacity;
+    }
+
+    /**
+     * Reports whether the heap contains zero entries.
+     *
+     * @param self heap instance
+     * @return true if empty
+     */
+    bool isEmpty(self) {
+        return self.size == 0;
+    }
+
+    /**
+     * Returns the number of refused insertions since construction.
+     *
+     * @param self heap instance
+     * @return refused-insertion count
+     */
+    u64 exhaustionCount(self) {
+        return self.exhaustionCount;
+    }
+
+    /**
+     * Pushes (item, priority) onto the heap.
+     *
+     * @param self     heap instance
+     * @param item     item identifier
+     * @param priority item priority (lower rises to root)
+     * @return 1 if inserted, 0 if the heap is full
+     */
+    i32 push(self, i32 item, f32 priority) {
+        if (self.size >= self.capacity) {
+            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionReported = true;
+            return 0;
+        }
+        self.size = self.size + 1;
+        bytes index = self.size;
+        self.items[index] = item;
+        self.priorities[index] = priority;
+        MinHeap.siftUp(self, index);
+        return 1;
+    }
+
+    /**
+     * Pops and returns the lowest-priority item, or 0 if empty.
+     *
+     * @param self heap instance
+     * @return lowest-priority item, or 0 if empty
+     */
+    i32 popItem(self) {
+        if (self.size == 0) {
+            return 0;
+        }
+        i32 result = self.items[1];
+        bytes sz = self.size;
+        self.items[1] = self.items[sz];
+        self.priorities[1] = self.priorities[sz];
+        self.size = sz - 1;
+        if (self.size > 0) {
+            MinHeap.siftDown(self, 1);
+        }
+        return result;
+    }
+
+    /**
+     * Peeks the lowest-priority item without removing it, or 0 if empty.
+     *
+     * @param self heap instance
+     * @return lowest-priority item, or 0 if empty
+     */
+    i32 peekItem(self) {
+        if (self.size == 0) {
+            return 0;
+        }
+        return self.items[1];
+    }
+
+    /**
+     * Releases the backing item and priority slices.
+     *
+     * @param self heap instance
+     */
+    fn close(self) {
+        deconstruct(self.items);
+        deconstruct(self.priorities);
+        self.items = i32[0];
+        self.priorities = f32[0];
+        self.size = 0;
+        self.capacity = 0;
+    }
+}

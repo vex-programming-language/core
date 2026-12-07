@@ -1,0 +1,116 @@
+#package core.exception
+
+#import core.lang.Console
+
+/**
+ * Diagnostic runtime exception record with category, source metadata, and message.
+ *
+ * Captures cold failure diagnostics including exception category, operation
+ * site, source file and line number, primary message, and optional context
+ * details for printing to stderr.
+ *
+ * @field category exception category variant
+ * @field site     operation or method site label
+ * @field file     source filename
+ * @field line     source line number
+ * @field message  primary diagnostic message
+ * @field details  additional context or variable dump
+ */
+class Exception {
+    enum Category = {
+        runtime = 0,
+        window = 1,
+        graphics = 2,
+        nullPointer = 3,
+        illegalState = 4,
+        io = 5,
+        outOfMemory = 6
+    };
+
+    struct {
+        Category category,
+        string site,
+        string file,
+        i32 line,
+        string message,
+        string details
+    }
+
+    /**
+     * Constructs an empty Exception record with default runtime metadata.
+     */
+    construct() {
+        self.category = Category.runtime;
+        self.site = "UnknownSite";
+        self.file = "UnknownFile";
+        self.line = 0;
+        self.message = "";
+        self.details = "";
+    }
+
+    /**
+     * Constructs an Exception record with explicit category, location, and message.
+     *
+     * @param category exception category
+     * @param site     operation or method site label
+     * @param file     source filename
+     * @param line     source line number
+     * @param message  primary diagnostic message
+     */
+    construct(Category category, string site, string file, i32 line, string message) {
+        self.category = category;
+        self.site = site;
+        self.file = file;
+        self.line = line;
+        self.message = message;
+        self.details = "";
+    }
+
+    /**
+     * Sets or replaces the context details string on this exception.
+     *
+     * @param self    exception instance
+     * @param details context or variable diagnostic text
+     */
+    fn setDetails(self, string details) {
+        self.details = details;
+    }
+
+    /**
+     * Returns the stable human-readable display name for an exception category.
+     *
+     * @param category exception category variant
+     * @return category display name
+     */
+    string categoryName(Category category) {
+        switch (category) {
+            case Category.runtime: { return "RuntimeException"; }
+            case Category.window: { return "WindowException"; }
+            case Category.graphics: { return "GraphicsException"; }
+            case Category.nullPointer: { return "NullPointerException"; }
+            case Category.illegalState: { return "IllegalStateException"; }
+            case Category.io: { return "IOException"; }
+            case Category.outOfMemory: { return "OutOfMemoryException"; }
+            default: { return "UnknownException"; }
+        }
+    }
+
+    /**
+     * Prints a formatted runtime exception diagnostic banner to stderr.
+     *
+     * @param self exception instance
+     */
+    fn print(self) {
+        Console.throw("\n================================================================================");
+        Console.throw("RUNTIME EXCEPTION: [", Exception.categoryName(self.category), "] at ", self.site);
+        Console.throw("Location: ", self.file, ":", self.line);
+        Console.throw("--------------------------------------------------------------------------------");
+        if (self.message.len > 0) {
+            Console.throw("Reason / Probable Causes:\n  ", self.message);
+        }
+        if (self.details.len > 0) {
+            Console.throw("Variable Dump / Context Diagnostics:\n  ", self.details);
+        }
+        Console.throw("================================================================================\n");
+    }
+}

@@ -1,0 +1,68 @@
+#package core.re
+
+/**
+ * Six-target platform identification and hardware page/CPU capability probe.
+ */
+final class Platform {
+    extern "vex_os_shim.h" {
+        i32 vex_os_platform_id();
+        string vex_os_platform_name();
+        bytes vex_os_page_size();
+        u32 vex_os_cpu_count();
+    }
+
+    enum Target = {
+        unknown = 0,
+        appleSilicon = 1,
+        appleX86_64 = 2,
+        linuxX86_64 = 3,
+        linuxArm64 = 4,
+        windowsX86_64 = 5,
+        windowsArm64 = 6
+    };
+
+    /**
+     * Returns the canonical platform Target enum value.
+     *
+     * @return Target enum variant
+     */
+    Target current() {
+        i32 id = vex_os_platform_id();
+        switch (id) {
+            case 1: { return Target.appleSilicon; }
+            case 2: { return Target.appleX86_64; }
+            case 3: { return Target.linuxX86_64; }
+            case 4: { return Target.linuxArm64; }
+            case 5: { return Target.windowsX86_64; }
+            case 6: { return Target.windowsArm64; }
+            default: { return Target.unknown; }
+        }
+    }
+
+    /**
+     * Returns the canonical platform macro name.
+     *
+     * @return platform identifier string
+     */
+    string name() {
+        return vex_os_platform_name();
+    }
+
+    /**
+     * Returns the native OS VM page quantum (16 KiB on Apple Silicon, 4 KiB elsewhere).
+     *
+     * @return page size in bytes
+     */
+    bytes pageSize() {
+        return vex_os_page_size();
+    }
+
+    /**
+     * Returns the number of online logical CPU cores.
+     *
+     * @return logical core count
+     */
+    u32 cpuCount() {
+        return vex_os_cpu_count();
+    }
+}

@@ -1,58 +1,8 @@
-### macOS ###
-.DS_Store
-
-### Build & Native Artifacts and crashes ###
 build/
-bin/
-natives/
-target/
-out/
-build-debug/
-build-release/
-cmake-build-debug/
-cmake-build-release/
-anti.app/
-*.log
-crash-dump.txt
-crash-dump_*.txt
-
-### IDE ###
+cmake-build-*/
 .idea/
-*.iml
-.vscode/
-
-### Legacy Java snapshot (mirror of origin/legacy-java, local only) ###
-../../legacy-java/
-
-### Private / Teaching docs (personal material, not source) ###
-../../lessons/
-transition/
-*.md
-!README.md
-!CONTRIBUTING.md
-!BACKEND.md
-!preferences.md
-!*-preferences.md
-goals/
-scratch/
-regurgitation/
-
-### Tests (never committed, run/scratch material only) ###
-tests/
-!tests/class_relational_test.c
-!tests/transient_lifetime_test.c
-!tests/vexhome_test.c
-
-### Private / agent-adjacent config ###
-hot/
-../../legacy-java
-preferences/
-preferences*.local.txt
-../../preferences.txt
-code.txt
-debug_code.txt
-clipboard.png
-build-demo/
-build-vk/
-.debug-obj/
-vk_test_debug
+.DS_Store
+*.o
+*.a
+*.dylib
+*.dSYM/

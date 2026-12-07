@@ -1,49 +1,37 @@
-# vexspoke
+# vex-programming-language/core
 
-R2 CPU computation and behavior library for Vexgraph: math, algorithms, lockless concurrency, containers, reflection, reactive bindings, networking, search, regex, and the fixed-timestep engine loop.
+Native `.vex` v1.2 rewrite of the Vex core platform stack and standard library (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`, plus 21 platform modules backed by `core.re`, OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
 
-```bash
-./tools/b build vexspoke
-./tools/b run vexspoke
-python3 tests/vexspoke/regex/run.py
+## Repository Map
+
+| Repository | Role | Source Language |
+| :--- | :--- | :--- |
+| **[`vex-programming-language/vex`](https://github.com/vex-programming-language/vex)** | Compiler (`vexc`), C23 runtime, specs, corpus, editor bundle & LSP | C23, `.vex` fixtures, Python |
+| **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** (this repo) | Native `.vex` v1.2 stdlib + 21 platform modules (`26` package dirs) & thin OS shims in `shim/` | `.vex` + C23/ObjC shims |
+| **[`vex-lib/vexspoke`](https://github.com/vex-lib/vexspoke)** | Preserved legacy C23 library snapshot (no `.vex` sources) | C23 |
+
+- **Retired directories:** `c23/` and `generic/` were retired during the `.vex` rewrite (replaced by native `.vex` generics, `Class.equals`, and `deconstruct(x)`).
+- **`.gitattributes`:** `*.vex` files are marked `text eol=lf diff=java linguist-detectable=true linguist-language=Vex`.
+
+## `.vex` v1.2 Highlights
+
+- Postfix typed block pointers `T[]` (`i32[] t = i32[43];`), empty block literal `{}` (`t = {};`), and mutable `chars(n)`.
+- Sub-block range views `arr[first, last]` and single-argument `Array.copy(src)` with inferred element type `T`.
+- Universal `deconstruct(x)` on class handles, `T[]` blocks, `chars`, and `self.field` (automatically invoking `close(self)` on classes before release).
+- Call-only `(discard)` (`[DISCARD]` rejects discarding variables or objects).
+- Ceremonial `annotation { ... }`: each entry inside `annotation { ... }` carries an ASCII Javadoc `/** ... */` with `@param` docs.
+- Editor TextMate grammar & LSP: `language/editors/vex/syntaxes/vex.tmLanguage.json` (mirrored in `language/compiler/vex.tmLanguage.json`) and `language/editors/vex/vex_lsp.py`.
+
+## Build & Test
+
+Expects sibling `../language/build/vexc` built from `vex-programming-language/vex`. Run all 24 automated suites across pure `-O2`, `--debug`, and `--debug --sanitize` (verifying byte-for-byte identical stdout):
+
+```zsh
+./build_test.sh
 ```
 
-## About
+Run a single suite (for example `math` or `regex`):
 
-`vexspoke` provides the CPU-side computation and behavior layer for the Vexgraph stack. Its cooperating R2 storage owner is [Relational Engine (`re`)](https://github.com/vex-lib/relational-engine), which owns the allocator, `MemoryArena`, `BitPool`, `type/type.h` type algebra, and all `io/*` / `nio/*` implementations. `vexspoke` keeps no copies of `src/io` or `src/nio`, and depends on no R1/R3/R4/R5 headers.
-
-The codebase follows strict C23 (`-std=gnu23`, `-Wall -Wextra -Werror`, `-mcpu=apple-m1`), avoids `->` arrow sugar in favor of `(*ptr).field`, and enforces a two-layer access cap (hoist intermediates into locals rather than chaining dereferences).
-
-## Features
-
-- **Math (`src/lang`)**: Zero-allocation `FastMath`, `Vec2`, `Vec3`, `Vec4`, and `Mat4`.
-- **Collections (`src/struct`)**: `List`, `Map`, `Queue`, `Deque`, `Stack`, `Set`, `MinHeap`, and `SparseSet`.
-- **Concurrency (`src/atomic`)**: Lockless MPMC `RingBuffer` and C23 `stdatomic` ticket `SpinLock` with bounded backoff.
-- **Reflection (`src/reflection`, `src/oop`)**: `Variable`, `Field` (with physical layout), `Struct`, `Class`, `Method`, class-to-byte-width table (`src/oop/stride.h`), and the vexspoke class registry built on `re/type/type.h`.
-- **Networking (`src/net`)**: Zero-allocation URL parser, JSON serializer, HTTP client, TLS streaming interface, and RFC 6455 `WebSocket` (`ws://`) client.
-- **Search and Regex (`src/search`, `src/regex`)**: `Find` (substring, whole-word, SQL `LIKE`), `Calc` expression evaluator, `Spotlight` ranking, and a linear-time Pike-VM byte `Regex` engine (`Regex`, `RegexParser`, `RegexNodeList`, `RegexProgram`, `RegexVm`, `RegexCharClass`, `RegexSpan`).
-- **Engine loop and platform bridges (`src/engine`, `src/objc`, `src/annotation`, `src/c23`)**: Fixed-timestep `Loop`, macOS TouchID/SecureTransport/CoreAudio bridges, zero-cost `;;` annotation markers, and preprocessor arity constructor dispatch (`src/c23/constructor.h`).
-
-## Build and test
-
-From the `worktree/` root:
-
-```bash
-./tools/b build vexspoke
-./tools/b run vexspoke                  # headless 4-producer ring harness
-python3 tests/vexspoke/regex/run.py     # strict C23 + ASan/UBSan regex suite
-./tools/shell/test.sh vexspoke
+```zsh
+./build_test.sh regex
 ```
-
-## Future
-
-- Add a TLS backend behind `net/tls.h` to enable `wss://` WebSocket connections.
-- Complete the staged migration of retained containers and `src/relational` bindings onto per-library `MemoryArena` and R2 storage.
-- Expand `Regex` fault-injection, execution budgets, and cancellation coverage.
-
-## Scope and Limitations
-
-- **macOS arm64 only**: Owner tests and sanitizers are proven on Apple Silicon macOS; Windows is untested.
-- **No storage, GPU, or UI ownership**: Memory/IO live in `re`, GPU dispatch in `graphvex`, window/reloading in `hotcwap`/`lifetime`, and UI in `darling`.
-- **Regex v1 constraints**: Byte-oriented and greedy-only (no lazy/possessive quantifiers, lookaround, backreferences, `\b`, named groups, or Unicode classes). `RegexVm` allocates bounded scratch per match (cold path, not a frame path).
-- **WebSocket TLS**: `wss://` is refused until a TLS backend lands behind `net/tls.h`.

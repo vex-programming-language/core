@@ -1,0 +1,135 @@
+#package core.input
+
+#import core.math.Math
+
+/**
+ * Multi-touch trackpad gesture state and inertia engine.
+ *
+ * Folds raw trackpad events (pinch magnification, two-finger rotation,
+ * momentum scroll, and directional swipes) into an accumulated viewport
+ * state with clamped scale and exponential scroll velocity friction.
+ *
+ * @field currentScale       accumulated zoom scale (default 1.0, clamped [0.05, 50.0])
+ * @field currentRotationRad accumulated rotation in radians
+ * @field focalX             horizontal gesture origin
+ * @field focalY             vertical gesture origin
+ * @field scrollVelX         horizontal scroll inertia velocity
+ * @field scrollVelY         vertical scroll inertia velocity
+ * @field isPinching         true while pinch gesture is active
+ * @field isRotating         true while rotation gesture is active
+ */
+class Gesture {
+    final i32 PHASE_NONE = 0;
+    final i32 PHASE_BEGAN = 1;
+    final i32 PHASE_CHANGED = 2;
+    final i32 PHASE_ENDED = 3;
+    final i32 PHASE_CANCELLED = 4;
+    final i32 PHASE_MOMENTUM = 5;
+
+    final i32 SWIPE_NONE = 0;
+    final i32 SWIPE_LEFT = 1;
+    final i32 SWIPE_RIGHT = 2;
+    final i32 SWIPE_UP = 3;
+    final i32 SWIPE_DOWN = 4;
+
+    struct {
+        f32 currentScale,
+        f32 currentRotationRad,
+        f32 focalX,
+        f32 focalY,
+        f32 scrollVelX,
+        f32 scrollVelY,
+        bool isPinching,
+        bool isRotating
+    }
+
+    /**
+     * Constructs a Gesture state initialized to unit scale and zero velocity.
+     */
+    construct() {
+        self.currentScale = 1.0;
+        self.currentRotationRad = 0.0;
+        self.focalX = 0.0;
+        self.focalY = 0.0;
+        self.scrollVelX = 0.0;
+        self.scrollVelY = 0.0;
+        self.isPinching = false;
+        self.isRotating = false;
+    }
+
+    /**
+     * Folds a trackpad gesture event into the accumulated state.
+     *
+     * @param self               Gesture instance
+     * @param phase              gesture phase (PHASE_BEGAN .. PHASE_MOMENTUM)
+     * @param focalX             horizontal gesture origin
+     * @param focalY             vertical gesture origin
+     * @param magnificationDelta pinch scale delta (+ zoom in, - zoom out)
+     * @param rotationDeltaRad   two-finger rotation delta in radians
+     * @param scrollDeltaX       horizontal smooth scroll delta
+     * @param scrollDeltaY       vertical smooth scroll delta
+     */
+    fn processEvent(
+        self,
+        i32 phase,
+        f32 focalX,
+        f32 focalY,
+        f32 magnificationDelta,
+        f32 rotationDeltaRad,
+        f32 scrollDeltaX,
+        f32 scrollDeltaY
+    ) {
+        self.focalX = focalX;
+        self.focalY = focalY;
+
+        if (phase == Gesture.PHASE_BEGAN) {
+            if (Math.absf(magnificationDelta) > 0.0001) {
+                self.isPinching = true;
+            }
+            if (Math.absf(rotationDeltaRad) > 0.0001) {
+                self.isRotating = true;
+            }
+        } else if (phase == Gesture.PHASE_CHANGED) {
+            f32 nextScale = self.currentScale * (1.0 + magnificationDelta);
+            if (nextScale < 0.05) {
+                nextScale = 0.05;
+            }
+            if (nextScale > 50.0) {
+                nextScale = 50.0;
+            }
+            self.currentScale = nextScale;
+            self.currentRotationRad = self.currentRotationRad + rotationDeltaRad;
+            self.scrollVelX = scrollDeltaX;
+            self.scrollVelY = scrollDeltaY;
+        } else if (phase == Gesture.PHASE_ENDED || phase == Gesture.PHASE_CANCELLED) {
+            self.isPinching = false;
+            self.isRotating = false;
+        } else if (phase == Gesture.PHASE_MOMENTUM) {
+            self.scrollVelX = scrollDeltaX;
+            self.scrollVelY = scrollDeltaY;
+        }
+    }
+
+    /**
+     * Applies exponential friction to scroll velocity over deltaSeconds.
+     *
+     * @param self         Gesture instance
+     * @param deltaSeconds elapsed time step in seconds
+     */
+    fn tick(self, f32 deltaSeconds) {
+        if (deltaSeconds <= 0.0) {
+            return;
+        }
+        f32 friction = Math.powf(0.1, deltaSeconds);
+        f32 vx = self.scrollVelX * friction;
+        f32 vy = self.scrollVelY * friction;
+        if (Math.absf(vx) < 0.001) {
+            vx = 0.0;
+        }
+        if (Math.absf(vy) < 0.001) {
+            vy = 0.0;
+        }
+        self.scrollVelX = vx;
+        self.scrollVelY = vy;
+    }
+}
