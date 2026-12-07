@@ -1,7 +1,7 @@
 #package core.system
 
 #import core.time.Nanotime
-#import vex.lang.Chars
+#import core.lang.Chars
 
 /**
  * Unified system initialization and explicit process-environment snapshot.

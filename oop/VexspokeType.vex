@@ -1,13 +1,13 @@
 #package core.oop
 
-#import vex.re.TypeId
+#import core.re.TypeId
 
 /**
  * Vexspoke class registry and 64-bit type identifier helpers.
  *
  * Defines the vexspoke-owned 16-bit class numbers ported from
  * vexspoke/oop/vexspoke_type.h and delegates full 64-bit type word
- * construction and inspection to vex.re.TypeId.
+ * construction and inspection to core.re.TypeId.
  */
 class VexspokeType {
     final u16 ID_PACK = 0x0017;

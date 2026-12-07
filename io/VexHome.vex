@@ -1,11 +1,11 @@
 #package core.io
 
-#import vex.re.File
-#import vex.re.Platform
-#import vex.re.StringBuilder
+#import core.re.File
+#import core.re.Platform
+#import core.re.StringBuilder
 
 /**
- * Per-user engine home directory layout policy above vex.re.File.
+ * Per-user engine home directory layout policy above core.re.File.
  *
  * Resolves the host user-data root using platform-specific precedence
  * ($VEX_HOME override first, then macOS Application Support, Windows

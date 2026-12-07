@@ -1,6 +1,6 @@
 #package core.algo
 
-#import vex.re.Hash
+#import core.re.Hash
 
 /**
  * Positional segment index for deterministic ranked dotted-name search.

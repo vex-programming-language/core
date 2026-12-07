@@ -1,6 +1,6 @@
 #package core.time
 
-#import vex.re.SpinLock
+#import core.re.SpinLock
 
 /**
  * Nanosecond virtual clock with lock-free cross-thread reads.

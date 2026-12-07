@@ -1,6 +1,6 @@
 #package core.deferred
 
-#import vex.re.SpinLock
+#import core.re.SpinLock
 
 /**
  * MPSC deferred-behavior mailbox with one designated consumer.

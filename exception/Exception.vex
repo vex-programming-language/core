@@ -1,6 +1,6 @@
 #package core.exception
 
-#import vex.lang.Console
+#import core.lang.Console
 
 /**
  * Diagnostic runtime exception record with category, source metadata, and message.

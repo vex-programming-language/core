@@ -1,6 +1,6 @@
 # vex-programming-language/core
 
-Native `.vex` v1.2 rewrite of the Vex core platform stack, backed by `vex.re` (OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
+Native `.vex` v1.2 rewrite of the Vex core platform stack and standard library (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`, plus 21 platform modules backed by `core.re`, OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
 
 ## Repository Split
 
@@ -13,7 +13,8 @@ Native `.vex` v1.2 rewrite of the Vex core platform stack, backed by `vex.re` (O
 - Postfix typed block pointers `T[]` (`i32[] t = i32[43];`), empty block literal `{}` (`t = {};`), and mutable `chars(n)`.
 - Sub-block range views `arr[first, last]` and single-argument `Array.copy(src)` with inferred element type `T`.
 - Universal `deconstruct(x)` on class handles, `T[]` blocks, `chars`, and `self.field` (automatically invoking `close(self)` on classes before release).
-- Editor TextMate grammar: `editors/vex/syntaxes/vex.tmLanguage.json` (mirrored in `language/compiler/vex.tmLanguage.json`).
+- Editor TextMate grammar & LSP: `language/editors/vex/syntaxes/vex.tmLanguage.json` (mirrored in `language/compiler/vex.tmLanguage.json`) and `language/editors/vex/vex_lsp.py`.
+- Ceremonial `annotation { ... }`: each entry inside `annotation { ... }` carries an ASCII Javadoc `/** ... */` with `@param` docs.
 
 ## Build & Test
 

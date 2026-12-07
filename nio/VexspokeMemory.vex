@@ -1,10 +1,10 @@
 #package core.nio
 
-#import vex.re.ByteBuffer
-#import vex.re.MemoryArena
+#import core.re.ByteBuffer
+#import core.re.MemoryArena
 
 /**
- * Per-library MemoryArena owner for Vexspoke, backed by vex.re.MemoryArena.
+ * Per-library MemoryArena owner for Vexspoke, backed by core.re.MemoryArena.
  *
  * Lazily initializes and owns a dedicated OS-page-pooled arena, provides
  * arena-scoped byte slice and ByteBuffer allocation helpers, and releases all

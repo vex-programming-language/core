@@ -1,6 +1,6 @@
 #package core.cli
 
-#import vex.lang.Console
+#import core.lang.Console
 
 /**
  * Bare synchronous cold stdout output, not a managed terminal API.

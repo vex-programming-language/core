@@ -3,9 +3,9 @@
 #import core.oop.VexspokeType
 #import core.reactive.ReactiveEngine
 #import core.thread.VexThread
-#import vex.re.HashMap
-#import vex.re.Ring
-#import vex.re.SpinLock
+#import core.re.HashMap
+#import core.re.Ring
+#import core.re.SpinLock
 
 /**
  * Coalesced reactive delivery worker draining ReactiveEngine boxes on its thread.

@@ -3,9 +3,8 @@ set -euo pipefail
 
 ROOT_LANG="/Users/vexgraph/~vexlang/language"
 CORE_DIR="/Users/vexgraph/~vexlang/core"
-VEXC="/Users/vexgraph/~vexlang/build/vexc"
-PKG1="/Users/vexgraph/~vexlang/language/vex"
-PKG2="/Users/vexgraph/~vexlang"
+VEXC="/Users/vexgraph/~vexlang/language/build/vexc"
+PKG_ROOT="/Users/vexgraph/~vexlang"
 OUT="$CORE_DIR/build"
 MAIN="$CORE_DIR/test/Main.vex"
 FILTER="${1:-all}"
@@ -36,9 +35,9 @@ FRAMEWORKS=(
     -framework CoreFoundation
 )
 
-"$VEXC" build -I "$CORE_DIR" -L "$PKG1" -L "$PKG2" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" -o "$OUT/core_test_rel" "$MAIN"
-"$VEXC" build -I "$CORE_DIR" -L "$PKG1" -L "$PKG2" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" --debug -o "$OUT/core_test_dbg" "$MAIN"
-"$VEXC" build -I "$CORE_DIR" -L "$PKG1" -L "$PKG2" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" --debug --sanitize -o "$OUT/core_test_san" "$MAIN"
+"$VEXC" build -I "$CORE_DIR" -L "$PKG_ROOT" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" -o "$OUT/core_test_rel" "$MAIN"
+"$VEXC" build -I "$CORE_DIR" -L "$PKG_ROOT" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" --debug -o "$OUT/core_test_dbg" "$MAIN"
+"$VEXC" build -I "$CORE_DIR" -L "$PKG_ROOT" "${CC_FILES[@]}" "${FRAMEWORKS[@]}" --debug --sanitize -o "$OUT/core_test_san" "$MAIN"
 
 "$OUT/core_test_rel" "$FILTER" > "$OUT/rel.out"
 "$OUT/core_test_dbg" "$FILTER" > "$OUT/dbg.out"

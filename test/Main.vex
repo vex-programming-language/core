@@ -1,7 +1,7 @@
 #package core.test
 
-#import vex.lang.Console
-#import vex.math.Math
+#import core.lang.Console
+#import core.math.Math
 #import core.math.CoordFrame
 #import core.math.FastMath
 #import core.math.StrictMath

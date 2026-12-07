@@ -1,6 +1,6 @@
 #package core.util
 
-#import vex.re.Hash
+#import core.re.Hash
 
 /**
  * Deterministic pseudo-random stream with three interchangeable engines.

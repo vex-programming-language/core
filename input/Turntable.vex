@@ -1,6 +1,6 @@
 #package core.input
 
-#import vex.math.Math
+#import core.math.Math
 
 /**
  * DJ turntable and jog wheel hardware physics model.

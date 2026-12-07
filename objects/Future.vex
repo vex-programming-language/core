@@ -1,6 +1,6 @@
 #package core.objects
 
-#import vex.re.SpinLock
+#import core.re.SpinLock
 
 /**
  * Asynchronous single-assignment Future object wrapper.

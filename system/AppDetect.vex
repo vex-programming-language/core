@@ -1,7 +1,7 @@
 #package core.system
 
 #import core.system.ProcessProbe
-#import vex.lang.Chars
+#import core.lang.Chars
 
 /**
  * Local developer-tool detection over PATH, /Applications bundles, and live processes.

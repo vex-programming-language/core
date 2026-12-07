@@ -1,6 +1,6 @@
 #package core.objects
 
-#import vex.re.SpinLock
+#import core.re.SpinLock
 
 /**
  * Atomic global 64-bit value wrapper.
