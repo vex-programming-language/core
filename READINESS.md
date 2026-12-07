@@ -2,6 +2,8 @@
 
 | Directory | Status | Automated Suite | Lacks |
 | :--- | :--- | :--- | :--- |
+| `annotation` | Ready | `vexc check` (`Annotation.vex`) | User-defined macro expansion hooks |
+| `re` | Ready | `ALL vex.re TESTS PASSED` (`test/re/Main.vex`) | Custom OS huge-page allocator backend |
 | `math` | Ready | `PASS math` | SIMD 4-wide fast batch variants |
 | `event` | Ready | `PASS event` | Multi-window handler priority ordering |
 | `oop` | Ready | `PASS oop` | Runtime class registry reflection lookup |
