@@ -1,0 +1,28 @@
+#package core.lang
+
+#import core.annotation.Annotation
+
+/**
+ * Host operating-system process boundary for vex lang.
+ *
+ * System owns hard process termination and fail-fast fault traps. Normal
+ * termination delegates to the host libc exit() via hard-static extern FFI,
+ * while System.crash(...) prints the exact .vex file, line, diagnostic
+ * message, and recovery tip to stderr without heap allocation and triggers
+ * an immediate abort() (SIGABRT) with zero undefined behavior.
+ */
+final class System {
+    extern "stdlib.h" {
+        fn exit(...);
+    }
+
+    /**
+     * Logs the exact .vex source file, line number, and diagnostic message to
+     * stderr, flushes the stream, and triggers an immediate unrecoverable
+     * abort() (SIGABRT).
+     *
+     * @param ... diagnostic message fragments describing the invariant failure
+     */
+    #native
+    intrinsic fn crash(...);
+}

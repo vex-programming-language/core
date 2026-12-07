@@ -1,0 +1,73 @@
+#package core.lang
+
+/**
+ * Half-open signed 64-bit integer interval [min, max).
+ *
+ * Used directly with range-for loops (`for (i : Range.of(0, 10))`) and
+ * bounds queries. When min >= max, the range is empty and length() returns 0.
+ *
+ * @field min inclusive lower bound
+ * @field max exclusive upper bound
+ */
+final class Range {
+    struct {
+        public final i64 min,
+        public final i64 max
+    }
+
+    /**
+     * Constructs a half-open Range [min, max).
+     *
+     * @param min inclusive lower bound
+     * @param max exclusive upper bound
+     */
+    construct(i64 min, i64 max) {
+        self.min = min;
+        self.max = max;
+    }
+
+    /**
+     * Factory helper constructing a Range [min, max).
+     *
+     * @param min inclusive lower bound
+     * @param max exclusive upper bound
+     * @return new Range instance
+     */
+    Range of(i64 min, i64 max) {
+        return Range(min, max);
+    }
+
+    /**
+     * Returns true when value lies within [min, max).
+     *
+     * @param self  range instance
+     * @param value integer to test
+     * @return true if min <= value < max
+     */
+    bool contains(self, i64 value) {
+        return value >= self.min && value < self.max;
+    }
+
+    /**
+     * Returns the number of elements in the range (0 if min >= max).
+     *
+     * @param self range instance
+     * @return element count as u64
+     */
+    u64 length(self) {
+        if (self.max <= self.min) {
+            return (u64) 0;
+        }
+        return (u64) (self.max - self.min);
+    }
+
+    /**
+     * Returns true when the range contains zero elements.
+     *
+     * @param self range instance
+     * @return true if min >= max
+     */
+    bool isEmpty(self) {
+        return self.max <= self.min;
+    }
+}

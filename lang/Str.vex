@@ -1,6 +1,6 @@
 #package core.lang
 
-#import vex.lang.Chars
+#import core.lang.Chars
 
 /**
  * Bounded string builder that caps every write at capacity and flags truncation.

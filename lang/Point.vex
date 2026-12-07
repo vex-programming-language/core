@@ -1,6 +1,6 @@
 #package core.lang
 
-#import vex.math.Math
+#import core.math.Math
 
 /**
  * Integer-precision 2D position in native hardware pixel space.

@@ -1,0 +1,35 @@
+#package core.lang
+
+#import core.annotation.Annotation
+
+/**
+ * Standard terminal stream interface for a vex lang process.
+ *
+ * Console maps directly to the host process's standard terminal streams:
+ * stdout (fd 1) for normal output via Console.print(...) and stderr (fd 2)
+ * for loud, non-fatal diagnostics via Console.throw(...). Because both accept
+ * heterogeneous variadic arguments (strings, integers, floats, SIMD vectors,
+ * enums, and Class descriptors) without heap-allocated format buffers, their
+ * lowering is provided natively by the compiler.
+ */
+final class Console {
+    /**
+     * Writes one or more values sequentially to stdout followed by a newline.
+     * Accepts any mix of primitives, strings, enums, SIMD vectors, and Class
+     * descriptors with zero intermediate string allocation.
+     *
+     * @param ... values to print in order
+     */
+    #native
+    intrinsic fn print(...);
+
+    /**
+     * Writes a loud, source-tagged diagnostic message to stderr and continues
+     * execution. Use System.crash(...) instead when the process must halt
+     * immediately on an unrecoverable invariant failure.
+     *
+     * @param ... diagnostic fragments to write to stderr
+     */
+    #native
+    intrinsic fn throw(...);
+}
