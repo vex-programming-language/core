@@ -56,7 +56,7 @@ i32 vex_sys_disc_display_refresh_rate(i32 index);
 bool vex_sys_disc_display_hdr(i32 index);
 f32 vex_sys_disc_display_dpi(i32 index);
 
-u64 vex_sys_image_open(VexChars fileData);
+u64 vex_sys_image_open(VexSlice_utf8 fileData);
 u64 vex_sys_image_open_raw(u64 fileDataAddr, bytes fileSize);
 u64 vex_sys_image_pixels(u64 handle);
 bytes vex_sys_image_width(u64 handle);
