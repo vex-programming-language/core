@@ -1,0 +1,453 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+#import core.re.SpinLock
+
+/**
+ * Core role-tagged worker thread with bounded task queue, idle ticking, and clean/forced stop.
+ *
+ * Use `VexThread` as the foundational worker primitive behind `Compute`, `Draw`,
+ * `EventThread`, `Networking`, `ReactiveThread`, `Scripting`, and `UiThread`.
+ *
+ * Memory & `#hotcode`: `construct` allocates the bounded task queue and sync state;
+ * `run` spawns the OS thread. Always call `stop(self)` (or `forceStop(self)`) and
+ * release the handle on shutdown.
+ *
+ * Example:
+ * ```vex
+ * string name = VexThread.roleName(0);
+ * ```
+ *
+ * @field state          atomic lifecycle state (0 = stopped, 1 = running)
+ * @field typeId         64-bit type identifier tag for the thread purpose
+ * @field osHandle       opaque OS thread handle returned by thread_os_spawn
+ * @field queueBuf       backing slice for the bounded FIFO task ring buffer
+ * @field queueCap       maximum number of queued tasks
+ * @field queueHead      next pop index in queueBuf
+ * @field queueTail      next push index in queueBuf
+ * @field queueLen       current number of queued tasks
+ * @field queueLock      spinlock guarding queue push/pop and state transitions
+ * @field job            per-pass worker callback receiving (thread, task)
+ * @field tickWhenIdle   true to invoke job(self, null) when the queue is empty
+ * @field core           true for protected core threads immune to stop()
+ * @field closed         idempotency guard for close()
+ * @field processedCount atomic count of completed job invocations
+ * @see core.concurrent.Thread
+ * @see core.concurrent.Dispatch
+ */
+class VexThread {
+    extern "shim/thread_os.h" {
+        u64 thread_os_spawn(fn(any) entry, any arg);
+        bool thread_os_join(u64 handle, u64 timeoutNs);
+        fn thread_os_wake(u64 handle);
+        fn thread_os_sleep_ms(u32 ms);
+        u64 thread_os_current_id();
+    }
+
+    #final i32 ROLE_NONE = 0;
+    #final i32 ROLE_MAIN = 1;
+    #final i32 ROLE_ENGINE = 2;
+    #final i32 ROLE_DRAW = 3;
+    #final i32 ROLE_PRESENT = 4;
+    #final i32 ROLE_NETWORKING = 5;
+    #final i32 ROLE_SCRIPTING = 6;
+    #final i32 ROLE_CONSOLE = 7;
+    #final i32 ROLE_UI = 8;
+    #final i32 ROLE_USER = 9;
+
+    #final i32 STATE_STOPPED = 0;
+    #final i32 STATE_RUNNING = 1;
+    #final u64 DEFAULT_JOIN_TIMEOUT_NS = 500000000;
+
+    struct {
+        atomic i32 state,
+        u64 typeId,
+        u64 osHandle,
+        any[] queueBuf,
+        bytes queueCap,
+        bytes queueHead,
+        bytes queueTail,
+        bytes queueLen,
+        SpinLock queueLock,
+        fn(VexThread, any) job,
+        bool tickWhenIdle,
+        bool core,
+        bool closed,
+        atomic u64 processedCount
+    }
+
+    /**
+     * Constructs a stopped VexThread worker handle.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param typeId        64-bit type identifier tag for the worker purpose
+     * @param job           per-pass callback receiving (worker, task)
+     * @param queueCapacity bounded task queue capacity (clamped to >= 1)
+     * @param tickWhenIdle  true to invoke job with null task when idle
+     * @param core          true to mark as a core thread immune to stop()
+     */
+    construct(u64 typeId, fn(VexThread, any) job, bytes queueCapacity, bool tickWhenIdle, bool core) {
+        bytes cap = (queueCapacity == 0) ? 1 : queueCapacity;
+        self.state = (atomic) STATE_STOPPED;
+        self.typeId = typeId;
+        self.osHandle = (u64) 0;
+        self.queueBuf = any[cap];
+        self.queueCap = cap;
+        self.queueHead = (bytes) 0;
+        self.queueTail = (bytes) 0;
+        self.queueLen = (bytes) 0;
+        self.queueLock = SpinLock();
+        self.job = job;
+        self.tickWhenIdle = tickWhenIdle;
+        self.core = core;
+        self.closed = false;
+        self.processedCount = (atomic) ((u64) 0);
+    }
+
+    /**
+     * Returns the symbolic name for a ThreadRole constant.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param role role constant (ROLE_*)
+     * @return symbolic role name, or "none" if unknown or untagged
+     */
+    string roleName(i32 role) {
+        if (role == ROLE_MAIN) {
+            return "_main";
+        }
+        if (role == ROLE_ENGINE) {
+            return "engine";
+        }
+        if (role == ROLE_DRAW) {
+            return "draw";
+        }
+        if (role == ROLE_PRESENT) {
+            return "present";
+        }
+        if (role == ROLE_NETWORKING) {
+            return "networking";
+        }
+        if (role == ROLE_SCRIPTING) {
+            return "scripting";
+        }
+        if (role == ROLE_CONSOLE) {
+            return "console";
+        }
+        if (role == ROLE_UI) {
+            return "ui";
+        }
+        if (role == ROLE_USER) {
+            return "user";
+        }
+        return "none";
+    }
+
+    /**
+     * Executes the worker loop on the spawned OS thread until stopped.
+     *
+     * @param self VexThread instance
+     */
+    private fn workerLoop(self) {
+        while ((i32) self.state == STATE_RUNNING) {
+            bool popped = false;
+            any task = (any) 0;
+            if (SpinLock.tryLock(self.queueLock, (u64) 0)) {
+                if (self.queueLen > (bytes) 0 && self.queueCap > (bytes) 0) {
+                    task = self.queueBuf[self.queueHead];
+                    self.queueBuf[self.queueHead] = (any) 0;
+                    self.queueHead = (self.queueHead + (bytes) 1) % self.queueCap;
+                    self.queueLen = self.queueLen - (bytes) 1;
+                    popped = true;
+                }
+                SpinLock.unlock(self.queueLock);
+            }
+
+            if (popped) {
+                if (self.job != null) {
+                    self.job(self, task);
+                    self.processedCount++;
+                }
+            } else if (self.tickWhenIdle) {
+                if (self.job != null) {
+                    self.job(self, (any) 0);
+                    self.processedCount++;
+                }
+                thread_os_sleep_ms((u32) 1);
+            } else {
+                thread_os_sleep_ms((u32) 1);
+            }
+        }
+    }
+
+    /**
+     * Spawns the backing OS thread and transitions the worker to RUNNING.
+     *
+     * Binds directly to host native `thread_os_spawn`. Synchronized via lock/atomic
+     * state; zero arena allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self VexThread instance
+     * @return true if running or started successfully, false if closed or spawn failed
+     */
+    bool run(self) {
+        if (self.closed || self.job == null) {
+            return false;
+        }
+        if (!SpinLock.tryLock(self.queueLock, (u64) 0)) {
+            return false;
+        }
+        if ((i32) self.state == STATE_RUNNING) {
+            SpinLock.unlock(self.queueLock);
+            return true;
+        }
+        self.state = (atomic) STATE_RUNNING;
+        u64 handle = thread_os_spawn((any raw) {
+            VexThread.workerLoop((VexThread) raw);
+        }, (any) self);
+        if (handle == (u64) 0) {
+            self.state = (atomic) STATE_STOPPED;
+            SpinLock.unlock(self.queueLock);
+            return false;
+        }
+        self.osHandle = handle;
+        SpinLock.unlock(self.queueLock);
+        return true;
+    }
+
+    /**
+     * Enqueues a non-null task handle into the worker's bounded ring buffer.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self VexThread instance
+     * @param task non-null task handle
+     * @return true if enqueued, false if closed, stopped, null task, or queue full
+     */
+    bool submit(self, any task) {
+        if (self.closed || task.ptr == null) {
+            return false;
+        }
+        if ((i32) self.state != STATE_RUNNING) {
+            return false;
+        }
+        if (!SpinLock.tryLock(self.queueLock, (u64) 0)) {
+            return false;
+        }
+        if ((i32) self.state != STATE_RUNNING || self.closed) {
+            SpinLock.unlock(self.queueLock);
+            return false;
+        }
+        bool ok = false;
+        if (self.queueLen < self.queueCap && self.queueCap > (bytes) 0) {
+            self.queueBuf[self.queueTail] = task;
+            self.queueTail = (self.queueTail + (bytes) 1) % self.queueCap;
+            self.queueLen = self.queueLen + (bytes) 1;
+            ok = true;
+        }
+        SpinLock.unlock(self.queueLock);
+        return ok;
+    }
+
+    /**
+     * Internal stop and bounded join helper.
+     *
+     * @param self  VexThread instance
+     * @param force true to stop even if marked core
+     */
+    private fn stopInternal(self, bool force) {
+        if (self.core && !force) {
+            return;
+        }
+        self.state = (atomic) STATE_STOPPED;
+        u64 handle = (u64) 0;
+        if (SpinLock.tryLock(self.queueLock, (u64) 0)) {
+            handle = self.osHandle;
+            self.osHandle = (u64) 0;
+            SpinLock.unlock(self.queueLock);
+        } else {
+            handle = self.osHandle;
+            self.osHandle = (u64) 0;
+        }
+        if (handle != (u64) 0) {
+            thread_os_wake(handle);
+            thread_os_join(handle, DEFAULT_JOIN_TIMEOUT_NS);
+        }
+    }
+
+    /**
+     * Requests the worker loop to exit and joins with a bounded timeout.
+     * No-op on core threads or when already stopped.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     */
+    fn stop(self) {
+        if (self.closed || self.core) {
+            return;
+        }
+        VexThread.stopInternal(self, false);
+    }
+
+    /**
+     * Forces a worker (including core threads) to stop and join.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     */
+    fn forceStop(self) {
+        if (self.closed) {
+            return;
+        }
+        VexThread.stopInternal(self, true);
+    }
+
+    /**
+     * Idempotently stops the worker, joins its OS thread, and clears owned slices.
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self VexThread instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        VexThread.stopInternal(self, true);
+        self.closed = true;
+        if (SpinLock.tryLock(self.queueLock, (u64) 0)) {
+            self.queueHead = (bytes) 0;
+            self.queueTail = (bytes) 0;
+            self.queueLen = (bytes) 0;
+            SpinLock.unlock(self.queueLock);
+        }
+        self.queueBuf = any[0];
+        self.queueCap = (bytes) 0;
+    }
+
+    /**
+     * Returns true while the worker state is RUNNING and not closed.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return true if running
+     */
+    bool isRunning(self) {
+        return !self.closed && (i32) self.state == STATE_RUNNING;
+    }
+
+    /**
+     * Returns true if this worker is marked as a protected core thread.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return true if core
+     */
+    bool isCore(self) {
+        return self.core;
+    }
+
+    /**
+     * Returns true if close() has been called on this worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return true if closed
+     */
+    bool isClosed(self) {
+        return self.closed;
+    }
+
+    /**
+     * Returns the 64-bit type identifier tag for this worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return type identifier tag, or 0 if closed
+     */
+    u64 purpose(self) {
+        return self.closed ? (u64) 0 : self.typeId;
+    }
+
+    /**
+     * Returns the number of queued tasks currently waiting in the ring buffer.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return pending task count
+     */
+    bytes pending(self) {
+        if (self.closed) {
+            return 0;
+        }
+        if (!SpinLock.tryLock(self.queueLock, (u64) 0)) {
+            return 0;
+        }
+        bytes count = self.queueLen;
+        SpinLock.unlock(self.queueLock);
+        return count;
+    }
+
+    /**
+     * Returns the atomic count of completed job invocations.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexThread instance
+     * @return processed job count
+     */
+    u64 getProcessedCount(self) {
+        return (u64) self.processedCount;
+    }
+
+    /**
+     * Sleeps the calling thread for the specified milliseconds (0 yields).
+     *
+     * Binds directly to host native `thread_os_sleep_ms`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param ms duration in milliseconds
+     */
+    fn sleepMs(u32 ms) {
+        thread_os_sleep_ms(ms);
+    }
+
+    /**
+     * Returns an opaque identifier for the calling OS thread.
+     *
+     * Binds directly to host native `thread_os_current_id`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @return current OS thread id
+     */
+    u64 currentThreadId() {
+        return thread_os_current_id();
+    }
+}

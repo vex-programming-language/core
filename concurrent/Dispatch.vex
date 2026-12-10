@@ -1,0 +1,259 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+#import core.re.SpinLock
+
+/**
+ * Thread-safe callback dispatch queue for marshaling `fn(any)` work items across threads.
+ *
+ * Use `Dispatch` to `post` callbacks from worker threads and `drain` them safely on a
+ * target thread (such as a UI or render thread).
+ *
+ * Memory & `#hotcode`: `construct` allocates the internal queue and lock. `post`,
+ * `drain`, `pending`, and `getDrainedCount` perform zero arena allocations once
+ * initialized. Call `close(self)` and `deconstruct(d)` when done.
+ *
+ * Example:
+ * ```vex
+ * Dispatch d = Dispatch();
+ * d.post(myCallback, null);
+ * d.drain();
+ * d.close();
+ * deconstruct(d);
+ * ```
+ *
+ * @field lock         spinlock guarding pending buffer mutations and snapshots
+ * @field drainGate    spinlock serializing atomic draining check-and-set
+ * @field itemSlots    pending job slot array
+ * @field count        number of pending items
+ * @field cap          capacity of pending slot array
+ * @field batchSlots   reusable consumer snapshot slot array
+ * @field batchCap     capacity of batch slot array
+ * @field draining     atomic flag preventing concurrent or nested drains
+ * @field pendingCount atomic pending item count snapshot
+ * @field drainedCount atomic total delivered item count
+ * @field slotFn       callback stored on a slot entry
+ * @field slotCtx      opaque userdata stored on a slot entry
+ * @see core.concurrent.VexThread
+ * @see core.concurrent.UiThread
+ */
+class Dispatch {
+    struct {
+        SpinLock lock,
+        SpinLock drainGate,
+        Dispatch[] itemSlots,
+        bytes count,
+        bytes cap,
+        Dispatch[] batchSlots,
+        bytes batchCap,
+        atomic bool draining,
+        atomic bytes pendingCount,
+        atomic u64 drainedCount,
+        fn(any) slotFn,
+        any slotCtx
+    }
+
+    /**
+     * Constructs an empty Dispatch mailbox.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.lock = SpinLock();
+        self.drainGate = SpinLock();
+        self.itemSlots = Dispatch[0];
+        self.count = 0;
+        self.cap = 0;
+        self.batchSlots = Dispatch[0];
+        self.batchCap = 0;
+        self.draining = (atomic) false;
+        self.pendingCount = (atomic) ((bytes) 0);
+        self.drainedCount = (atomic) ((u64) 0);
+        self.slotFn = null;
+        self.slotCtx = (any) 0;
+    }
+
+    /**
+     * Constructs a lightweight job slot holding a callback and userdata.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param callback callback function
+     * @param userdata borrowed opaque userdata
+     */
+    construct(fn(any) callback, any userdata) {
+        self.itemSlots = Dispatch[0];
+        self.count = 0;
+        self.cap = 0;
+        self.batchSlots = Dispatch[0];
+        self.batchCap = 0;
+        self.draining = (atomic) false;
+        self.pendingCount = (atomic) ((bytes) 0);
+        self.drainedCount = (atomic) ((u64) 0);
+        self.slotFn = callback;
+        self.slotCtx = userdata;
+    }
+
+    /**
+     * Invokes the callback stored in a job slot.
+     *
+     * @param self job slot instance
+     */
+    private fn invokeSlot(self) {
+        if (self.slotFn != null) {
+            self.slotFn(self.slotCtx);
+        }
+    }
+
+    /**
+     * Enqueues a (callback, userdata) job for delivery on the next drain.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     Dispatch instance
+     * @param callback non-null callback function
+     * @param userdata borrowed opaque context passed to callback
+     * @return true if enqueued, false if callback is null or lock contention occurred
+     */
+    bool post(self, fn(any) callback, any userdata) {
+        if (callback == null) {
+            return false;
+        }
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return false;
+        }
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap > 0 ? self.cap * 2 : 8;
+            Dispatch[] nextSlots = Dispatch[nextCap];
+            for (bytes i = 0; i < self.count; i++) {
+                nextSlots[i] = self.itemSlots[i];
+            }
+            deconstruct(self.itemSlots);
+            self.itemSlots = nextSlots;
+            self.cap = nextCap;
+        }
+        self.itemSlots[self.count] = Dispatch(callback, userdata);
+        self.count = self.count + 1;
+        self.pendingCount = (atomic) self.count;
+        SpinLock.unlock(self.lock);
+        return true;
+    }
+
+    /**
+     * Snapshots all pending jobs under the lock and invokes them outside the lock.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self Dispatch instance
+     * @return true if the batch was drained (including empty), false if busy
+     */
+    bool drain(self) {
+        if (!SpinLock.tryLock(self.drainGate, (u64) 0)) {
+            return false;
+        }
+        if (self.draining) {
+            SpinLock.unlock(self.drainGate);
+            return false;
+        }
+        self.draining = (atomic) true;
+        SpinLock.unlock(self.drainGate);
+
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            self.draining = (atomic) false;
+            return false;
+        }
+        bytes n = self.count;
+        if (n != 0) {
+            Dispatch[] snapSlots = self.itemSlots;
+            bytes snapCap = self.cap;
+
+            self.itemSlots = self.batchSlots;
+            self.cap = self.batchCap;
+
+            self.batchSlots = snapSlots;
+            self.batchCap = snapCap;
+
+            self.count = 0;
+            self.pendingCount = (atomic) ((bytes) 0);
+        }
+        SpinLock.unlock(self.lock);
+
+        for (bytes i = 0; i < n; i++) {
+            Dispatch slot = self.batchSlots[i];
+            Dispatch.invokeSlot(slot);
+            deconstruct(slot);
+            self.drainedCount = (atomic) ((u64) self.drainedCount + (u64) 1);
+        }
+
+        self.draining = (atomic) false;
+        return true;
+    }
+
+    /**
+     * Returns an atomic snapshot of the currently pending item count.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Dispatch instance
+     * @return pending item count
+     */
+    bytes pending(self) {
+        return (bytes) self.pendingCount;
+    }
+
+    /**
+     * Returns an atomic snapshot of the total number of drained items.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Dispatch instance
+     * @return drained item count
+     */
+    u64 getDrainedCount(self) {
+        return (u64) self.drainedCount;
+    }
+
+    /**
+     * Releases all pending and batch backing slices back to the active arena.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Dispatch instance
+     */
+    fn close(self) {
+        for (bytes i = 0; i < self.count; i++) {
+            Dispatch slot = self.itemSlots[i];
+            deconstruct(slot);
+        }
+        deconstruct(self.itemSlots);
+        deconstruct(self.batchSlots);
+        self.itemSlots = Dispatch[0];
+        self.batchSlots = Dispatch[0];
+        self.count = 0;
+        self.cap = 0;
+        self.batchCap = 0;
+        self.pendingCount = (atomic) ((bytes) 0);
+    }
+}

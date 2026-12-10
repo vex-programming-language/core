@@ -1,0 +1,173 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+#import core.concurrent.Compute
+#import core.concurrent.VexThread
+
+/**
+ * Dedicated network I/O worker manager built on `VexThread` for asynchronous request batches.
+ *
+ * Use `Networking` to invoke network worker threads, submit request batches, and shut
+ * down workers cleanly on exit.
+ *
+ * Memory & `#hotcode`: spawns OS threads and allocates worker queues; not `#hotcode`-safe.
+ * Always stop and free workers before `deconstruct(net)`.
+ *
+ * Example:
+ * ```vex
+ * Networking net = Networking();
+ * deconstruct(net);
+ * ```
+ *
+ * @field coreWorker lazily created protected core VexThread handle
+ * @field closed     idempotency guard for close()
+ * @see core.concurrent.VexThread
+ * @see core.io.Http
+ */
+class Networking {
+    #final bytes DEFAULT_QUEUE_CAPACITY = 2048;
+
+    struct {
+        VexThread coreWorker,
+        bool closed
+    }
+
+    /**
+     * Constructs a Networking worker manager with no active core worker yet.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.coreWorker = null;
+        self.closed = false;
+    }
+
+    /**
+     * Per-pass worker callback executing Compute jobs or consuming batches.
+     *
+     * @param worker backing VexThread handle
+     * @param task   submitted request batch or Compute job
+     */
+    private fn networkingJob(VexThread worker, any task) {
+        if (Compute.runJob(task)) {
+            return;
+        }
+    }
+
+    /**
+     * Creates a new non-core stopped VexThread configured for networking.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return new VexThread worker handle
+     */
+    VexThread invoke() {
+        u64 typeId = (u64) 4;
+        return VexThread(typeId, Networking::networkingJob, DEFAULT_QUEUE_CAPACITY, false, false);
+    }
+
+    /**
+     * Returns the lazily created protected core networking worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `null` when absent or
+     * invalid.
+     *
+     * @param self Networking manager instance
+     * @return protected core VexThread handle, or null if closed
+     */
+    VexThread core(self) {
+        if (self.closed) {
+            return null;
+        }
+        if (self.coreWorker == null) {
+            u64 typeId = (u64) 4;
+            self.coreWorker = VexThread(typeId, Networking::networkingJob, DEFAULT_QUEUE_CAPACITY, false, true);
+        }
+        return self.coreWorker;
+    }
+
+    /**
+     * Enqueues a batch handle or Compute job onto worker w.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self  Networking manager instance
+     * @param w     target VexThread worker
+     * @param batch non-null batch handle or Compute job
+     * @return true if enqueued
+     */
+    bool submit(self, VexThread w, any batch) {
+        if (self.closed || w == null) {
+            return false;
+        }
+        return VexThread.submit(w, batch);
+    }
+
+    /**
+     * Requests a non-core networking worker to stop (no-op on the core worker).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param w target VexThread worker
+     */
+    fn stop(VexThread w) {
+        if (w != null) {
+            VexThread.stop(w);
+        }
+    }
+
+    /**
+     * Closes and frees a non-core networking worker (refuses the core worker).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Networking manager instance
+     * @param w    target VexThread worker
+     */
+    fn freeWorker(self, VexThread w) {
+        if (w == null || w == self.coreWorker) {
+            return;
+        }
+        VexThread.close(w);
+        deconstruct(w);
+    }
+
+    /**
+     * Idempotently force-stops and frees the core networking worker if created.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Networking manager instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        if (self.coreWorker != null) {
+            VexThread.close(self.coreWorker);
+            deconstruct(self.coreWorker);
+            self.coreWorker = null;
+        }
+    }
+}

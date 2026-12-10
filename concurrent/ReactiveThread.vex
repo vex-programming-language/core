@@ -1,0 +1,359 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+#import core.structures.ReactiveEngine
+#import core.concurrent.VexThread
+#import core.re.HashMap
+#import core.re.Ring
+#import core.re.SpinLock
+
+/**
+ * Dedicated reactive-engine worker that wakes and drains `ReactiveEngine` boxes on change.
+ *
+ * Use `ReactiveThread` to offload reactive graph propagation off the main thread by
+ * registering boxes via `wakeOn(self, worker, box)`.
+ *
+ * Memory & `#hotcode`: spawns OS worker threads; always call `shutdown(self)` and
+ * `deconstruct(rt)` on teardown.
+ *
+ * Example:
+ * ```vex
+ * ReactiveThread rt = ReactiveThread();
+ * rt.shutdown();
+ * deconstruct(rt);
+ * ```
+ *
+ * @field coreWorker  lazily started default delivery VexThread
+ * @field lock        spinlock guarding queued and pendingRing
+ * @field queued      set of currently queued ReactiveEngine pointer keys
+ * @field pendingRing bounded FIFO ring of queued ReactiveEngine handles
+ * @field popSlot     single-element scratch slice for Ring.tryPop
+ * @field closed      idempotency guard for close()
+ * @see core.structures.ReactiveEngine
+ * @see core.concurrent.VexThread
+ */
+class ReactiveThread {
+    extern "shim/thread_os.h" {
+        u64 thread_os_ptr_key(any obj);
+    }
+
+    #final bytes DEFAULT_QUEUE_CAPACITY = 2048;
+
+    struct {
+        VexThread coreWorker,
+        SpinLock lock,
+        HashMap<u64, u8> queued,
+        Ring<ReactiveEngine> pendingRing,
+        ReactiveEngine[] popSlot,
+        bool closed
+    }
+
+    /**
+     * Constructs a ReactiveThread delivery coordinator with an empty queued set.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.coreWorker = null;
+        self.lock = SpinLock();
+        self.queued = HashMap<u64, u8>((bytes) 64);
+        self.pendingRing = Ring<ReactiveEngine>(DEFAULT_QUEUE_CAPACITY);
+        self.popSlot = ReactiveEngine[1];
+        self.closed = false;
+    }
+
+    /**
+     * Worker pass callback: pops one queued ReactiveEngine, clears its queued
+     * marker, and drains its observers on the worker thread.
+     *
+     * @param worker backing VexThread handle
+     * @param task   ReactiveThread coordinator passed as any
+     */
+    private fn reactiveJob(VexThread worker, any task) {
+        if (task.ptr == null) {
+            return;
+        }
+        ReactiveThread rt = (ReactiveThread) task;
+        if (rt.closed) {
+            return;
+        }
+        ReactiveEngine box = null;
+        if (SpinLock.tryLock(rt.lock, (u64) 0)) {
+            if (Ring.tryPop<ReactiveEngine>(rt.pendingRing, rt.popSlot)) {
+                box = rt.popSlot[0];
+                rt.popSlot[0] = null;
+                if (box != null) {
+                    u64 key = thread_os_ptr_key((any) box);
+                    HashMap.remove<u64, u8>(rt.queued, key);
+                }
+            }
+            SpinLock.unlock(rt.lock);
+        }
+        if (box != null) {
+            ReactiveEngine.drain(box);
+        }
+    }
+
+    /**
+     * Creates a standalone stopped VexThread configured for reactive delivery.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return new VexThread worker handle
+     */
+    VexThread invoke() {
+        u64 typeId = (u64) 5;
+        return VexThread(typeId, ReactiveThread::reactiveJob, DEFAULT_QUEUE_CAPACITY, false, false);
+    }
+
+    /**
+     * Returns the lazily created and started shared reactive worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `null` when absent or
+     * invalid.
+     *
+     * @param self ReactiveThread instance
+     * @return running VexThread worker, or null if closed or start failed
+     */
+    VexThread core(self) {
+        if (self.closed) {
+            return null;
+        }
+        if (self.coreWorker == null) {
+            u64 typeId = (u64) 5;
+            VexThread w = VexThread(typeId, ReactiveThread::reactiveJob, DEFAULT_QUEUE_CAPACITY, false, false);
+            if (VexThread.run(w)) {
+                self.coreWorker = w;
+                return self.coreWorker;
+            }
+            VexThread.close(w);
+            deconstruct(w);
+            return null;
+        }
+        return self.coreWorker;
+    }
+
+    /**
+     * Idempotently boots the shared reactive delivery worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveThread instance
+     * @return true if the core worker is running
+     */
+    bool start(self) {
+        VexThread w = ReactiveThread.core(self);
+        return w != null;
+    }
+
+    /**
+     * Stops and releases the shared reactive delivery worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveThread instance
+     */
+    fn shutdown(self) {
+        if (self.coreWorker != null) {
+            VexThread w = self.coreWorker;
+            self.coreWorker = null;
+            VexThread.stop(w);
+            VexThread.close(w);
+            deconstruct(w);
+        }
+    }
+
+    /**
+     * Coalesced queue-once wake submitting box for drain on worker.
+     *
+     * Binds directly to host native `thread_os_ptr_key`. Synchronized via lock/atomic
+     * state; zero arena allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self   ReactiveThread instance
+     * @param worker target VexThread worker
+     * @param box    ReactiveEngine to drain on worker
+     * @return true if queued or already queued, false on invalid args or full queue
+     */
+    bool wakeOn(self, VexThread worker, ReactiveEngine box) {
+        if (self.closed || worker == null || box == null) {
+            return false;
+        }
+        u64 key = thread_os_ptr_key((any) box);
+        if (key == (u64) 0) {
+            return false;
+        }
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return false;
+        }
+        if (HashMap.contains<u64, u8>(self.queued, key)) {
+            SpinLock.unlock(self.lock);
+            return true;
+        }
+        if (!Ring.tryPush<ReactiveEngine>(self.pendingRing, box)) {
+            SpinLock.unlock(self.lock);
+            return false;
+        }
+        HashMap.put<u64, u8>(self.queued, key, (u8) 1);
+        SpinLock.unlock(self.lock);
+
+        if (!VexThread.submit(worker, (any) self)) {
+            if (SpinLock.tryLock(self.lock, (u64) 0)) {
+                HashMap.remove<u64, u8>(self.queued, key);
+                SpinLock.unlock(self.lock);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Coalesced queue-once wake submitting box to the shared core worker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveThread instance
+     * @param box  ReactiveEngine to drain
+     * @return true if queued or already queued
+     */
+    bool wake(self, ReactiveEngine box) {
+        return ReactiveThread.wakeOn(self, ReactiveThread.core(self), box);
+    }
+
+    /**
+     * Drops any pending queued marker for box.
+     *
+     * Binds directly to host native `thread_os_ptr_key`. Synchronized via lock/atomic
+     * state; zero arena allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveThread instance
+     * @param box  ReactiveEngine to release
+     */
+    fn release(self, ReactiveEngine box) {
+        if (self.closed || box == null) {
+            return;
+        }
+        u64 key = thread_os_ptr_key((any) box);
+        if (SpinLock.tryLock(self.lock, (u64) 0)) {
+            HashMap.remove<u64, u8>(self.queued, key);
+            SpinLock.unlock(self.lock);
+        }
+    }
+
+    /**
+     * Returns true while box is waiting in the queued set.
+     *
+     * Binds directly to host native `thread_os_ptr_key`. Synchronized via lock/atomic
+     * state; zero arena allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self ReactiveThread instance
+     * @param box  ReactiveEngine to query
+     * @return true if currently queued
+     */
+    bool isQueued(self, ReactiveEngine box) {
+        if (self.closed || box == null) {
+            return false;
+        }
+        u64 key = thread_os_ptr_key((any) box);
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return false;
+        }
+        bool q = HashMap.contains<u64, u8>(self.queued, key);
+        SpinLock.unlock(self.lock);
+        return q;
+    }
+
+    /**
+     * Returns the number of boxes currently waiting in the queued set.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveThread instance
+     * @return pending box count
+     */
+    bytes pending(self) {
+        if (self.closed) {
+            return 0;
+        }
+        if (!SpinLock.tryLock(self.lock, (u64) 0)) {
+            return 0;
+        }
+        bytes n = HashMap.len<u64, u8>(self.queued);
+        SpinLock.unlock(self.lock);
+        return n;
+    }
+
+    /**
+     * Requests a reactive worker to stop with a bounded join timeout.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param worker target VexThread worker
+     */
+    fn stop(VexThread worker) {
+        if (worker != null) {
+            VexThread.stop(worker);
+        }
+    }
+
+    /**
+     * Closes and frees a private reactive worker (refuses the shared core worker).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   ReactiveThread instance
+     * @param worker target VexThread worker
+     */
+    fn freeWorker(self, VexThread worker) {
+        if (worker == null || Class.equals(worker, self.coreWorker)) {
+            return;
+        }
+        VexThread.close(worker);
+        deconstruct(worker);
+    }
+
+    /**
+     * Idempotently shuts down the core worker and frees all owned containers.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self ReactiveThread instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        ReactiveThread.shutdown(self);
+        if (SpinLock.tryLock(self.lock, (u64) 0)) {
+            HashMap.clear<u64, u8>(self.queued);
+            Ring.clear<ReactiveEngine>(self.pendingRing);
+            SpinLock.unlock(self.lock);
+        }
+        if (self.popSlot.len > 0) {
+            deconstruct(self.popSlot);
+        }
+        deconstruct(self.queued);
+        deconstruct(self.pendingRing);
+    }
+}

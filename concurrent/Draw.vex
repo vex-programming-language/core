@@ -1,0 +1,194 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+#import core.concurrent.Compute
+#import core.concurrent.VexThread
+
+/**
+ * Role-based graphics/render worker pool coordinating dedicated draw `VexThread` roles.
+ *
+ * Use `Draw` to spawn and submit frame tasks to role-tagged rendering workers and shut
+ * them down cleanly via `stopAll(self)` and `close(self)`.
+ *
+ * Memory & `#hotcode`: allocates worker threads and task queues; not `#hotcode`-safe
+ * during startup/teardown. Call `stopAll`, `close`, and `deconstruct(draw)` on exit.
+ *
+ * Example:
+ * ```vex
+ * Draw d = Draw();
+ * d.stopAll();
+ * d.close();
+ * deconstruct(d);
+ * ```
+ *
+ * @field roles   role tag array parallel to workers
+ * @field workers worker handle array for each role slot
+ * @field closed  idempotency guard for close()
+ * @see core.concurrent.VexThread
+ * @see core.graphics.GraphicsBackend
+ */
+class Draw {
+    #final i32 ROLE_CORE = 1;
+    #final i32 ROLE_SCENE = 2;
+    #final i32 ROLE_UI = 3;
+    #final i32 ROLE_USER = 4;
+    #final bytes ROLE_SLOTS = 8;
+    #final bytes DEFAULT_QUEUE_CAPACITY = 1024;
+
+    struct {
+        i32[] roles,
+        VexThread[] workers,
+        bool closed
+    }
+
+    /**
+     * Constructs an empty Draw role pool with 8 available slots.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.roles = i32[ROLE_SLOTS];
+        self.workers = VexThread[ROLE_SLOTS];
+        self.closed = false;
+    }
+
+    /**
+     * Per-pass worker callback executing Compute jobs or ignoring null ticks.
+     *
+     * @param worker backing VexThread handle
+     * @param task   submitted draw task or Compute job
+     */
+    private fn drawJob(VexThread worker, any task) {
+        if (Compute.runJob(task)) {
+            return;
+        }
+        if (task.ptr == null) {
+            return;
+        }
+    }
+
+    /**
+     * Looks up the worker assigned to role, or null if none is registered.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag
+     * @return matching VexThread worker, or null
+     */
+    private VexThread roleWorker(self, i32 role) {
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] != null && self.roles[i] == role) {
+                return self.workers[i];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Allocates a VexThread worker in the first free slot for the given role.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag (ROLE_CORE creates a protected core worker)
+     * @return created VexThread handle, or null if closed or all slots are full
+     */
+    VexThread invokeRole(self, i32 role) {
+        if (self.closed) {
+            return null;
+        }
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] == null) {
+                bool core = (role == ROLE_CORE);
+                u64 typeId = (u64) 2;
+                VexThread w = VexThread(typeId, Draw::drawJob, DEFAULT_QUEUE_CAPACITY, false, core);
+                self.roles[i] = role;
+                self.workers[i] = w;
+                return w;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Submits a task to the worker registered for role.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Draw pool instance
+     * @param role ROLE_* tag
+     * @param task non-null task or Compute job
+     * @return true if enqueued, false if closed, no worker for role, or queue full
+     */
+    bool submitTo(self, i32 role, any task) {
+        if (self.closed) {
+            return false;
+        }
+        VexThread w = Draw.roleWorker(self, role);
+        return w != null && VexThread.submit(w, task);
+    }
+
+    /**
+     * Requests all non-core workers in the pool to stop and join.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Draw pool instance
+     */
+    fn stopAll(self) {
+        if (self.closed) {
+            return;
+        }
+        for (bytes i = 0; i < self.workers.len; i++) {
+            if (self.workers[i] != null) {
+                VexThread.stop(self.workers[i]);
+            }
+        }
+    }
+
+    /**
+     * Idempotently closes all workers in the pool and frees owned arrays.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Draw pool instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.closed = true;
+        for (bytes i = 0; i < self.workers.len; i++) {
+            VexThread w = self.workers[i];
+            if (w != null) {
+                self.workers[i] = null;
+                VexThread.close(w);
+                deconstruct(w);
+            }
+            self.roles[i] = 0;
+        }
+        if (self.roles.len > 0) {
+            deconstruct(self.roles);
+        }
+        if (self.workers.len > 0) {
+            deconstruct(self.workers);
+        }
+    }
+}
