@@ -1,0 +1,274 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+
+/**
+ * Compiler-lowered Objective-C runtime ABI invocation surface for Apple targets.
+ *
+ * `ObjC` exposes raw runtime lookup (`getClass`, `sel`), autorelease pool
+ * scoping (`poolPush`, `poolPop`), explicit retain/release (`retain`, `release`),
+ * and ABI-safe `objc_msgSend` dispatch (`send0`..`send4`, `sendBool0`/`1`,
+ * `sendF64`, `sendSetF64`, `sendRect`, `sendSetSize`, `sendInitRect`,
+ * `sendClearColor`). All platform object construction (such as `NSWindow` and
+ * `CAMetalLayer` in `core.graphics.Window`) is authored directly in `.vex` on
+ * top of these primitives with zero `.m` wrapper code.
+ *
+ * Memory & `#hotcode`: handles are raw opaque `u64` Objective-C pointers.
+ * Callers must wrap autoreleased allocations inside `poolPush()` / `poolPop(...)`
+ * and balance explicit `retain` / `alloc` / `new` ownership with `release`.
+ *
+ * Example:
+ * ```vex
+ * u64 pool = ObjC.poolPush();
+ * u64 clsApp = ObjC.getClass("NSApplication");
+ * u64 app = ObjC.send0(clsApp, ObjC.sel("sharedApplication"));
+ * ObjC.poolPop(pool);
+ * ```
+ *
+ * @see core.graphics.Window
+ */
+class ObjC {
+    /**
+     * Looks up a registered Objective-C class by exact ASCII name.
+     *
+     * @param name Objective-C class name (for example `"NSWindow"`)
+     * @return opaque Class pointer as `u64`, or `0u` if not found
+     */
+    #intrinsic
+    u64 getClass(string name);
+
+    /**
+     * Registers or looks up an Objective-C selector (`SEL`) by name.
+     *
+     * @param name selector string including colons (for example `"setTitle:"`)
+     * @return opaque SEL handle as `u64`, or `0u` if `name` is null
+     */
+    #intrinsic
+    u64 sel(string name);
+
+    /**
+     * Creates an autoreleased `NSString` from a UTF-8 Vex string.
+     *
+     * @param utf8Str UTF-8 string value
+     * @return opaque autoreleased `NSString*` handle as `u64`
+     */
+    #intrinsic
+    u64 nsString(string utf8Str);
+
+    /**
+     * Pushes a new Objective-C autorelease pool frame.
+     *
+     * Must be paired with a matching `ObjC.poolPop(pool)` in LIFO order.
+     *
+     * @return opaque autorelease pool token as `u64`
+     */
+    #intrinsic
+    u64 poolPush();
+
+    /**
+     * Pops and drains an autorelease pool frame created by `ObjC.poolPush()`.
+     *
+     * @param pool token returned by `ObjC.poolPush()`
+     */
+    #intrinsic
+    fn poolPop(u64 pool);
+
+    /**
+     * Increments the reference count of an Objective-C object (`objc_retain`).
+     *
+     * @param obj opaque Objective-C object handle
+     * @return the retained object handle
+     */
+    #intrinsic
+    u64 retain(u64 obj);
+
+    /**
+     * Decrements the reference count of an Objective-C object (`objc_release`).
+     *
+     * @param obj opaque Objective-C object handle (no-op if `0u`)
+     */
+    #intrinsic
+    fn release(u64 obj);
+
+    /**
+     * Returns the system default Metal GPU device (`MTLCreateSystemDefaultDevice`).
+     *
+     * Caller owns the returned +1 retained object and must release it with
+     * `ObjC.release(...)`.
+     *
+     * @return opaque `id<MTLDevice>` handle as `u64`, or `0u` if unavailable
+     */
+    #intrinsic
+    u64 defaultMetalDevice();
+
+    /**
+     * Sends a 0-argument Objective-C message returning an integer or pointer word.
+     *
+     * @param target receiver object or Class handle
+     * @param sel selector handle from `ObjC.sel(...)`
+     * @return raw 64-bit return word (`0u` if `target` or `sel` is `0u`)
+     */
+    #intrinsic
+    u64 send0(u64 target, u64 sel);
+
+    /**
+     * Sends a 1-argument Objective-C message with an integer/pointer argument.
+     *
+     * @param target receiver object or Class handle
+     * @param sel selector handle
+     * @param a0 first argument word
+     * @return raw 64-bit return word
+     */
+    #intrinsic
+    u64 send1(u64 target, u64 sel, u64 a0);
+
+    /**
+     * Sends a 2-argument Objective-C message with integer/pointer arguments.
+     *
+     * @param target receiver object or Class handle
+     * @param sel selector handle
+     * @param a0 first argument word
+     * @param a1 second argument word
+     * @return raw 64-bit return word
+     */
+    #intrinsic
+    u64 send2(u64 target, u64 sel, u64 a0, u64 a1);
+
+    /**
+     * Sends a 3-argument Objective-C message with integer/pointer arguments.
+     *
+     * @param target receiver object or Class handle
+     * @param sel selector handle
+     * @param a0 first argument word
+     * @param a1 second argument word
+     * @param a2 third argument word
+     * @return raw 64-bit return word
+     */
+    #intrinsic
+    u64 send3(u64 target, u64 sel, u64 a0, u64 a1, u64 a2);
+
+    /**
+     * Sends a 4-argument Objective-C message with integer/pointer arguments.
+     *
+     * @param target receiver object or Class handle
+     * @param sel selector handle
+     * @param a0 first argument word
+     * @param a1 second argument word
+     * @param a2 third argument word
+     * @param a3 fourth argument word
+     * @return raw 64-bit return word
+     */
+    #intrinsic
+    u64 send4(u64 target, u64 sel, u64 a0, u64 a1, u64 a2, u64 a3);
+
+    /**
+     * Sends a 0-argument Objective-C message returning `BOOL` cleanly on arm64/x86_64.
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @return boolean result (`false` if `target` or `sel` is `0u`)
+     */
+    #intrinsic
+    bool sendBool0(u64 target, u64 sel);
+
+    /**
+     * Sends a 1-argument Objective-C message returning `BOOL` cleanly on arm64/x86_64.
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @param a0 first argument word
+     * @return boolean result
+     */
+    #intrinsic
+    bool sendBool1(u64 target, u64 sel, u64 a0);
+
+    /**
+     * Sends a 0-argument Objective-C message returning `CGFloat` (`f64`).
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @return `f64` result (`0.0d` if `target` or `sel` is `0u`)
+     */
+    #intrinsic
+    f64 sendF64(u64 target, u64 sel);
+
+    /**
+     * Sends a 1-argument Objective-C setter taking `CGFloat` (`f64`).
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @param v double-precision value
+     */
+    #intrinsic
+    fn sendSetF64(u64 target, u64 sel, f64 v);
+
+    /**
+     * Sends a 0-argument Objective-C message returning `CGRect` as `vec4d(x, y, w, h)`.
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @return rectangle `(x, y, w, h)`
+     */
+    #intrinsic
+    vec4d sendRect(u64 target, u64 sel);
+
+    /**
+     * Sends a 1-argument Objective-C setter taking `CGSize(w, h)`.
+     *
+     * @param target receiver object handle
+     * @param sel selector handle
+     * @param w width in pixels or points
+     * @param h height in pixels or points
+     */
+    #intrinsic
+    fn sendSetSize(u64 target, u64 sel, f64 w, f64 h);
+
+    /**
+     * Sends an ABI-safe `(CGRect, u64, u64, u64) -> id` initializer message
+     * (such as `NSWindow.initWithContentRect:styleMask:backing:defer:`).
+     *
+     * @param target allocated receiver object handle
+     * @param sel selector handle
+     * @param x rect origin x
+     * @param y rect origin y
+     * @param w rect width
+     * @param h rect height
+     * @param a0 first integer/mask argument
+     * @param a1 second integer argument
+     * @param a2 third integer/bool argument
+     * @return initialized object handle
+     */
+    #intrinsic
+    u64 sendInitRect(u64 target, u64 sel, f64 x, f64 y, f64 w, f64 h, u64 a0, u64 a1, u64 a2);
+
+    /**
+     * Sends an ABI-safe `(MTLClearColor) -> void` setter message
+     * (such as `MTLRenderPassColorAttachmentDescriptor.setClearColor:`).
+     *
+     * @param target receiver descriptor handle
+     * @param sel selector handle
+     * @param r red channel in [0.0, 1.0]
+     * @param g green channel in [0.0, 1.0]
+     * @param b blue channel in [0.0, 1.0]
+     * @param a alpha channel in [0.0, 1.0]
+     */
+    #intrinsic
+    fn sendClearColor(u64 target, u64 sel, f64 r, f64 g, f64 b, f64 a);
+}
