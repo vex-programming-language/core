@@ -13,11 +13,11 @@ Native `.vex` v1.2 rewrite of the Vex core platform stack and standard library (
 - **Retired directories:** `c23/` and `generic/` were retired during the `.vex` rewrite (replaced by native `.vex` generics, `Class.equals`, and `deconstruct(x)`).
 - **`.gitattributes`:** `*.vex` files are marked `text eol=lf diff=java linguist-detectable=true linguist-language=Vex`.
 
-## `.vex` v1.2 Highlights
+## `.vex` v0.1.2 Highlights
 
-- Postfix typed block pointers `T[]` (`i32[] t = i32[43];`), empty block literal `{}` (`t = {};`), and mutable `chars(n)`.
+- Postfix typed block pointers `T[]` (`i32[] t = i32[43];`), empty block literal `{}` (`t = {};`), and mutable `utf8[]` buffers with `UTF8`.
 - Sub-block range views `arr[first, last]` and single-argument `Array.copy(src)` with inferred element type `T`.
-- Universal `deconstruct(x)` on class handles, `T[]` blocks, `chars`, and `self.field` (automatically invoking `close(self)` on classes before release).
+- Universal `deconstruct(x)` on class handles, `T[]` blocks, and `self.field` (automatically invoking `close(self)` on classes before release).
 - Call-only `(discard)` (`[DISCARD]` rejects discarding variables or objects).
 - Ceremonial `annotation { ... }`: each entry inside `annotation { ... }` carries an ASCII Javadoc `/** ... */` with `@param` docs.
 - Editor TextMate grammar & LSP: `language/editors/vex/syntaxes/vex.tmLanguage.json` (mirrored in `language/compiler/vex.tmLanguage.json`) and `language/editors/vex/vex_lsp.py`.

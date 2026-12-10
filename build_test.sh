@@ -21,6 +21,8 @@ CC_FILES=(
     --cc-file "$CORE_DIR/shim/system_mac.c"
     --cc-file "$CORE_DIR/shim/discovery.m"
     --cc-file "$CORE_DIR/shim/image_mac.m"
+    --cc-file "$CORE_DIR/shim/metal.m"
+    --cc-file "$CORE_DIR/shim/vulkan.c"
 )
 
 FRAMEWORKS=(
@@ -29,6 +31,7 @@ FRAMEWORKS=(
     -framework CoreGraphics
     -framework IOKit
     -framework Metal
+    -framework QuartzCore
     -framework Security
     -framework Network
     -framework ImageIO
