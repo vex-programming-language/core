@@ -1,0 +1,590 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+#import core.terminal.TouchHandler
+#import core.lang.Nanotime
+
+/**
+ * Multi-touch contact tracker and per-window `TouchHandler` listener hub.
+ *
+ * Use `Touch` to track active touch points (position, pressure, ID) and route touch
+ * down/up/move/cancel events to registered `TouchHandler` listeners.
+ *
+ * Memory & `#hotcode`: `construct` and listener registration allocate backing slices;
+ * contact queries and dispatch perform zero allocations (`#hotcode`-safe). Call
+ * `close(self)` and `deconstruct(t)` when done.
+ *
+ * Example:
+ * ```vex
+ * Touch t = Touch();
+ * t.close();
+ * deconstruct(t);
+ * ```
+ *
+ * @field pressTimes           per-slot touchdown timestamp in nanoseconds
+ * @field lastHoldDurations    per-slot completed contact duration in nanoseconds
+ * @field lastReleaseTimes     per-slot lift timestamp in nanoseconds
+ * @field taps                 per-slot tap counter
+ * @field actions              per-slot latest touch action
+ * @field xs                   per-slot contact X position
+ * @field ys                   per-slot contact Y position
+ * @field pressures            per-slot contact pressure
+ * @field queuePacked          packed 64-bit ring payload slots
+ * @field queueWindowIds       target window ID per queued event (0 = broadcast)
+ * @field queueHead            ring consumer index
+ * @field queueTail            ring producer index
+ * @field queueCount           number of queued events
+ * @field listeners            global TouchHandler listener array
+ * @field listenerCount        number of active global listeners
+ * @field listenerCap          allocated global listener capacity
+ * @field winListenerWindowIds window ID per window-scoped listener entry
+ * @field winListeners         window-scoped TouchHandler listener array
+ * @field winListenerCount     number of active window-scoped listeners
+ * @field winListenerCap       allocated window-scoped listener capacity
+ * @field ready                true while state arrays and ring are initialized
+ * @see core.terminal.TouchHandler
+ * @see core.terminal.Gesture
+ */
+class Touch {
+    #final i32 TOUCH_DOWN = 0;
+    #final i32 TOUCH_UP = 1;
+    #final i32 TOUCH_MOVE = 2;
+    #final i32 TOUCH_CANCEL = 3;
+    #final i32 TOUCH_MAX = 10;
+    #final i32 QUEUE_CAPACITY = 1024;
+    #final u32 FOCUS_BROADCAST = 0;
+
+    struct {
+        u64[] pressTimes,
+        u64[] lastHoldDurations,
+        u64[] lastReleaseTimes,
+        i32[] taps,
+        i32[] actions,
+        f64[] xs,
+        f64[] ys,
+        f64[] pressures,
+        u64[] queuePacked,
+        u32[] queueWindowIds,
+        i32 queueHead,
+        i32 queueTail,
+        i32 queueCount,
+        TouchHandler[] listeners,
+        i32 listenerCount,
+        i32 listenerCap,
+        u32[] winListenerWindowIds,
+        TouchHandler[] winListeners,
+        i32 winListenerCount,
+        i32 winListenerCap,
+        bool ready
+    }
+
+    /**
+     * Constructs a Touch tracker with 10 contact slots and a 1024-entry event ring.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        Nanotime.init();
+        self.pressTimes = u64[Touch.TOUCH_MAX];
+        self.lastHoldDurations = u64[Touch.TOUCH_MAX];
+        self.lastReleaseTimes = u64[Touch.TOUCH_MAX];
+        self.taps = i32[Touch.TOUCH_MAX];
+        self.actions = i32[Touch.TOUCH_MAX];
+        self.xs = f64[Touch.TOUCH_MAX];
+        self.ys = f64[Touch.TOUCH_MAX];
+        self.pressures = f64[Touch.TOUCH_MAX];
+        self.queuePacked = u64[Touch.QUEUE_CAPACITY];
+        self.queueWindowIds = u32[Touch.QUEUE_CAPACITY];
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listeners = TouchHandler[0];
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerWindowIds = u32[0];
+        self.winListeners = TouchHandler[0];
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.ready = true;
+    }
+
+    /**
+     * Releases all backing slot, ring, and listener arrays idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Touch instance
+     */
+    fn close(self) {
+        if (!self.ready && self.pressTimes.len == 0 && self.listeners.len == 0 && self.winListeners.len == 0) {
+            return;
+        }
+        if (self.pressTimes.len > 0) {
+            deconstruct(self.pressTimes);
+        }
+        if (self.lastHoldDurations.len > 0) {
+            deconstruct(self.lastHoldDurations);
+        }
+        if (self.lastReleaseTimes.len > 0) {
+            deconstruct(self.lastReleaseTimes);
+        }
+        if (self.taps.len > 0) {
+            deconstruct(self.taps);
+        }
+        if (self.actions.len > 0) {
+            deconstruct(self.actions);
+        }
+        if (self.xs.len > 0) {
+            deconstruct(self.xs);
+        }
+        if (self.ys.len > 0) {
+            deconstruct(self.ys);
+        }
+        if (self.pressures.len > 0) {
+            deconstruct(self.pressures);
+        }
+        if (self.queuePacked.len > 0) {
+            deconstruct(self.queuePacked);
+        }
+        if (self.queueWindowIds.len > 0) {
+            deconstruct(self.queueWindowIds);
+        }
+        if (self.listeners.len > 0) {
+            deconstruct(self.listeners);
+        }
+        if (self.winListenerWindowIds.len > 0) {
+            deconstruct(self.winListenerWindowIds);
+        }
+        if (self.winListeners.len > 0) {
+            deconstruct(self.winListeners);
+        }
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.ready = false;
+    }
+
+    /**
+     * Registers a global TouchHandler listener, growing storage exponentially.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Touch instance
+     * @param listener TouchHandler instance to register
+     */
+    fn addListener(self, TouchHandler listener) {
+        if (listener == null) {
+            return;
+        }
+        if (self.listenerCount >= self.listenerCap) {
+            i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
+            TouchHandler[] nb = TouchHandler[newCap];
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                nb[i] = self.listeners[i];
+            }
+            if (self.listeners.len > 0) {
+                deconstruct(self.listeners);
+            }
+            self.listeners = nb;
+            self.listenerCap = newCap;
+        }
+        self.listeners[self.listenerCount] = listener;
+        self.listenerCount = self.listenerCount + 1;
+    }
+
+    /**
+     * Removes a previously registered global TouchHandler listener.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     Touch instance
+     * @param listener TouchHandler instance to remove
+     * @return true if found and removed
+     */
+    bool removeListener(self, TouchHandler listener) {
+        for (i32 i = 0; i < self.listenerCount; i++) {
+            if (Class.equals(self.listeners[i], listener)) {
+                self.listenerCount = self.listenerCount - 1;
+                self.listeners[i] = self.listeners[self.listenerCount];
+                self.listeners[self.listenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers a window-scoped TouchHandler listener for a nonzero window ID.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     *
+     * @param self     Touch instance
+     * @param windowId target OS window ID (0 is ignored)
+     * @param listener TouchHandler instance to attach
+     */
+    fn attachWindow(self, u32 windowId, TouchHandler listener) {
+        if (listener == null || windowId == 0) {
+            return;
+        }
+        if (self.winListenerCount >= self.winListenerCap) {
+            i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
+            u32[] nIds = u32[newCap];
+            TouchHandler[] nHandlers = TouchHandler[newCap];
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                nIds[i] = self.winListenerWindowIds[i];
+                nHandlers[i] = self.winListeners[i];
+            }
+            if (self.winListenerWindowIds.len > 0) {
+                deconstruct(self.winListenerWindowIds);
+            }
+            if (self.winListeners.len > 0) {
+                deconstruct(self.winListeners);
+            }
+            self.winListenerWindowIds = nIds;
+            self.winListeners = nHandlers;
+            self.winListenerCap = newCap;
+        }
+        self.winListenerWindowIds[self.winListenerCount] = windowId;
+        self.winListeners[self.winListenerCount] = listener;
+        self.winListenerCount = self.winListenerCount + 1;
+    }
+
+    /**
+     * Detaches a window-scoped TouchHandler listener from windowId.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     Touch instance
+     * @param windowId target OS window ID
+     * @param listener TouchHandler instance to detach
+     * @return true if found and detached
+     */
+    bool detachWindow(self, u32 windowId, TouchHandler listener) {
+        if (listener == null || windowId == 0) {
+            return false;
+        }
+        for (i32 i = 0; i < self.winListenerCount; i++) {
+            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Detaches all window-scoped listeners associated with windowId.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Touch instance
+     * @param windowId target OS window ID
+     */
+    fn detachWindowAll(self, u32 windowId) {
+        if (windowId == 0) {
+            return;
+        }
+        i32 i = 0;
+        while (i < self.winListenerCount) {
+            if (self.winListenerWindowIds[i] == windowId) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+            } else {
+                i = i + 1;
+            }
+        }
+    }
+
+    /**
+     * Updates touch slot state and pushes a packed touch event onto the ring.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self               Touch instance
+     * @param windowId           receiving OS window ID (0 = FOCUS_BROADCAST)
+     * @param touchId            contact slot index (0..TOUCH_MAX - 1)
+     * @param action             TOUCH_DOWN, TOUCH_UP, TOUCH_MOVE, or TOUCH_CANCEL
+     * @param x                  contact X position
+     * @param y                  contact Y position
+     * @param pressure           contact pressure
+     * @param holdThresholdNanos multi-tap continuation window in nanoseconds
+     */
+    fn pushTouchEvent(
+        self,
+        u32 windowId,
+        i32 touchId,
+        i32 action,
+        f64 x,
+        f64 y,
+        f64 pressure,
+        u64 holdThresholdNanos
+    ) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return;
+        }
+        u64 now = Nanotime.now();
+        self.xs[touchId] = x;
+        self.ys[touchId] = y;
+        self.pressures[touchId] = pressure;
+
+        if (action == Touch.TOUCH_DOWN) {
+            u64 lastRelease = self.lastReleaseTimes[touchId];
+            if (lastRelease != 0 && (now - lastRelease) < holdThresholdNanos) {
+                self.taps[touchId] = self.taps[touchId] + 1;
+            } else {
+                self.taps[touchId] = 1;
+            }
+            self.pressTimes[touchId] = now;
+        } else if (action == Touch.TOUCH_UP) {
+            if (self.pressTimes[touchId] != 0) {
+                self.lastHoldDurations[touchId] = now - self.pressTimes[touchId];
+            }
+            self.lastReleaseTimes[touchId] = now;
+            self.pressTimes[touchId] = 0;
+        } else if (action == Touch.TOUCH_CANCEL) {
+            self.pressTimes[touchId] = 0;
+        }
+        self.actions[touchId] = action;
+
+        if (self.queueCount >= Touch.QUEUE_CAPACITY) {
+            return;
+        }
+        u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
+        u64 packed = (micros << 18)
+            | (((u64) touchId & 0xFFF) << 6)
+            | ((u64) action & 0x3F);
+        self.queuePacked[self.queueTail] = packed;
+        self.queueWindowIds[self.queueTail] = windowId;
+        self.queueTail = (self.queueTail + 1) % Touch.QUEUE_CAPACITY;
+        self.queueCount = self.queueCount + 1;
+    }
+
+    /**
+     * Invokes one TouchHandler for a decoded touch event.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param l          TouchHandler target
+     * @param action     TOUCH_DOWN, TOUCH_UP, TOUCH_MOVE, or TOUCH_CANCEL
+     * @param touchId    contact slot index
+     * @param x          contact X position
+     * @param y          contact Y position
+     * @param pressure   contact pressure
+     * @param exactNanos reconstructed monotonic timestamp
+     */
+    fn deliverOne(
+        TouchHandler l,
+        i32 action,
+        i32 touchId,
+        f64 x,
+        f64 y,
+        f64 pressure,
+        u64 exactNanos
+    ) {
+        if (action == Touch.TOUCH_DOWN) {
+            TouchHandler.dispatchTouchDown(l, touchId, x, y, pressure, exactNanos);
+        } else if (action == Touch.TOUCH_UP) {
+            TouchHandler.dispatchTouchUp(l, touchId, x, y, pressure, exactNanos);
+        } else if (action == Touch.TOUCH_MOVE) {
+            TouchHandler.dispatchTouchMove(l, touchId, x, y, pressure, exactNanos);
+        } else if (action == Touch.TOUCH_CANCEL) {
+            TouchHandler.dispatchTouchCancel(l, touchId, exactNanos);
+        }
+    }
+
+    /**
+     * Drains queued touch events into global and matching window-scoped listeners.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Touch instance
+     */
+    fn dispatchEvents(self) {
+        if (!self.ready) {
+            return;
+        }
+        while (self.queueCount > 0) {
+            u64 packed = self.queuePacked[self.queueHead];
+            u32 windowId = self.queueWindowIds[self.queueHead];
+            self.queueHead = (self.queueHead + 1) % Touch.QUEUE_CAPACITY;
+            self.queueCount = self.queueCount - 1;
+
+            u64 micros = (packed >> 18) & 0x3FFFFFFFFFFF;
+            u64 exactNanos = Nanotime.startNanos() + (micros * 1000);
+            i32 touchId = (i32) ((packed >> 6) & 0xFFF);
+            i32 action = (i32) (packed & 0x3F);
+
+            f64 x = self.xs[touchId];
+            f64 y = self.ys[touchId];
+            f64 pressure = self.pressures[touchId];
+
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                Touch.deliverOne(self.listeners[i], action, touchId, x, y, pressure, exactNanos);
+            }
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                if (windowId == Touch.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                    Touch.deliverOne(self.winListeners[i], action, touchId, x, y, pressure, exactNanos);
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns true if the specified touch slot is currently in contact.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return true when down
+     */
+    bool isDown(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return false;
+        }
+        return self.pressTimes[touchId] != 0;
+    }
+
+    /**
+     * Returns the press timestamp in nanoseconds for touchId, or 0 if up.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return press timestamp in nanoseconds
+     */
+    u64 pressTime(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0;
+        }
+        return self.pressTimes[touchId];
+    }
+
+    /**
+     * Returns the most recent completed hold duration in nanoseconds for touchId.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return last hold duration in nanoseconds
+     */
+    u64 lastHoldDuration(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0;
+        }
+        return self.lastHoldDurations[touchId];
+    }
+
+    /**
+     * Returns the current tap count for touchId.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return tap count
+     */
+    i32 taps(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0;
+        }
+        return self.taps[touchId];
+    }
+
+    /**
+     * Returns the latest recorded action for touchId (TOUCH_CANCEL if out of range).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return latest touch action
+     */
+    i32 lastAction(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return Touch.TOUCH_CANCEL;
+        }
+        return self.actions[touchId];
+    }
+
+    /**
+     * Returns the latest contact X position for touchId.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return contact X coordinate
+     */
+    f64 x(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0.0;
+        }
+        return self.xs[touchId];
+    }
+
+    /**
+     * Returns the latest contact Y position for touchId.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return contact Y coordinate
+     */
+    f64 y(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0.0;
+        }
+        return self.ys[touchId];
+    }
+
+    /**
+     * Returns the latest contact pressure for touchId.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Touch instance
+     * @param touchId contact slot index
+     * @return contact pressure
+     */
+    f64 pressure(self, i32 touchId) {
+        if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
+            return 0.0;
+        }
+        return self.pressures[touchId];
+    }
+}

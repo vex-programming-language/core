@@ -1,0 +1,280 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Overloaded 2x2, 3x3, and 4x4 single-precision matrix utilities over native `mat*f` primitives.
+ *
+ * Use `Mat` for identity constructors, 3D translation and scaling transforms, matrix
+ * transposition, and overloaded matrix-vector / matrix-matrix multiplication (`mul`).
+ *
+ * Memory & `#hotcode`: stateless utility class; every method operates by value with
+ * zero allocations and is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * mat4f t = Mat.translate(1.0, 2.0, 3.0);
+ * vec4f p = Mat.mul(t, vec4f(0.0, 0.0, 0.0, 1.0));
+ * ```
+ *
+ * @see core.lang.Vec
+ * @see core.lang.CoordFrame
+ */
+class Mat {
+    /**
+     * Returns the 2x2 single-precision identity matrix.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return identity mat2f
+     */
+    mat2f identity2f() {
+        mat2f m;
+        m.col[0] = vec2f(1.0, 0.0);
+        m.col[1] = vec2f(0.0, 1.0);
+        return m;
+    }
+
+    /**
+     * Returns the 3x3 single-precision identity matrix.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return identity mat3f
+     */
+    mat3f identity3f() {
+        mat3f m;
+        m.col[0] = vec3f(1.0, 0.0, 0.0);
+        m.col[1] = vec3f(0.0, 1.0, 0.0);
+        m.col[2] = vec3f(0.0, 0.0, 1.0);
+        return m;
+    }
+
+    /**
+     * Returns the 4x4 single-precision identity matrix.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return identity mat4f
+     */
+    mat4f identity4f() {
+        mat4f m;
+        m.col[0] = vec4f(1.0, 0.0, 0.0, 0.0);
+        m.col[1] = vec4f(0.0, 1.0, 0.0, 0.0);
+        m.col[2] = vec4f(0.0, 0.0, 1.0, 0.0);
+        m.col[3] = vec4f(0.0, 0.0, 0.0, 1.0);
+        return m;
+    }
+
+    /**
+     * Returns a 4x4 translation matrix for (tx, ty, tz).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param tx x translation
+     * @param ty y translation
+     * @param tz z translation
+     * @return translation mat4f
+     */
+    mat4f translate(f32 tx, f32 ty, f32 tz) {
+        mat4f m = identity4f();
+        m.col[3] = vec4f(tx, ty, tz, 1.0);
+        return m;
+    }
+
+    /**
+     * Returns a 4x4 translation matrix from a 3D offset vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param offset 3D translation vector
+     * @return translation mat4f
+     */
+    mat4f translate(vec3f offset) {
+        mat4f m = identity4f();
+        m.col[3] = vec4f(offset.x, offset.y, offset.z, 1.0);
+        return m;
+    }
+
+    /**
+     * Returns a 4x4 non-uniform scale matrix for (sx, sy, sz).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param sx x scale
+     * @param sy y scale
+     * @param sz z scale
+     * @return scale mat4f
+     */
+    mat4f scale(f32 sx, f32 sy, f32 sz) {
+        mat4f m = identity4f();
+        m.col[0] = vec4f(sx, 0.0, 0.0, 0.0);
+        m.col[1] = vec4f(0.0, sy, 0.0, 0.0);
+        m.col[2] = vec4f(0.0, 0.0, sz, 0.0);
+        return m;
+    }
+
+    /**
+     * Returns a 4x4 non-uniform scale matrix from a 3D scale vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param factors 3D scale factors
+     * @return scale mat4f
+     */
+    mat4f scale(vec3f factors) {
+        mat4f m = identity4f();
+        m.col[0] = vec4f(factors.x, 0.0, 0.0, 0.0);
+        m.col[1] = vec4f(0.0, factors.y, 0.0, 0.0);
+        m.col[2] = vec4f(0.0, 0.0, factors.z, 0.0);
+        return m;
+    }
+
+    /**
+     * Returns the transpose of a 3x3 matrix.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param m input matrix
+     * @return transposed mat3f
+     */
+    mat3f transpose(mat3f m) {
+        mat3f out;
+        out.col[0] = vec3f(m.col[0].x, m.col[1].x, m.col[2].x);
+        out.col[1] = vec3f(m.col[0].y, m.col[1].y, m.col[2].y);
+        out.col[2] = vec3f(m.col[0].z, m.col[1].z, m.col[2].z);
+        return out;
+    }
+
+    /**
+     * Returns the transpose of a 4x4 matrix.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param m input matrix
+     * @return transposed mat4f
+     */
+    mat4f transpose(mat4f m) {
+        mat4f out;
+        out.col[0] = vec4f(m.col[0].x, m.col[1].x, m.col[2].x, m.col[3].x);
+        out.col[1] = vec4f(m.col[0].y, m.col[1].y, m.col[2].y, m.col[3].y);
+        out.col[2] = vec4f(m.col[0].z, m.col[1].z, m.col[2].z, m.col[3].z);
+        out.col[3] = vec4f(m.col[0].w, m.col[1].w, m.col[2].w, m.col[3].w);
+        return out;
+    }
+
+    /**
+     * Multiplies a 2x2 matrix by a 2D column vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param m matrix
+     * @param v column vector
+     * @return transformed vec2f
+     */
+    vec2f mul(mat2f m, vec2f v) {
+        f32 x = m.col[0].x * v.x + m.col[1].x * v.y;
+        f32 y = m.col[0].y * v.x + m.col[1].y * v.y;
+        return vec2f(x, y);
+    }
+
+    /**
+     * Multiplies two 2x2 column-major matrices (a * b).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a left matrix
+     * @param b right matrix
+     * @return product mat2f
+     */
+    mat2f mul(mat2f a, mat2f b) {
+        mat2f out;
+        out.col[0] = mul(a, b.col[0]);
+        out.col[1] = mul(a, b.col[1]);
+        return out;
+    }
+
+    /**
+     * Multiplies a 3x3 matrix by a 3D column vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param m matrix
+     * @param v column vector
+     * @return transformed vec3f
+     */
+    vec3f mul(mat3f m, vec3f v) {
+        f32 x = m.col[0].x * v.x + m.col[1].x * v.y + m.col[2].x * v.z;
+        f32 y = m.col[0].y * v.x + m.col[1].y * v.y + m.col[2].y * v.z;
+        f32 z = m.col[0].z * v.x + m.col[1].z * v.y + m.col[2].z * v.z;
+        return vec3f(x, y, z);
+    }
+
+    /**
+     * Multiplies two 3x3 column-major matrices (a * b).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a left matrix
+     * @param b right matrix
+     * @return product mat3f
+     */
+    mat3f mul(mat3f a, mat3f b) {
+        mat3f out;
+        out.col[0] = mul(a, b.col[0]);
+        out.col[1] = mul(a, b.col[1]);
+        out.col[2] = mul(a, b.col[2]);
+        return out;
+    }
+
+    /**
+     * Multiplies a 4x4 matrix by a 4D column vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param m matrix
+     * @param v column vector
+     * @return transformed vec4f
+     */
+    vec4f mul(mat4f m, vec4f v) {
+        f32 x = m.col[0].x * v.x + m.col[1].x * v.y + m.col[2].x * v.z + m.col[3].x * v.w;
+        f32 y = m.col[0].y * v.x + m.col[1].y * v.y + m.col[2].y * v.z + m.col[3].y * v.w;
+        f32 z = m.col[0].z * v.x + m.col[1].z * v.y + m.col[2].z * v.z + m.col[3].z * v.w;
+        f32 w = m.col[0].w * v.x + m.col[1].w * v.y + m.col[2].w * v.z + m.col[3].w * v.w;
+        return vec4f(x, y, z, w);
+    }
+
+    /**
+     * Multiplies two 4x4 column-major matrices (a * b).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a left matrix
+     * @param b right matrix
+     * @return product mat4f
+     */
+    mat4f mul(mat4f a, mat4f b) {
+        mat4f out;
+        out.col[0] = mul(a, b.col[0]);
+        out.col[1] = mul(a, b.col[1]);
+        out.col[2] = mul(a, b.col[2]);
+        out.col[3] = mul(a, b.col[3]);
+        return out;
+    }
+}

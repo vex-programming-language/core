@@ -1,0 +1,133 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * GPU/VRAM-resident primitive wrapper that bridges transparently between VRAM and CPU RAM.
+ *
+ * Initializing a `virtual<T>` allocates a GPU buffer directly in VRAM (with automatic CPU
+ * fallback if no GPU is present) and uploads the initial value. Reading `v` bridges
+ * VRAM -> RAM automatically via its intrinsic `call(self)` hook when GPU-dirty; writing
+ * `v = ...` uploads RAM -> VRAM immediately; `deconstruct(v)` releases the GPU buffer.
+ * Supports scalars, vectors/matrices, immutable `string`, and `array<T>` buffers.
+ *
+ * Memory & `#hotcode`: owns a live GPU buffer (`gpuBuf != 0`); always release with
+ * `deconstruct(v)`. Metadata queries (`isGpuResident`, `isDirty`, `nativeHandle`,
+ * `byteSize`, `markDirty`) are `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * virtual<u32> counter = (u32) 32;
+ * u32 hostVal = counter;
+ * deconstruct(counter);
+ * ```
+ *
+ * @field value      host-side mirrored payload (synced on VRAM -> RAM readback)
+ * @field gpuBuf     opaque native GPU buffer handle (0 when unallocated/released)
+ * @field device     opaque native GPU device handle (0 when CPU fallback or released)
+ * @field byteOffset byte offset within `gpuBuf` for sub-views
+ * @field byteLen    byte length of the GPU-resident region
+ * @field dirtyOnGpu true when GPU memory is newer than `value`
+ * @see core.primitive.Array
+ * @see core.primitive.Parallel
+ */
+class Virtual<T> {
+
+    extern "shim/metal.h" {
+        bool metal_is_available();
+    }
+
+    #primitive virtual<T> {
+        T value
+    }
+
+    struct {
+        u64 gpuBuf,
+        u64 device,
+        bytes byteOffset,
+        bytes byteLen,
+        bool dirtyOnGpu
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this virtual value is backed by a live GPU buffer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self virtual instance
+     * @return true when a GPU buffer handle is bound
+     */
+    #hotcode
+    bool isGpuResident(self) {
+        return self.gpuBuf != (u64) 0;
+    }
+
+    /**
+     * Reports whether the GPU copy is newer than the CPU-mirrored payload.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self virtual instance
+     * @return true when readback is pending
+     */
+    #hotcode
+    bool isDirty(self) {
+        return self.dirtyOnGpu;
+    }
+
+    /**
+     * Marks the GPU copy as newer than the CPU mirror so the next read triggers VRAM -> RAM readback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self virtual instance
+     */
+    #hotcode
+    fn markDirty(self) {
+        self.dirtyOnGpu = true;
+    }
+
+    /**
+     * Returns the opaque native GPU buffer handle (or 0 if unallocated/released).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self virtual instance
+     * @return native buffer handle
+     */
+    #hotcode
+    u64 nativeHandle(self) {
+        return self.gpuBuf;
+    }
+
+    /**
+     * Returns the allocated GPU buffer byte length (or 0 if unallocated/released).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self virtual instance
+     * @return allocated size in bytes
+     */
+    #hotcode
+    bytes byteSize(self) {
+        return self.byteLen;
+    }
+}

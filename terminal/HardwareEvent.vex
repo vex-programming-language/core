@@ -1,0 +1,163 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+#import core.terminal.Gamepad
+#import core.terminal.Gesture
+#import core.terminal.PianoKey
+#import core.terminal.Turntable
+
+/**
+ * Tagged hardware input event envelope wrapping `PianoKey`, `Turntable`, `Gesture`, or `Gamepad` payloads.
+ *
+ * Use `HardwareEvent` factory methods (`makePiano`, `makeTurntable`, `makeGesture`,
+ * `makeGamepad`) to pass timestamped peripheral input through a uniform event pipeline.
+ *
+ * Memory & `#hotcode`: `construct` and `make*` allocate the event handle in the active
+ * arena (caller must `deconstruct`).
+ *
+ * Example:
+ * ```vex
+ * Gamepad gp = Gamepad();
+ * HardwareEvent ev = HardwareEvent.makeGamepad(1, 0, gp);
+ * deconstruct(ev);
+ * deconstruct(gp);
+ * ```
+ *
+ * @field type        event discriminator (TYPE_NONE .. TYPE_GAMEPAD)
+ * @field deviceId    originating hardware device ID
+ * @field timestampUs event timestamp in microseconds
+ * @field piano       optional PianoKey payload when type == TYPE_PIANO
+ * @field turntable   optional Turntable payload when type == TYPE_TURNTABLE
+ * @field gesture     optional Gesture payload when type == TYPE_GESTURE
+ * @field gamepad     optional Gamepad payload when type == TYPE_GAMEPAD
+ * @see core.terminal.Gamepad
+ * @see core.terminal.Gesture
+ * @see core.terminal.PianoKey
+ * @see core.terminal.Turntable
+ */
+class HardwareEvent {
+    #final i32 TYPE_NONE = 0;
+    #final i32 TYPE_PIANO = 1;
+    #final i32 TYPE_TURNTABLE = 2;
+    #final i32 TYPE_GESTURE = 3;
+    #final i32 TYPE_GAMEPAD = 4;
+
+    struct {
+        i32 type,
+        u32 deviceId,
+        u64 timestampUs,
+        PianoKey piano,
+        Turntable turntable,
+        Gesture gesture,
+        Gamepad gamepad
+    }
+
+    /**
+     * Constructs an empty HardwareEvent with TYPE_NONE.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.type = HardwareEvent.TYPE_NONE;
+        self.deviceId = 0;
+        self.timestampUs = 0;
+        self.piano = null;
+        self.turntable = null;
+        self.gesture = null;
+        self.gamepad = null;
+    }
+
+    /**
+     * Constructs a piano hardware event packet.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deviceId    originating device ID
+     * @param timestampUs microsecond timestamp
+     * @param piano       PianoKey event/state payload
+     * @return initialized HardwareEvent
+     */
+    HardwareEvent makePiano(u32 deviceId, u64 timestampUs, PianoKey piano) {
+        HardwareEvent ev = HardwareEvent();
+        ev.type = HardwareEvent.TYPE_PIANO;
+        ev.deviceId = deviceId;
+        ev.timestampUs = timestampUs;
+        ev.piano = piano;
+        return ev;
+    }
+
+    /**
+     * Constructs a DJ turntable hardware event packet.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deviceId    originating device ID
+     * @param timestampUs microsecond timestamp
+     * @param turntable   Turntable event/state payload
+     * @return initialized HardwareEvent
+     */
+    HardwareEvent makeTurntable(u32 deviceId, u64 timestampUs, Turntable turntable) {
+        HardwareEvent ev = HardwareEvent();
+        ev.type = HardwareEvent.TYPE_TURNTABLE;
+        ev.deviceId = deviceId;
+        ev.timestampUs = timestampUs;
+        ev.turntable = turntable;
+        return ev;
+    }
+
+    /**
+     * Constructs a trackpad gesture hardware event packet.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deviceId    originating device ID
+     * @param timestampUs microsecond timestamp
+     * @param gesture     Gesture event/state payload
+     * @return initialized HardwareEvent
+     */
+    HardwareEvent makeGesture(u32 deviceId, u64 timestampUs, Gesture gesture) {
+        HardwareEvent ev = HardwareEvent();
+        ev.type = HardwareEvent.TYPE_GESTURE;
+        ev.deviceId = deviceId;
+        ev.timestampUs = timestampUs;
+        ev.gesture = gesture;
+        return ev;
+    }
+
+    /**
+     * Constructs a gamepad hardware event packet.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deviceId    originating device ID
+     * @param timestampUs microsecond timestamp
+     * @param gamepad     Gamepad state payload
+     * @return initialized HardwareEvent
+     */
+    HardwareEvent makeGamepad(u32 deviceId, u64 timestampUs, Gamepad gamepad) {
+        HardwareEvent ev = HardwareEvent();
+        ev.type = HardwareEvent.TYPE_GAMEPAD;
+        ev.deviceId = deviceId;
+        ev.timestampUs = timestampUs;
+        ev.gamepad = gamepad;
+        return ev;
+    }
+}

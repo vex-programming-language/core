@@ -1,85 +1,100 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.test
 
 #import core.lang.Console
-#import core.math.Math
-#import core.math.CoordFrame
-#import core.math.FastMath
-#import core.math.StrictMath
-#import core.math.VexMath
-#import core.event.KeyHandler
-#import core.event.MouseHandler
-#import core.event.TouchHandler
-#import core.oop.VexspokeType
-#import core.spoke.Bespoke
-#import core.engine.Loop
-#import core.util.Arrays
-#import core.util.Random
+#import core.lang.System
+#import core.lang.Array
+#import core.lang.String
+#import core.lang.Math
+#import core.lang.CoordFrame
+#import core.lang.FastMath
+#import core.lang.StrictMath
+#import core.lang.VexMath
+#import core.terminal.KeyHandler
+#import core.terminal.MouseHandler
+#import core.terminal.TouchHandler
+#import core.concurrent.Loop
+#import core.structures.List
+#import core.structures.ArrayList
+#import core.structures.Random
 #import core.lang.Point
 #import core.lang.Rectangle
-#import core.lang.Str
-#import core.objects.Choice
-#import core.objects.Future
-#import core.objects.Global
-#import core.objects.Local
-#import core.objects.Passive
-#import core.objects.Probable
-#import core.exception.Exception
-#import core.nio.VexspokeMemory
+#import core.lang.Choice
+#import core.lang.Future
+#import core.lang.Global
+#import core.lang.Local
+#import core.lang.Passive
+#import core.lang.Probable
+#import core.re.StringBuilder
 #import core.io.VexHome
-#import core.struct.CircleArray
-#import core.struct.SphereArray
-#import core.struct.MinHeap
-#import core.struct.Octree
-#import core.struct.SparseSet
-#import core.deferred.Dispatch
-#import core.algo.Sort
-#import core.algo.Spatial
-#import core.algo.Bvh
-#import core.algo.Dijkstra
-#import core.algo.KdTree
-#import core.algo.SegmentIndex
-#import core.algo.TreeSit
-#import core.search.Find
-#import core.search.Calc
-#import core.search.Spotlight
-#import core.cli.ConsoleUi
-#import core.regex.Span
-#import core.regex.Regex
-#import core.reactive.ReactiveEngine
-#import core.reactive.ReactiveObject
-#import core.reactive.ReactivePrimitive
-#import core.reactive.ReactiveProbable
-#import core.reflection.MetaVariable
-#import core.reflection.MetaField
-#import core.reflection.MetaMethod
-#import core.reflection.MetaStruct
-#import core.reflection.MetaClass
-#import core.time.Nanotime
-#import core.time.Clock
-#import core.time.Calendar
-#import core.time.DateTime
-#import core.time.Timer
-#import core.thread.VexThread
-#import core.thread.Compute
-#import core.thread.ReactiveThread
-#import core.input.Key
-#import core.input.Mouse
-#import core.input.KeyMap
-#import core.input.PianoKey
-#import core.net.Url
-#import core.net.Json
-#import core.net.FrameInbox
-#import core.net.Http
-#import core.net.WebSocket
-#import core.system.SystemInfo
-#import core.system.HardwareInfo
-#import core.system.DisplayInfo
-#import core.system.GraphicsInfo
+#import core.structures.CircleArray
+#import core.structures.SphereArray
+#import core.structures.MinHeap
+#import core.structures.Octree
+#import core.structures.SparseSet
+#import core.concurrent.Dispatch
+#import core.structures.Sort
+#import core.structures.Spatial
+#import core.structures.Bvh
+#import core.structures.Dijkstra
+#import core.structures.KdTree
+#import core.structures.SegmentIndex
+#import core.structures.TreeSit
+#import core.structures.Find
+#import core.structures.Calc
+#import core.structures.Spotlight
+#import core.terminal.ConsoleUi
+#import core.io.Span
+#import core.io.Regex
+#import core.structures.ReactiveEngine
+#import core.structures.ReactiveObject
+#import core.structures.ReactivePrimitive
+#import core.structures.ReactiveProbable
+#import core.lang.Nanotime
+#import core.lang.Clock
+#import core.lang.Calendar
+#import core.lang.DateTime
+#import core.lang.Timer
+#import core.concurrent.VexThread
+#import core.concurrent.Compute
+#import core.concurrent.ReactiveThread
+#import core.terminal.Key
+#import core.terminal.Mouse
+#import core.terminal.KeyMap
+#import core.terminal.PianoKey
+#import core.io.Url
+#import core.io.Json
+#import core.io.FrameInbox
+#import core.io.Http
+#import core.io.WebSocket
+#import core.graphics.GraphicsBackend
+#import core.graphics.PixelFormat
+#import core.graphics.GpuDevice
+#import core.graphics.GpuBuffer
+#import core.graphics.GpuImage
+#import core.graphics.GpuCompute
 
 /**
  * Consolidated automated test suite for vexspoke.
  */
-final class Main {
+class Main {
     extern "string.h" {
         i32 strcmp(string a, string b);
     }
@@ -139,31 +154,8 @@ final class Main {
         return true;
     }
 
-    bool testOop() {
-        u64 tid = VexspokeType.make(1, VexspokeType.ID_HASH, false);
-        if (!VexspokeType.isValid(tid) || VexspokeType.classTag(tid) != VexspokeType.ID_HASH) {
-            Console.print("FAIL oop: VexspokeType");
-            return false;
-        }
-        Console.print("PASS oop");
-        return true;
-    }
-
-    bool testSpoke() {
-        Bespoke b = Bespoke();
-        Bespoke.setGraphicsState(b, Bespoke.State.ready);
-        bool ok = Bespoke.graphicsState(b) == Bespoke.State.ready;
-        deconstruct(b);
-        if (!ok) {
-            Console.print("FAIL spoke: Bespoke");
-            return false;
-        }
-        Console.print("PASS spoke");
-        return true;
-    }
-
     bool testEngine() {
-        Loop lp = Loop(nullptr, (any) 0, 16);
+        Loop lp = Loop(null, (any) 0, 16);
         bool ok = !Loop.isRunning(lp);
         Loop.stop(lp);
         deconstruct(lp);
@@ -182,11 +174,40 @@ final class Main {
         vals[2] = 50;
         vals[3] = 20;
         vals[4] = 30;
-        Arrays.sortInt(vals);
-        bool sortOk = vals[0] == 10 && vals[4] == 50 && Arrays.binarySearchInt(vals, 30) == 2;
+        Array.sort(vals);
+        bool sortOk = vals[0] == 10 && vals[4] == 50 && Array.binarySearch(vals, 30) == 2;
+        Array.reverse(vals);
+        bool revOk = vals[0] == 50 && vals[4] == 10 && Array.indexOf(vals, 30) == 2;
         deconstruct(vals);
-        if (!sortOk) {
-            Console.print("FAIL util: Arrays");
+        if (!sortOk || !revOk) {
+            Console.print("FAIL util: Array");
+            return false;
+        }
+
+        ArrayList<i32> list = ArrayList(4);
+        ArrayList.add(list, 10);
+        ArrayList.add(list, 20);
+        bool listOk = ArrayList.count(list) == 2 && !ArrayList.isEmpty(list) && ArrayList.get(list, 1) == 20;
+        ArrayList.clear(list);
+        bool clearOk = ArrayList.isEmpty(list);
+        ArrayList.close(list);
+        deconstruct(list);
+        if (!listOk || !clearOk) {
+            Console.print("FAIL util: ArrayList");
+            return false;
+        }
+
+        List<u32> poly = ArrayList();
+        List.add(poly, (u32) 10);
+        List.add(poly, (u32) 20);
+        List.set(poly, 0, (u32) 15);
+        u32 polyPop = List.pop(poly);
+        bool polyOk = List.count(poly) == 1 && !List.isEmpty(poly) && List.get(poly, 0) == (u32) 15 && polyPop == (u32) 20;
+        List.clear(poly);
+        polyOk = polyOk && List.isEmpty(poly);
+        deconstruct(poly);
+        if (!polyOk) {
+            Console.print("FAIL util: polymorphic List");
             return false;
         }
 
@@ -230,14 +251,17 @@ final class Main {
             return false;
         }
 
-        Str sb = Str(64);
-        Str.put(sb, "vex");
-        Str.putc(sb, 58);
-        Str.putI64(sb, -42);
-        bool strOk = !Str.isTruncated(sb) && strEq(Str.cstr(sb), "vex:-42");
+        StringBuilder sb = StringBuilder(64);
+        StringBuilder.append(sb, "vex");
+        StringBuilder.appendChar(sb, (utf8) ':');
+        StringBuilder.appendI64(sb, -42);
+        bool strOk = strEq(StringBuilder.toString(sb), "vex:-42");
         deconstruct(sb);
-        if (!strOk) {
-            Console.print("FAIL lang: Str");
+        utf8[] raw = String.toUtf8("hi");
+        bool utfOk = raw.len == 2 && raw[0] == (utf8) 'h' && raw[1] == (utf8) 'i';
+        deconstruct(raw);
+        if (!strOk || !utfOk) {
+            Console.print("FAIL lang: StringBuilder/String");
             return false;
         }
         Console.print("PASS lang");
@@ -248,7 +272,7 @@ final class Main {
         u64[] ptrs = u64[2];
         ptrs[0] = 11;
         ptrs[1] = 22;
-        Choice c = Choice(ptrs, nullptr, 2);
+        Choice c = Choice(ptrs, null, 2);
         bool cOk = Choice.length(c) == 2 && Choice.getObject(c, 0) == 11;
         deconstruct(c);
         deconstruct(ptrs);
@@ -273,7 +297,7 @@ final class Main {
             return false;
         }
 
-        Passive p = Passive(nullptr, nullptr, (any) 0);
+        Passive p = Passive(null, null, (any) 0);
         Passive.set(p, 7);
         bool pOk = Passive.get(p) == 7;
         deconstruct(p);
@@ -283,7 +307,7 @@ final class Main {
         }
 
         Probable pr = Probable((any) 1, 50, 100);
-        bool prOk = Probable.sample(pr, 10).ptr != nullptr && Probable.sample(pr, 90).ptr == nullptr;
+        bool prOk = Probable.sample(pr, 10).ptr != null && Probable.sample(pr, 90).ptr == null;
         deconstruct(pr);
         if (!prOk) {
             Console.print("FAIL objects: Probable");
@@ -294,39 +318,13 @@ final class Main {
         return true;
     }
 
-    bool testException() {
-        Exception ex = Exception(Exception.Category.runtime, "testException", "Main.vex", 1, "bad arg");
-        Exception.setDetails(ex, "detail");
-        bool ok = strEq(Exception.categoryName(Exception.Category.runtime), "RuntimeException");
-        deconstruct(ex);
-        if (!ok) {
-            Console.print("FAIL exception");
-            return false;
-        }
-        Console.print("PASS exception");
-        return true;
-    }
 
-    bool testNio() {
-        VexspokeMemory mem = VexspokeMemory(2097152);
-        u8[] blk = VexspokeMemory.allocBytes(mem, 64);
-        bool ok = blk.len == 64 && VexspokeMemory.activeBytes(mem) >= 64;
-        VexspokeMemory.reset(mem);
-        VexspokeMemory.close(mem);
-        deconstruct(mem);
-        if (!ok) {
-            Console.print("FAIL nio: VexspokeMemory");
-            return false;
-        }
-        Console.print("PASS nio");
-        return true;
-    }
 
     bool testIo() {
         VexHome vh = VexHome();
         string rootPath = VexHome.root();
-        string cachePath = VexHome.cache("test_suite");
-        bool ok = rootPath != nullptr && cachePath != nullptr;
+        string cachePath = VexHome.cacheDir("test_suite");
+        bool ok = rootPath != null && cachePath != null;
         deconstruct(vh);
         if (!ok) {
             Console.print("FAIL io: VexHome");
@@ -383,7 +381,7 @@ final class Main {
 
     bool testDeferred() {
         Dispatch d = Dispatch();
-        Dispatch.post(d, (any ud) { }, (any) 0);
+        Dispatch.post(d, (any ud) { if (ud.ptr != null) { Console.throw("unexpected ud"); } }, (any) 0);
         bool ok = Dispatch.pending(d) == 1 && Dispatch.drain(d) && Dispatch.getDrainedCount(d) == 1;
         Dispatch.close(d);
         deconstruct(d);
@@ -511,9 +509,7 @@ final class Main {
     }
 
     bool testCli() {
-        ConsoleUi.init();
-        ConsoleUi.drain();
-        ConsoleUi.shutdown();
+        ConsoleUi.log("cli_ok");
         Console.print("PASS cli");
         return true;
     }
@@ -544,7 +540,7 @@ final class Main {
 
         ReactiveObject ro = ReactiveObject((any) 5);
         ReactiveObject.set(ro, (any) 9);
-        bool roOk = ReactiveObject.get(ro).ptr != nullptr;
+        bool roOk = ReactiveObject.get(ro).ptr != null;
         ReactiveObject.close(ro);
         deconstruct(ro);
 
@@ -567,24 +563,7 @@ final class Main {
         return true;
     }
 
-    bool testReflection() {
-        MetaField mf = MetaField("x");
-        MetaStruct ms = MetaStruct("Point");
-        MetaStruct.add(ms, mf);
-        MetaClass mc = MetaClass("Point", ms);
-        bool ok = strEq(MetaClass.getName(mc), "Point") && MetaStruct.count(MetaClass.getLayout(mc)) == 1;
-        MetaClass.close(mc);
-        MetaStruct.close(ms);
-        deconstruct(mc);
-        deconstruct(ms);
-        deconstruct(mf);
-        if (!ok) {
-            Console.print("FAIL reflection");
-            return false;
-        }
-        Console.print("PASS reflection");
-        return true;
-    }
+
 
     bool testTime() {
         Nanotime.init();
@@ -609,7 +588,7 @@ final class Main {
     }
 
     bool testThread() {
-        Compute job = Compute((any ctx) { }, (any) 0, nullptr);
+        Compute job = Compute((any ctx) { if (ctx.ptr != null) { Console.throw("unexpected ctx"); } }, (any) 0, null);
         bool jobOk = Compute.isJob((any) job) && Compute.runJob((any) job);
         deconstruct(job);
 
@@ -680,24 +659,105 @@ final class Main {
     }
 
     bool testSystem() {
-        SystemInfo si = SystemInfo();
-        bool envCaptured = SystemInfo.getEnvironment(si, "/tmp/dbg", "/tmp/exp");
-        bool envOk = envCaptured && SystemInfo.hasEnv(si, "PATH");
-        HardwareInfo hw = HardwareInfo();
-        DisplayInfo di = DisplayInfo();
-        GraphicsInfo gi = GraphicsInfo();
-        bool hwOk = HardwareInfo.getCpuCoreCount(hw) >= 1 && HardwareInfo.getOperatingSystem(hw) != null;
-        bool diOk = DisplayInfo.getMonitorCount(di) >= 0;
-        bool giOk = GraphicsInfo.getPrimaryGraphicsApi(gi) != null;
-        deconstruct(gi);
-        deconstruct(di);
-        deconstruct(hw);
-        deconstruct(si);
-        if (!envOk || !hwOk || !diOk || !giOk) {
+        bool ok = System.cpuCount() >= 1 && System.pageSize() >= 4096 &&
+                  System.pid() > 0 && System.osName().len > 0 && System.arch().len > 0;
+        if (!ok) {
             Console.print("FAIL system");
             return false;
         }
         Console.print("PASS system");
+        return true;
+    }
+
+    bool testGraphics() {
+        u32 col = PixelFormat.packRgba((u8) 34, (u8) 68, (u8) 102, (u8) 255);
+        bool fmtOk = PixelFormat.red(col) == (u8) 34 && PixelFormat.green(col) == (u8) 68 &&
+                     PixelFormat.blue(col) == (u8) 102 && PixelFormat.alpha(col) == (u8) 255 &&
+                     PixelFormat.bytesPerPixel(PixelFormat.RGBA8_UNORM) == (u32) 4;
+        if (!fmtOk) {
+            Console.print("FAIL graphics: PixelFormat");
+            return false;
+        }
+
+        bool vkProbe = GpuDevice.isVulkanAvailable();
+        if (vkProbe && !GpuDevice.isMetalAvailable()) {
+            Console.print("FAIL graphics: unexpected backend state");
+            return false;
+        }
+
+        GpuDevice dev = GpuDevice();
+        if (!GpuDevice.isOpen(dev)) {
+            GpuBuffer closedBuf = GpuBuffer(dev, (bytes) 16);
+            GpuImage closedImg = GpuImage(dev, (u32) 4, (u32) 4, PixelFormat.RGBA8_UNORM);
+            bool safeClosed = !GpuBuffer.isOpen(closedBuf) && !GpuImage.isOpen(closedImg) &&
+                              strEq(GpuDevice.name(dev), "none") &&
+                              strEq(GraphicsBackend.backendName(GraphicsBackend.METAL), "Metal") &&
+                              strEq(GraphicsBackend.backendName(GraphicsBackend.VULKAN), "Vulkan");
+            GpuImage.close(closedImg);
+            deconstruct(closedImg);
+            GpuBuffer.close(closedBuf);
+            deconstruct(closedBuf);
+            GpuDevice.close(dev);
+            deconstruct(dev);
+            if (!safeClosed) {
+                Console.print("FAIL graphics: closed-device invariants");
+                return false;
+            }
+            Console.print("PASS graphics");
+            return true;
+        }
+        bool devOk = GpuDevice.name(dev).len > 0 && GpuDevice.maxBufferBytes(dev) > (u64) 0 && GpuDevice.waitIdle(dev);
+
+        GpuBuffer inBuf = GpuBuffer(dev, (bytes) 16);
+        GpuBuffer outBuf = GpuBuffer(dev, (bytes) 16);
+        u8[] src = u8[4];
+        src[0] = (u8) 10;
+        src[1] = (u8) 20;
+        src[2] = (u8) 30;
+        src[3] = (u8) 40;
+        u8[] dst = u8[4];
+        bool bufOk = GpuBuffer.isOpen(inBuf) && GpuBuffer.isOpen(outBuf) &&
+                     GpuBuffer.write(inBuf, (bytes) 0, src, (bytes) 0, (bytes) 4) &&
+                     GpuBuffer.read(inBuf, (bytes) 0, dst, (bytes) 0, (bytes) 4) &&
+                     dst[0] == (u8) 10 && dst[3] == (u8) 40;
+
+        GpuImage img = GpuImage(dev, (u32) 4, (u32) 4, PixelFormat.RGBA8_UNORM);
+        u8[] px = u8[64];
+        bool imgOk = GpuImage.isOpen(img) && GpuImage.clear(img, col) &&
+                     GpuImage.readback(img, px, GpuImage.strideBytes(img)) &&
+                     px[0] == (u8) 34 && px[1] == (u8) 68 && px[2] == (u8) 102 && px[3] == (u8) 255 &&
+                     px[60] == (u8) 34 && px[63] == (u8) 255;
+
+        bool compOk = true;
+        if (GpuDevice.backend(dev) == GraphicsBackend.METAL) {
+            string msl = "#include <metal_stdlib>\nusing namespace metal;\nkernel void double_u8(device const uchar* a [[buffer(0)]], device uchar* b [[buffer(1)]], uint gid [[thread_position_in_grid]]) { b[gid] = a[gid] * 2; }\n";
+            GpuCompute pipe = GpuCompute(dev, msl, "double_u8");
+            u8[] res = u8[4];
+            compOk = GpuCompute.isOpen(pipe) && GpuCompute.dispatch1D(pipe, inBuf, outBuf, null, (u32) 4) &&
+                     GpuBuffer.read(outBuf, (bytes) 0, res, (bytes) 0, (bytes) 4) &&
+                     res[0] == (u8) 20 && res[1] == (u8) 40 && res[2] == (u8) 60 && res[3] == (u8) 80;
+            deconstruct(res);
+            GpuCompute.close(pipe);
+            deconstruct(pipe);
+        }
+
+        deconstruct(px);
+        GpuImage.close(img);
+        deconstruct(img);
+        deconstruct(dst);
+        deconstruct(src);
+        GpuBuffer.close(outBuf);
+        deconstruct(outBuf);
+        GpuBuffer.close(inBuf);
+        deconstruct(inBuf);
+        GpuDevice.close(dev);
+        deconstruct(dev);
+
+        if (!devOk || !bufOk || !imgOk || !compOk) {
+            Console.print("FAIL graphics dev=", devOk, " buf=", bufOk, " img=", imgOk, " comp=", compOk);
+            return false;
+        }
+        Console.print("PASS graphics");
         return true;
     }
 
@@ -715,14 +775,10 @@ final class Main {
         bool ok = true;
         if (wants(filter, "math")) { ok = testMath() && ok; }
         if (wants(filter, "event")) { ok = testEvent() && ok; }
-        if (wants(filter, "oop")) { ok = testOop() && ok; }
-        if (wants(filter, "spoke")) { ok = testSpoke() && ok; }
         if (wants(filter, "engine")) { ok = testEngine() && ok; }
         if (wants(filter, "util")) { ok = testUtil() && ok; }
         if (wants(filter, "lang")) { ok = testLang() && ok; }
         if (wants(filter, "objects")) { ok = testObjects() && ok; }
-        if (wants(filter, "exception")) { ok = testException() && ok; }
-        if (wants(filter, "nio")) { ok = testNio() && ok; }
         if (wants(filter, "io")) { ok = testIo() && ok; }
         if (wants(filter, "struct")) { ok = testStruct() && ok; }
         if (wants(filter, "deferred")) { ok = testDeferred() && ok; }
@@ -731,12 +787,12 @@ final class Main {
         if (wants(filter, "cli")) { ok = testCli() && ok; }
         if (wants(filter, "regex")) { ok = testRegex() && ok; }
         if (wants(filter, "reactive")) { ok = testReactive() && ok; }
-        if (wants(filter, "reflection")) { ok = testReflection() && ok; }
         if (wants(filter, "time")) { ok = testTime() && ok; }
         if (wants(filter, "thread")) { ok = testThread() && ok; }
         if (wants(filter, "input")) { ok = testInput() && ok; }
         if (wants(filter, "net")) { ok = testNet() && ok; }
         if (wants(filter, "system")) { ok = testSystem() && ok; }
+        if (wants(filter, "graphics")) { ok = testGraphics() && ok; }
         if (!ok) {
             return 1;
         }

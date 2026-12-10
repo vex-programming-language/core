@@ -1,0 +1,186 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+/**
+ * Callback bundle for keyboard events (`onKeyDown`, `onKeyUp`, `onKeyRepeat`, `onCharTyped`).
+ *
+ * Use `KeyHandler` to register keyboard callbacks and attach them to a `Key` hub via
+ * `Key.addListener` or `Key.attachWindow`.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle; all setter and `dispatch*`
+ * methods run in O(1) time with zero allocations (`#hotcode`-safe if callbacks are).
+ * Release with `deconstruct(kh)`.
+ *
+ * Example:
+ * ```vex
+ * KeyHandler kh = KeyHandler();
+ * kh.setOnKeyDown(myKeyDown);
+ * deconstruct(kh);
+ * ```
+ *
+ * @field onKeyDown   callback invoked on key press (keyEvent, exactNanos)
+ * @field onKeyUp     callback invoked on key release (keyEvent, exactNanos)
+ * @field onKeyRepeat callback invoked on key auto-repeat (keyEvent, exactNanos)
+ * @field onCharTyped callback invoked on translated Unicode codepoint (character)
+ * @see core.terminal.Key
+ * @see core.terminal.KeyMap
+ */
+class KeyHandler {
+    struct {
+        fn(i32, u64) onKeyDown,
+        fn(i32, u64) onKeyUp,
+        fn(i32, u64) onKeyRepeat,
+        fn(u32) onCharTyped
+    }
+
+    /**
+     * Constructs a KeyHandler with all callback slots initialized to null.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.onKeyDown = null;
+        self.onKeyUp = null;
+        self.onKeyRepeat = null;
+        self.onCharTyped = null;
+    }
+
+    /**
+     * Registers or replaces the key-down callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (keyEvent, exactNanos), or null to clear
+     */
+    fn setOnKeyDown(self, fn(i32, u64) cb) {
+        self.onKeyDown = cb;
+    }
+
+    /**
+     * Registers or replaces the key-up callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (keyEvent, exactNanos), or null to clear
+     */
+    fn setOnKeyUp(self, fn(i32, u64) cb) {
+        self.onKeyUp = cb;
+    }
+
+    /**
+     * Registers or replaces the key-repeat callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (keyEvent, exactNanos), or null to clear
+     */
+    fn setOnKeyRepeat(self, fn(i32, u64) cb) {
+        self.onKeyRepeat = cb;
+    }
+
+    /**
+     * Registers or replaces the character-typed callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (character), or null to clear
+     */
+    fn setOnCharTyped(self, fn(u32) cb) {
+        self.onCharTyped = cb;
+    }
+
+    /**
+     * Dispatches a key-down event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param keyEvent   packed key code and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchKeyDown(self, i32 keyEvent, u64 exactNanos) {
+        if (self.onKeyDown != null) {
+            self.onKeyDown(keyEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a key-up event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param keyEvent   packed key code and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchKeyUp(self, i32 keyEvent, u64 exactNanos) {
+        if (self.onKeyUp != null) {
+            self.onKeyUp(keyEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a key-repeat event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param keyEvent   packed key code and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchKeyRepeat(self, i32 keyEvent, u64 exactNanos) {
+        if (self.onKeyRepeat != null) {
+            self.onKeyRepeat(keyEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a translated character-typed event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      handler instance
+     * @param character Unicode codepoint
+     */
+    fn dispatchCharTyped(self, u32 character) {
+        if (self.onCharTyped != null) {
+            self.onCharTyped(character);
+        }
+    }
+
+    /**
+     * Clears all registered key callbacks to null.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     */
+    fn clear(self) {
+        self.onKeyDown = null;
+        self.onKeyUp = null;
+        self.onKeyRepeat = null;
+        self.onCharTyped = null;
+    }
+}

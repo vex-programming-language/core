@@ -1,0 +1,94 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+/**
+ * Window focus state tracker storing the active `u32 windowId`.
+ *
+ * Use `Focus` to record and query which window currently owns keyboard and input focus.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle. `set`, `id`, and `isFocused`
+ * run in O(1) time with zero allocations (`#hotcode`-safe). Release with `deconstruct(f)`.
+ *
+ * Example:
+ * ```vex
+ * Focus f = Focus();
+ * f.set(1);
+ * bool active = f.isFocused(1);
+ * deconstruct(f);
+ * ```
+ *
+ * @field focusId atomic currently focused window ID (0 = BROADCAST)
+ * @see core.terminal.Key
+ * @see core.terminal.Mouse
+ */
+class Focus {
+    #final u32 BROADCAST = 0;
+
+    struct {
+        atomic u32 focusId
+    }
+
+    /**
+     * Constructs a Focus tracker initialized to BROADCAST (0).
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.focusId = (atomic) Focus.BROADCAST;
+    }
+
+    /**
+     * Updates the currently focused window ID.
+     *
+     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     *
+     * @param self     Focus instance
+     * @param windowId focused OS window ID, or Focus.BROADCAST for none
+     */
+    fn set(self, u32 windowId) {
+        self.focusId = (atomic) windowId;
+    }
+
+    /**
+     * Returns the currently focused window ID (Focus.BROADCAST if none).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Focus instance
+     * @return focused window ID
+     */
+    u32 id(self) {
+        return (u32) self.focusId;
+    }
+
+    /**
+     * Returns true if windowId matches the currently focused window ID.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Focus instance
+     * @param windowId window ID to test
+     * @return true when focused
+     */
+    bool isFocused(self, u32 windowId) {
+        return Focus.id(self) == windowId;
+    }
+}

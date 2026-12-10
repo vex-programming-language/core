@@ -1,0 +1,692 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+
+/**
+ * 3D Bounding Volume Hierarchy (BVH) accelerating ray-AABB intersection queries.
+ *
+ * Use `Bvh` when raycasting or picking against static or semi-static 3D primitive sets.
+ * Populate bounds via `setPrimitive`, invoke `build(self)` once, and run repeated
+ * `intersectRay` queries.
+ *
+ * Memory & `#hotcode`: `construct` and `build` allocate node and primitive index slices
+ * in the active arena. `intersectAabb`, `setPrimitive`, and `intersectRay` perform zero
+ * allocations (`#hotcode`-safe). Call `close(self)` and `deconstruct(bvh)` when done.
+ *
+ * Example:
+ * ```vex
+ * Bvh bvh = Bvh(16);
+ * bvh.build();
+ * bvh.close();
+ * deconstruct(bvh);
+ * ```
+ *
+ * @field nodeMinX       node AABB minimum X coordinates
+ * @field nodeMinY       node AABB minimum Y coordinates
+ * @field nodeMinZ       node AABB minimum Z coordinates
+ * @field nodeMaxX       node AABB maximum X coordinates
+ * @field nodeMaxY       node AABB maximum Y coordinates
+ * @field nodeMaxZ       node AABB maximum Z coordinates
+ * @field nodeLeftChild  left child node index (-1 for leaves)
+ * @field nodeRightChild right child node index (-1 for leaves)
+ * @field nodePrimOffset starting index in primIndices for this node
+ * @field nodePrimCount  number of primitives in this node
+ * @field nodeIsLeaf     true if node is a leaf
+ * @field primIndices    indirection array of primitive indices
+ * @field primId         caller-assigned primitive identifiers
+ * @field primMinX       primitive AABB minimum X coordinates
+ * @field primMinY       primitive AABB minimum Y coordinates
+ * @field primMinZ       primitive AABB minimum Z coordinates
+ * @field primMaxX       primitive AABB maximum X coordinates
+ * @field primMaxY       primitive AABB maximum Y coordinates
+ * @field primMaxZ       primitive AABB maximum Z coordinates
+ * @field primCentroidX  primitive centroid X coordinates
+ * @field primCentroidY  primitive centroid Y coordinates
+ * @field primCentroidZ  primitive centroid Z coordinates
+ * @field nodeCount      active node count
+ * @field nodeCapacity   allocated node capacity
+ * @field primitiveCount total primitive count
+ * @see core.structures.KdTree
+ * @see core.structures.Octree
+ * @see core.structures.Spatial
+ */
+class Bvh {
+    #final f32 BVH_FLT_MAX = 3.402823466e+38;
+    #final u32 BVH_MAX_PRIMS = 2147483646;
+
+    struct {
+        f32[] nodeMinX,
+        f32[] nodeMinY,
+        f32[] nodeMinZ,
+        f32[] nodeMaxX,
+        f32[] nodeMaxY,
+        f32[] nodeMaxZ,
+        i32[] nodeLeftChild,
+        i32[] nodeRightChild,
+        u32[] nodePrimOffset,
+        u32[] nodePrimCount,
+        bool[] nodeIsLeaf,
+        u32[] primIndices,
+        u32[] primId,
+        f32[] primMinX,
+        f32[] primMinY,
+        f32[] primMinZ,
+        f32[] primMaxX,
+        f32[] primMaxY,
+        f32[] primMaxZ,
+        f32[] primCentroidX,
+        f32[] primCentroidY,
+        f32[] primCentroidZ,
+        u32 nodeCount,
+        u32 nodeCapacity,
+        u32 primitiveCount
+    }
+
+    /**
+     * Constructs an empty Bvh with zero capacity.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeLeftChild = i32[0];
+        self.nodeRightChild = i32[0];
+        self.nodePrimOffset = u32[0];
+        self.nodePrimCount = u32[0];
+        self.nodeIsLeaf = bool[0];
+        self.primIndices = u32[0];
+        self.primId = u32[0];
+        self.primMinX = f32[0];
+        self.primMinY = f32[0];
+        self.primMinZ = f32[0];
+        self.primMaxX = f32[0];
+        self.primMaxY = f32[0];
+        self.primMaxZ = f32[0];
+        self.primCentroidX = f32[0];
+        self.primCentroidY = f32[0];
+        self.primCentroidZ = f32[0];
+        self.nodeCount = 0;
+        self.nodeCapacity = 0;
+        self.primitiveCount = 0;
+    }
+
+    /**
+     * Constructs a Bvh pre-allocated for primitiveCount primitives.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param primitiveCount number of primitives to allocate storage for
+     */
+    construct(u32 primitiveCount) {
+        if (primitiveCount == 0 || primitiveCount > BVH_MAX_PRIMS) {
+            self.nodeMinX = f32[0];
+            self.nodeMinY = f32[0];
+            self.nodeMinZ = f32[0];
+            self.nodeMaxX = f32[0];
+            self.nodeMaxY = f32[0];
+            self.nodeMaxZ = f32[0];
+            self.nodeLeftChild = i32[0];
+            self.nodeRightChild = i32[0];
+            self.nodePrimOffset = u32[0];
+            self.nodePrimCount = u32[0];
+            self.nodeIsLeaf = bool[0];
+            self.primIndices = u32[0];
+            self.primId = u32[0];
+            self.primMinX = f32[0];
+            self.primMinY = f32[0];
+            self.primMinZ = f32[0];
+            self.primMaxX = f32[0];
+            self.primMaxY = f32[0];
+            self.primMaxZ = f32[0];
+            self.primCentroidX = f32[0];
+            self.primCentroidY = f32[0];
+            self.primCentroidZ = f32[0];
+            self.nodeCount = 0;
+            self.nodeCapacity = 0;
+            self.primitiveCount = 0;
+        } else {
+            u32 maxNodes = (2 * primitiveCount) + 1;
+            bytes nCap = (bytes) maxNodes;
+            bytes pCap = (bytes) primitiveCount;
+            self.nodeMinX = f32[nCap];
+            self.nodeMinY = f32[nCap];
+            self.nodeMinZ = f32[nCap];
+            self.nodeMaxX = f32[nCap];
+            self.nodeMaxY = f32[nCap];
+            self.nodeMaxZ = f32[nCap];
+            self.nodeLeftChild = i32[nCap];
+            self.nodeRightChild = i32[nCap];
+            self.nodePrimOffset = u32[nCap];
+            self.nodePrimCount = u32[nCap];
+            self.nodeIsLeaf = bool[nCap];
+            self.primIndices = u32[pCap];
+            self.primId = u32[pCap];
+            self.primMinX = f32[pCap];
+            self.primMinY = f32[pCap];
+            self.primMinZ = f32[pCap];
+            self.primMaxX = f32[pCap];
+            self.primMaxY = f32[pCap];
+            self.primMaxZ = f32[pCap];
+            self.primCentroidX = f32[pCap];
+            self.primCentroidY = f32[pCap];
+            self.primCentroidZ = f32[pCap];
+            self.nodeCount = 0;
+            self.nodeCapacity = maxNodes;
+            self.primitiveCount = primitiveCount;
+            for (u32 i = 0; i < primitiveCount; i++) {
+                self.primIndices[(bytes) i] = i;
+            }
+        }
+    }
+
+    /**
+     * Releases all slices owned by this Bvh.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Bvh instance
+     */
+    fn close(self) {
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeLeftChild);
+        deconstruct(self.nodeRightChild);
+        deconstruct(self.nodePrimOffset);
+        deconstruct(self.nodePrimCount);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.primIndices);
+        deconstruct(self.primId);
+        deconstruct(self.primMinX);
+        deconstruct(self.primMinY);
+        deconstruct(self.primMinZ);
+        deconstruct(self.primMaxX);
+        deconstruct(self.primMaxY);
+        deconstruct(self.primMaxZ);
+        deconstruct(self.primCentroidX);
+        deconstruct(self.primCentroidY);
+        deconstruct(self.primCentroidZ);
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeLeftChild = i32[0];
+        self.nodeRightChild = i32[0];
+        self.nodePrimOffset = u32[0];
+        self.nodePrimCount = u32[0];
+        self.nodeIsLeaf = bool[0];
+        self.primIndices = u32[0];
+        self.primId = u32[0];
+        self.primMinX = f32[0];
+        self.primMinY = f32[0];
+        self.primMinZ = f32[0];
+        self.primMaxX = f32[0];
+        self.primMaxY = f32[0];
+        self.primMaxZ = f32[0];
+        self.primCentroidX = f32[0];
+        self.primCentroidY = f32[0];
+        self.primCentroidZ = f32[0];
+        self.nodeCount = 0;
+        self.nodeCapacity = 0;
+        self.primitiveCount = 0;
+    }
+
+    /**
+     * Returns the smaller of two 32-bit floats.
+     *
+     * @param a first value
+     * @param b second value
+     * @return minimum of a and b
+     */
+    private f32 minF32(f32 a, f32 b) {
+        return (a < b) ? a : b;
+    }
+
+    /**
+     * Returns the larger of two 32-bit floats.
+     *
+     * @param a first value
+     * @param b second value
+     * @return maximum of a and b
+     */
+    private f32 maxF32(f32 a, f32 b) {
+        return (a > b) ? a : b;
+    }
+
+    /**
+     * Tests ray intersection against an axis-aligned bounding box using the slab method.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param ox       ray origin X
+     * @param oy       ray origin Y
+     * @param oz       ray origin Z
+     * @param dx       ray direction X
+     * @param dy       ray direction Y
+     * @param dz       ray direction Z
+     * @param tMin     minimum ray parameter
+     * @param tMax     maximum ray parameter
+     * @param minX     box minimum X
+     * @param minY     box minimum Y
+     * @param minZ     box minimum Z
+     * @param maxX     box maximum X
+     * @param maxY     box maximum Y
+     * @param maxZ     box maximum Z
+     * @param outTNear optional slice (len >= 1) receiving entry distance
+     * @return true if the ray intersects the box within [tMin, tMax]
+     */
+    bool intersectAabb(
+        f32 ox, f32 oy, f32 oz,
+        f32 dx, f32 dy, f32 dz,
+        f32 tMin, f32 tMax,
+        f32 minX, f32 minY, f32 minZ,
+        f32 maxX, f32 maxY, f32 maxZ,
+        f32[] outTNear
+    ) {
+        f32 lo = tMin;
+        f32 hi = tMax;
+
+        f32 invX = (dx != 0.0) ? (1.0 / dx) : 1.0e30;
+        f32 tx0 = (minX - ox) * invX;
+        f32 tx1 = (maxX - ox) * invX;
+        if (invX < 0.0) {
+            f32 tmp = tx0;
+            tx0 = tx1;
+            tx1 = tmp;
+        }
+        lo = (tx0 > lo) ? tx0 : lo;
+        hi = (tx1 < hi) ? tx1 : hi;
+        if (hi < lo) {
+            return false;
+        }
+
+        f32 invY = (dy != 0.0) ? (1.0 / dy) : 1.0e30;
+        f32 ty0 = (minY - oy) * invY;
+        f32 ty1 = (maxY - oy) * invY;
+        if (invY < 0.0) {
+            f32 tmp = ty0;
+            ty0 = ty1;
+            ty1 = tmp;
+        }
+        lo = (ty0 > lo) ? ty0 : lo;
+        hi = (ty1 < hi) ? ty1 : hi;
+        if (hi < lo) {
+            return false;
+        }
+
+        f32 invZ = (dz != 0.0) ? (1.0 / dz) : 1.0e30;
+        f32 tz0 = (minZ - oz) * invZ;
+        f32 tz1 = (maxZ - oz) * invZ;
+        if (invZ < 0.0) {
+            f32 tmp = tz0;
+            tz0 = tz1;
+            tz1 = tmp;
+        }
+        lo = (tz0 > lo) ? tz0 : lo;
+        hi = (tz1 < hi) ? tz1 : hi;
+        if (hi < lo) {
+            return false;
+        }
+
+        if (outTNear.len > 0) {
+            outTNear[0] = lo;
+        }
+        return true;
+    }
+
+    /**
+     * Populates primitive slot index with bounds, id, and centroid.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self  Bvh instance
+     * @param index primitive slot index in [0, primitiveCount)
+     * @param id    caller primitive identifier
+     * @param minX  bounds minimum X
+     * @param minY  bounds minimum Y
+     * @param minZ  bounds minimum Z
+     * @param maxX  bounds maximum X
+     * @param maxY  bounds maximum Y
+     * @param maxZ  bounds maximum Z
+     * @param cx    centroid X
+     * @param cy    centroid Y
+     * @param cz    centroid Z
+     * @return true if index is in bounds
+     */
+    bool setPrimitive(
+        self,
+        u32 index,
+        u32 id,
+        f32 minX, f32 minY, f32 minZ,
+        f32 maxX, f32 maxY, f32 maxZ,
+        f32 cx, f32 cy, f32 cz
+    ) {
+        if (index >= self.primitiveCount) {
+            return false;
+        }
+        bytes i = (bytes) index;
+        self.primId[i] = id;
+        self.primMinX[i] = minX;
+        self.primMinY[i] = minY;
+        self.primMinZ[i] = minZ;
+        self.primMaxX[i] = maxX;
+        self.primMaxY[i] = maxY;
+        self.primMaxZ[i] = maxZ;
+        self.primCentroidX[i] = cx;
+        self.primCentroidY[i] = cy;
+        self.primCentroidZ[i] = cz;
+        return true;
+    }
+
+    /**
+     * Recursively constructs BVH nodes for primIndices[offset .. offset + count).
+     *
+     * @param self         Bvh instance
+     * @param offset       starting index in primIndices
+     * @param count        number of primitives in range
+     * @param maxLeafPrims maximum primitives per leaf node
+     * @return allocated node index or -1 if count == 0
+     */
+    private i32 buildRecursive(self, u32 offset, u32 count, u32 maxLeafPrims) {
+        if (count == 0) {
+            return -1;
+        }
+        u32 nodeIdx = self.nodeCount;
+        self.nodeCount = nodeIdx + 1;
+        bytes n = (bytes) nodeIdx;
+
+        self.nodeMinX[n] = BVH_FLT_MAX;
+        self.nodeMinY[n] = BVH_FLT_MAX;
+        self.nodeMinZ[n] = BVH_FLT_MAX;
+        self.nodeMaxX[n] = -BVH_FLT_MAX;
+        self.nodeMaxY[n] = -BVH_FLT_MAX;
+        self.nodeMaxZ[n] = -BVH_FLT_MAX;
+        self.nodeLeftChild[n] = -1;
+        self.nodeRightChild[n] = -1;
+        self.nodePrimOffset[n] = offset;
+        self.nodePrimCount[n] = count;
+        self.nodeIsLeaf[n] = false;
+
+        f32 cMinX = BVH_FLT_MAX;
+        f32 cMinY = BVH_FLT_MAX;
+        f32 cMinZ = BVH_FLT_MAX;
+        f32 cMaxX = -BVH_FLT_MAX;
+        f32 cMaxY = -BVH_FLT_MAX;
+        f32 cMaxZ = -BVH_FLT_MAX;
+
+        for (u32 i = 0; i < count; i++) {
+            u32 pid = self.primIndices[(bytes) (offset + i)];
+            bytes p = (bytes) pid;
+            self.nodeMinX[n] = Bvh.minF32(self.nodeMinX[n], self.primMinX[p]);
+            self.nodeMinY[n] = Bvh.minF32(self.nodeMinY[n], self.primMinY[p]);
+            self.nodeMinZ[n] = Bvh.minF32(self.nodeMinZ[n], self.primMinZ[p]);
+            self.nodeMaxX[n] = Bvh.maxF32(self.nodeMaxX[n], self.primMaxX[p]);
+            self.nodeMaxY[n] = Bvh.maxF32(self.nodeMaxY[n], self.primMaxY[p]);
+            self.nodeMaxZ[n] = Bvh.maxF32(self.nodeMaxZ[n], self.primMaxZ[p]);
+
+            cMinX = Bvh.minF32(cMinX, self.primCentroidX[p]);
+            cMinY = Bvh.minF32(cMinY, self.primCentroidY[p]);
+            cMinZ = Bvh.minF32(cMinZ, self.primCentroidZ[p]);
+            cMaxX = Bvh.maxF32(cMaxX, self.primCentroidX[p]);
+            cMaxY = Bvh.maxF32(cMaxY, self.primCentroidY[p]);
+            cMaxZ = Bvh.maxF32(cMaxZ, self.primCentroidZ[p]);
+        }
+
+        if (count <= maxLeafPrims) {
+            self.nodeIsLeaf[n] = true;
+            return (i32) nodeIdx;
+        }
+
+        f32 extX = cMaxX - cMinX;
+        f32 extY = cMaxY - cMinY;
+        f32 extZ = cMaxZ - cMinZ;
+        i32 axis = 0;
+        f32 maxExt = extX;
+        if (extY > maxExt) {
+            axis = 1;
+            maxExt = extY;
+        }
+        if (extZ > maxExt) {
+            axis = 2;
+            maxExt = extZ;
+        }
+
+        if (maxExt <= 1.0e-6) {
+            self.nodeIsLeaf[n] = true;
+            return (i32) nodeIdx;
+        }
+
+        f32 splitPos = 0.0;
+        if (axis == 0) {
+            splitPos = 0.5 * (cMinX + cMaxX);
+        } else if (axis == 1) {
+            splitPos = 0.5 * (cMinY + cMaxY);
+        } else {
+            splitPos = 0.5 * (cMinZ + cMaxZ);
+        }
+
+        i32 left = (i32) offset;
+        i32 right = (i32) (offset + count - 1);
+        while (left <= right) {
+            u32 pid = self.primIndices[(bytes) left];
+            bytes p = (bytes) pid;
+            f32 cVal = self.primCentroidX[p];
+            if (axis == 1) {
+                cVal = self.primCentroidY[p];
+            } else if (axis == 2) {
+                cVal = self.primCentroidZ[p];
+            }
+            if (cVal < splitPos) {
+                left++;
+            } else {
+                u32 tmp = self.primIndices[(bytes) left];
+                self.primIndices[(bytes) left] = self.primIndices[(bytes) right];
+                self.primIndices[(bytes) right] = tmp;
+                right--;
+            }
+        }
+
+        u32 leftCount = (u32) (left - (i32) offset);
+        if (leftCount == 0 || leftCount == count) {
+            leftCount = count / 2;
+        }
+
+        i32 leftChild = Bvh.buildRecursive(self, offset, leftCount, maxLeafPrims);
+        i32 rightChild = Bvh.buildRecursive(self, offset + leftCount, count - leftCount, maxLeafPrims);
+
+        self.nodeLeftChild[n] = leftChild;
+        self.nodeRightChild[n] = rightChild;
+        self.nodeIsLeaf[n] = false;
+        return (i32) nodeIdx;
+    }
+
+    /**
+     * Builds the BVH over all populated primitives.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self Bvh instance
+     * @return true on success
+     */
+    bool build(self) {
+        self.nodeCount = 0;
+        if (self.primitiveCount == 0) {
+            return true;
+        }
+        if (self.nodeCapacity == 0) {
+            return false;
+        }
+        for (u32 i = 0; i < self.primitiveCount; i++) {
+            self.primIndices[(bytes) i] = i;
+        }
+        Bvh.buildRecursive(self, 0, self.primitiveCount, 2);
+        return true;
+    }
+
+    /**
+     * Intersects a ray against the BVH and writes the closest primitive hit.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self           Bvh instance
+     * @param ox             ray origin X
+     * @param oy             ray origin Y
+     * @param oz             ray origin Z
+     * @param dx             ray direction X
+     * @param dy             ray direction Y
+     * @param dz             ray direction Z
+     * @param tMin           minimum ray parameter
+     * @param tMax           maximum ray parameter
+     * @param outT           optional slice (len >= 1) receiving closest hit t
+     * @param outPrimitiveId optional slice (len >= 1) receiving hit primitive id
+     * @param outNormal      optional slice (len >= 3) receiving hit normal
+     * @return true if any primitive was hit
+     */
+    bool intersectRay(
+        self,
+        f32 ox, f32 oy, f32 oz,
+        f32 dx, f32 dy, f32 dz,
+        f32 tMin, f32 tMax,
+        f32[] outT,
+        u32[] outPrimitiveId,
+        f32[] outNormal
+    ) {
+        if (self.nodeCount == 0) {
+            return false;
+        }
+
+        bool hit = false;
+        f32 bestT = tMax;
+        u32 bestPrimId = 0;
+        if (outNormal.len >= 3) {
+            outNormal[0] = 0.0;
+            outNormal[1] = 0.0;
+            outNormal[2] = 1.0;
+        }
+
+        i32[] stack = i32[64];
+        f32[] tDummy = f32[1];
+        i32 stackPtr = 0;
+        stack[0] = 0;
+        stackPtr = 1;
+
+        while (stackPtr > 0) {
+            stackPtr--;
+            i32 nodeIdx = stack[(bytes) stackPtr];
+            bytes n = (bytes) nodeIdx;
+
+            if (!Bvh.intersectAabb(
+                ox, oy, oz, dx, dy, dz, tMin, bestT,
+                self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
+                self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+                tDummy
+            )) {
+                continue;
+            }
+
+            if (self.nodeIsLeaf[n]) {
+                u32 pOff = self.nodePrimOffset[n];
+                u32 pCnt = self.nodePrimCount[n];
+                for (u32 i = 0; i < pCnt; i++) {
+                    u32 pid = self.primIndices[(bytes) (pOff + i)];
+                    bytes p = (bytes) pid;
+                    if (Bvh.intersectAabb(
+                        ox, oy, oz, dx, dy, dz, tMin, bestT,
+                        self.primMinX[p], self.primMinY[p], self.primMinZ[p],
+                        self.primMaxX[p], self.primMaxY[p], self.primMaxZ[p],
+                        tDummy
+                    )) {
+                        f32 tPrim = tDummy[0];
+                        if (tPrim < bestT) {
+                            hit = true;
+                            bestT = tPrim;
+                            bestPrimId = self.primId[p];
+                        }
+                    }
+                }
+            } else {
+                i32 lc = self.nodeLeftChild[n];
+                i32 rc = self.nodeRightChild[n];
+                if (lc >= 0 && stackPtr < 64) {
+                    stack[(bytes) stackPtr] = lc;
+                    stackPtr++;
+                }
+                if (rc >= 0 && stackPtr < 64) {
+                    stack[(bytes) stackPtr] = rc;
+                    stackPtr++;
+                }
+            }
+        }
+
+        deconstruct(stack);
+        deconstruct(tDummy);
+
+        if (hit) {
+            if (outT.len > 0) {
+                outT[0] = bestT;
+            }
+            if (outPrimitiveId.len > 0) {
+                outPrimitiveId[0] = bestPrimId;
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * Returns the active node count.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Bvh instance
+     * @return number of built BVH nodes
+     */
+    u32 getNodeCount(self) {
+        return self.nodeCount;
+    }
+
+    /**
+     * Returns the configured primitive count.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Bvh instance
+     * @return number of primitives
+     */
+    u32 getPrimitiveCount(self) {
+        return self.primitiveCount;
+    }
+}

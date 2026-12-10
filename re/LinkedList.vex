@@ -1,24 +1,60 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Arena-backed intrusive index doubly-linked list with zero raw pointers.
+ * Arena-backed index-linked doubly-linked list with zero raw pointers.
  *
- * All links use 32-bit slot indices (-1 denotes null) with O(1) pushFront,
- * pushBack, popFront, and popBack operations and automatic capacity doubling.
+ * Use `LinkedList<T>` when you want O(1) front/back insertion and removal backed by
+ * contiguous index arrays (`-1` denotes null) and an internal O(1) free-list slab.
+ * Prefer `core.re.Deque<T>` for tighter cache locality when stable node indices are
+ * not needed.
  *
- * @field vals      element storage array
- * @field nextIdx   next slot index per node (-1 if tail)
- * @field prevIdx   previous slot index per node (-1 if head)
- * @field used      occupancy flag per slot (0 = free, 1 = active)
- * @field head      index of the front element (-1 when empty)
- * @field tail      index of the back element (-1 when empty)
- * @field count     number of active elements in the list
+ * Memory & `#hotcode`: `construct`, `grow`, `allocSlot`, `pushFront`, and `pushBack`
+ * allocate when growing capacity. `popFront`, `popBack`, `front`, `back`, `freeSlot`,
+ * `len`, `isEmpty`, and `clear` never allocate (`#hotcode`-safe). Call
+ * `deconstruct(list)` when done.
+ *
+ * Example:
+ * ```vex
+ * LinkedList<i32> ll = LinkedList(8);
+ * ll.pushBack(10);
+ * ll.pushFront(5);
+ * i32 first = ll.popFront();
+ * deconstruct(ll);
+ * ```
+ *
+ * @field vals      element value storage slice
+ * @field nextIdx   next slot index per node (`-1` at tail)
+ * @field prevIdx   previous slot index per node (`-1` at head)
+ * @field used      occupancy flag per slot (`0` = free, `1` = active)
+ * @field head      slot index of front node (`-1` when empty)
+ * @field tail      slot index of back node (`-1` when empty)
+ * @field count     number of active elements
  * @field cap       total allocated slot capacity
- * @field freeList  stack of freed slot indices for O(1) reuse
- * @field freeCount number of indices currently on freeList
+ * @field freeList  LIFO stack of freed slot indices for O(1) reuse
+ * @field freeCount number of indices currently on `freeList`
  * @field nextBump  next never-used slot index
+ * @see core.re.Deque
+ * @see core.re.BitPool
  */
 class LinkedList {
     struct<T> {
@@ -36,9 +72,11 @@ class LinkedList {
     }
 
     /**
-     * Constructs an empty LinkedList with at least initialCap slots.
+     * Constructs an empty LinkedList with at least `initialCap` node slots (clamped to >= 8).
      *
-     * @param initialCap initial slot capacity (clamped to at least 8)
+     * Allocates 5 parallel arena slices; not `#hotcode`-safe.
+     *
+     * @param initialCap requested initial slot capacity (clamped to >= 8)
      */
     construct(bytes initialCap) {
         bytes c = initialCap;
@@ -63,7 +101,9 @@ class LinkedList {
     }
 
     /**
-     * Doubles the backing slot capacity while preserving all active nodes.
+     * Doubles the backing node pool while preserving all active links and free slots.
+     *
+     * Complexity: O(cap) time and space; allocates new arena slices.
      *
      * @param self list instance
      */
@@ -99,10 +139,12 @@ class LinkedList {
     }
 
     /**
-     * Allocates a free slot index in O(1) amortized time.
+     * Allocates a node slot index in O(1) amortized time from `freeList` or `nextBump`.
+     *
+     * Triggers `grow(self)` when `freeCount == 0` and `nextBump >= cap`.
      *
      * @param self list instance
-     * @return available slot index
+     * @return 0-based slot index ready for node initialization
      */
     i32 allocSlot(self) {
         if (self.freeCount > 0) {
@@ -118,10 +160,13 @@ class LinkedList {
     }
 
     /**
-     * Returns a slot index to the free list in O(1) time.
+     * Marks slot `idx` unused, clears its links to `-1`, and pushes it onto `freeList`.
+     *
+     * Precondition: `idx` must be a valid currently occupied slot index. O(1) time,
+     * zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @param idx  slot index to release
+     * @param idx  0-based slot index to release
      */
     fn freeSlot(self, i32 idx) {
         self.used[idx] = 0;
@@ -132,10 +177,13 @@ class LinkedList {
     }
 
     /**
-     * Prepends val to the front of the list in O(1) amortized time.
+     * Prepends `val` to the front of the list in O(1) amortized time.
+     *
+     * May trigger `grow(self)` if no free slots remain.
      *
      * @param self list instance
      * @param val  value to prepend
+     * @see LinkedList.popFront
      */
     fn pushFront(self, T val) {
         i32 idx = self.allocSlot();
@@ -153,10 +201,13 @@ class LinkedList {
     }
 
     /**
-     * Appends val to the back of the list in O(1) amortized time.
+     * Appends `val` to the back of the list in O(1) amortized time.
+     *
+     * May trigger `grow(self)` if no free slots remain.
      *
      * @param self list instance
      * @param val  value to append
+     * @see LinkedList.popBack
      */
     fn pushBack(self, T val) {
         i32 idx = self.allocSlot();
@@ -174,10 +225,13 @@ class LinkedList {
     }
 
     /**
-     * Removes and returns the front element in O(1) time; crashes if empty.
+     * Removes and returns the front element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("LinkedList.popFront: list is empty")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return front element value
+     * @return removed front element
      */
     T popFront(self) {
         if (self.head == -1) {
@@ -199,10 +253,13 @@ class LinkedList {
     }
 
     /**
-     * Removes and returns the back element in O(1) time; crashes if empty.
+     * Removes and returns the back element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("LinkedList.popBack: list is empty")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return back element value
+     * @return removed back element
      */
     T popBack(self) {
         if (self.tail == -1) {
@@ -224,10 +281,13 @@ class LinkedList {
     }
 
     /**
-     * Returns the front element without removing it; crashes if empty.
+     * Returns the front element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("LinkedList.front: list is empty")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return front element value
+     * @return front element
      */
     T front(self) {
         if (self.head == -1) {
@@ -238,10 +298,13 @@ class LinkedList {
     }
 
     /**
-     * Returns the back element without removing it; crashes if empty.
+     * Returns the back element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("LinkedList.back: list is empty")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return back element value
+     * @return back element
      */
     T back(self) {
         if (self.tail == -1) {
@@ -252,27 +315,33 @@ class LinkedList {
     }
 
     /**
-     * Returns the number of elements currently in the list.
+     * Returns the number of active elements in the list.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return active element count
+     * @return active element count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Returns true when the list contains zero elements.
+     * Returns true when the list contains zero elements (`len(self) == 0`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return true if count == 0
+     * @return true if empty
      */
     bool isEmpty(self) {
         return self.count == 0;
     }
 
     /**
-     * Clears all elements from the list and resets slot allocation state.
+     * Removes all elements and resets the internal slot pool while retaining capacity.
+     *
+     * Complexity: O(cap) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
      */

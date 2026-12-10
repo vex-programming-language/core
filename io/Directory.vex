@@ -1,0 +1,175 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Host OS filesystem directory handle and static folder operations.
+ *
+ * `Directory` cannot be constructed directly -- obtain a handle through
+ * `Directory.open(path)` or `Directory.create(path)`. Use `Directory` for
+ * checking directory existence, creating nested folders, listing entries,
+ * and removing empty directories.
+ *
+ * Memory & Lifecycle: release handles with `deconstruct(dir)`. Entry slices
+ * returned by `list` / `listEntries` are allocated in the active arena. All
+ * methods perform synchronous OS syscalls and are not `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * Directory dir = Directory.create("/tmp/vex_demo/sub");
+ * if (Directory.isValid(dir)) {
+ *     string[] items = Directory.list(dir);
+ * }
+ * deconstruct(dir);
+ * ```
+ *
+ * @field path  filesystem path bound to this directory handle
+ * @field valid true when the path existed as a directory when opened or created
+ * @see core.io.File
+ * @see core.io.VexHome
+ */
+class Directory {
+    extern "vex_os_shim.h" {
+        bool vex_os_dir_exists(string path);
+        bool vex_os_dir_create(string path);
+        bool vex_os_dir_create_all(string path);
+        bool vex_os_dir_remove(string path);
+        string[] vex_os_dir_list(string path);
+    }
+
+    struct {
+        string path,
+        bool valid
+    }
+
+    /**
+     * Private constructor backing `Directory.open` and `Directory.create`.
+     *
+     * @param path  filesystem path for this directory
+     * @param valid true if the directory exists on disk
+     */
+    private construct(string path, bool valid) {
+        self.path = path;
+        self.valid = valid;
+    }
+
+    /**
+     * Opens a handle to an existing directory at `path`.
+     *
+     * Does not create missing directories; check `Directory.isValid(d)`.
+     *
+     * @param path directory path to open
+     * @return `Directory` handle (`isValid == true` iff `path` is an existing directory)
+     */
+    Directory open(string path) {
+        bool ok = vex_os_dir_exists(path);
+        return Directory(path, ok);
+    }
+
+    /**
+     * Creates `path` (including any missing parent directories) and returns its handle.
+     *
+     * @param path directory path to create
+     * @return `Directory` handle (`isValid == true` on success)
+     */
+    Directory create(string path) {
+        bool ok = vex_os_dir_create_all(path);
+        return Directory(path, ok);
+    }
+
+    /**
+     * Reports whether this directory handle points to an existing directory.
+     *
+     * @param self directory instance
+     * @return true if valid and exists on disk
+     */
+    bool isValid(self) {
+        return self.valid && vex_os_dir_exists(self.path);
+    }
+
+    /**
+     * Returns the filesystem path bound to this directory handle.
+     *
+     * @param self directory instance
+     * @return directory path string
+     */
+    string path(self) {
+        return self.path;
+    }
+
+    /**
+     * Lists all entry names inside this directory (excluding `.` and `..`).
+     *
+     * @param self directory instance
+     * @return arena-allocated slice of entry names
+     */
+    string[] list(self) {
+        return vex_os_dir_list(self.path);
+    }
+
+    /**
+     * Returns true if `path` exists and is a directory.
+     *
+     * @param path filesystem path to probe
+     * @return true if `path` is an existing directory
+     */
+    bool exists(string path) {
+        return vex_os_dir_exists(path);
+    }
+
+    /**
+     * Creates a single directory at `path` idempotently.
+     *
+     * @param path directory path to create
+     * @return true if created or already exists as a directory
+     */
+    bool createDir(string path) {
+        return vex_os_dir_create(path);
+    }
+
+    /**
+     * Creates `path` and any missing parent directories idempotently.
+     *
+     * @param path directory path to create
+     * @return true if all directories exist or were created
+     */
+    bool createDirs(string path) {
+        return vex_os_dir_create_all(path);
+    }
+
+    /**
+     * Removes an empty directory at `path`.
+     *
+     * @param path directory path to remove
+     * @return true if removed, false if non-empty, missing, or permission denied
+     */
+    bool remove(string path) {
+        return vex_os_dir_remove(path);
+    }
+
+    /**
+     * Lists all entry names inside `path` (excluding `.` and `..`).
+     *
+     * @param path directory path to read
+     * @return arena-allocated slice of entry names
+     */
+    string[] listEntries(string path) {
+        return vex_os_dir_list(path);
+    }
+}

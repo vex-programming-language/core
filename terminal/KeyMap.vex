@@ -1,0 +1,706 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+#import core.terminal.Key
+#import core.terminal.Mouse
+
+/**
+ * Shortcut, chord, tap-count, and long-press gesture mapper bound to `Key` and `Mouse`.
+ *
+ * Use `KeyMap` to bind semantic actions to modifier chords, multi-tap sequences, or
+ * hold-duration thresholds without duplicating raw key-code checks across UI views.
+ *
+ * Memory & `#hotcode`: `construct` and binding registration allocate in the active
+ * arena; lookup and gesture classification perform zero allocations (`#hotcode`-safe).
+ * Call `close(self)` and `deconstruct(km)` when done.
+ *
+ * Example:
+ * ```vex
+ * KeyMap km = KeyMap();
+ * i64 g = KeyMap.gestureFromTaps(2);
+ * km.close();
+ * deconstruct(km);
+ * ```
+ *
+ * @field combos           flat array of registered combo IDs
+ * @field bindingSlots     parallel array of lightweight KeyMap callback slots
+ * @field count            number of active bindings
+ * @field capacity         allocated binding array capacity
+ * @field multiTapEnabled  true for windowed multi-tap, false for rhythm mode
+ * @field longPressNanos   LONG_PRESS hold threshold in nanoseconds (0 = disabled)
+ * @field lastCombo        most recently resolved combo ID
+ * @field keys             optional Key tracker for keyboard gesture resolution
+ * @field mouse            optional Mouse tracker for mouse gesture resolution
+ * @field slotFn           callback stored on a lightweight binding slot
+ * @see core.terminal.Key
+ * @see core.terminal.Mouse
+ */
+class KeyMap {
+    #final i64 KMODE_TAP = 0;
+    #final i64 KMODE_DOUBLE_TAP = (i64) 1 << 52;
+    #final i64 KMODE_TRIPLE_TAP = (i64) 2 << 52;
+    #final i64 KMODE_LONG_PRESS = (i64) 3 << 52;
+    #final i64 KMODE_DRAG = (i64) 4 << 52;
+    #final i64 KMODE_SCROLL = (i64) 5 << 52;
+    #final i64 KMODE_ZOOM = (i64) 6 << 52;
+
+    #final i64 KMOD_SHIFT = (i64) 1 << 32;
+    #final i64 KMOD_CMD = (i64) 1 << 36;
+    #final i64 KMOD_OPT = (i64) 1 << 40;
+    #final i64 KMOD_CTRL = (i64) 1 << 44;
+    #final i64 KMOD_FN = (i64) 1 << 48;
+
+    #final i64 KMOD_ALL_MASK = 0x000FFFFF00000000;
+    #final i64 KEY_CODE_MASK = 0x00000000FFFFFFFF;
+    #final i64 KMODE_MASK = 0x00F0000000000000;
+
+    #final u64 DEFAULT_LONG_PRESS_NANOS = 400000000;
+    #final i64 MOUSE_ID_MAX = 32;
+    #final u32 INITIAL_CAPACITY = 16;
+
+    struct {
+        i64[] combos,
+        KeyMap[] bindingSlots,
+        u32 count,
+        u32 capacity,
+        bool multiTapEnabled,
+        u64 longPressNanos,
+        i64 lastCombo,
+        Key keys,
+        Mouse mouse,
+        fn(i64) slotFn
+    }
+
+    /**
+     * Constructs an empty KeyMap with multi-tap enabled and a 400 ms hold threshold.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.combos = i64[(bytes) KeyMap.INITIAL_CAPACITY];
+        self.bindingSlots = KeyMap[(bytes) KeyMap.INITIAL_CAPACITY];
+        self.count = 0;
+        self.capacity = KeyMap.INITIAL_CAPACITY;
+        self.multiTapEnabled = true;
+        self.longPressNanos = KeyMap.DEFAULT_LONG_PRESS_NANOS;
+        self.lastCombo = 0;
+        self.keys = null;
+        self.mouse = null;
+        self.slotFn = null;
+    }
+
+    /**
+     * Constructs a KeyMap bound to the given Key and Mouse state trackers.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param keys  Key state tracker (or null)
+     * @param mouse Mouse state tracker (or null)
+     */
+    construct(Key keys, Mouse mouse) {
+        self.combos = i64[(bytes) KeyMap.INITIAL_CAPACITY];
+        self.bindingSlots = KeyMap[(bytes) KeyMap.INITIAL_CAPACITY];
+        self.count = 0;
+        self.capacity = KeyMap.INITIAL_CAPACITY;
+        self.multiTapEnabled = true;
+        self.longPressNanos = KeyMap.DEFAULT_LONG_PRESS_NANOS;
+        self.lastCombo = 0;
+        self.keys = keys;
+        self.mouse = mouse;
+        self.slotFn = null;
+    }
+
+    /**
+     * Constructs a lightweight callback-slot KeyMap entry without allocating tables.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param isSlot placeholder flag for lightweight binding slot
+     */
+    construct(bool isSlot) {
+        self.combos = i64[0];
+        self.bindingSlots = KeyMap[0];
+        self.count = 0;
+        self.capacity = 0;
+        self.multiTapEnabled = false;
+        self.longPressNanos = 0;
+        self.lastCombo = 0;
+        self.keys = null;
+        self.mouse = null;
+        self.slotFn = null;
+    }
+
+    /**
+     * Releases all binding arrays and slot entries idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self KeyMap instance
+     */
+    fn close(self) {
+        if (self.combos.len == 0 && self.bindingSlots.len == 0) {
+            return;
+        }
+        if (self.bindingSlots.len > 0) {
+            for (u32 i = 0; i < self.count; i++) {
+                KeyMap entry = self.bindingSlots[i];
+                if (entry != null) {
+                    self.bindingSlots[i] = null;
+                    deconstruct(entry);
+                }
+            }
+            deconstruct(self.bindingSlots);
+        }
+        if (self.combos.len > 0) {
+            deconstruct(self.combos);
+        }
+        self.count = 0;
+        self.capacity = 0;
+        self.keys = null;
+        self.mouse = null;
+    }
+
+    /**
+     * Attaches Key and Mouse state trackers used during combo building and resolution.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  KeyMap instance
+     * @param keys  Key state tracker (or null)
+     * @param mouse Mouse state tracker (or null)
+     */
+    fn setDevices(self, Key keys, Mouse mouse) {
+        self.keys = keys;
+        self.mouse = mouse;
+    }
+
+    /**
+     * Reads the current modifier nibbles from the attached Key state tracker.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return combined KMOD_* bitmask
+     */
+    i64 modifierState(self) {
+        if (self.keys == null) {
+            return 0;
+        }
+        i64 mods = 0;
+        if (Key.isDown(self.keys, Key.KEY_LEFT_SHIFT) || Key.isDown(self.keys, Key.KEY_RIGHT_SHIFT)) {
+            mods = mods | KeyMap.KMOD_SHIFT;
+        }
+        if (Key.isDown(self.keys, Key.KEY_LEFT_SUPER) || Key.isDown(self.keys, Key.KEY_RIGHT_SUPER)) {
+            mods = mods | KeyMap.KMOD_CMD;
+        }
+        if (Key.isDown(self.keys, Key.KEY_LEFT_ALT) || Key.isDown(self.keys, Key.KEY_RIGHT_ALT)) {
+            mods = mods | KeyMap.KMOD_OPT;
+        }
+        if (Key.isDown(self.keys, Key.KEY_LEFT_CONTROL) || Key.isDown(self.keys, Key.KEY_RIGHT_CONTROL)) {
+            mods = mods | KeyMap.KMOD_CTRL;
+        }
+        if (Key.isDown(self.keys, Key.KEY_MAC_FN)) {
+            mods = mods | KeyMap.KMOD_FN;
+        }
+        return mods;
+    }
+
+    /**
+     * Maps a tap count to KMODE_TAP, KMODE_DOUBLE_TAP, or KMODE_TRIPLE_TAP.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param taps tap count
+     * @return gesture mode constant
+     */
+    i64 gestureFromTaps(i32 taps) {
+        if (taps >= 3) {
+            return KeyMap.KMODE_TRIPLE_TAP;
+        }
+        if (taps == 2) {
+            return KeyMap.KMODE_DOUBLE_TAP;
+        }
+        return KeyMap.KMODE_TAP;
+    }
+
+    /**
+     * Maps a hold duration and threshold to KMODE_LONG_PRESS or KMODE_TAP.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param holdNanos               current hold duration in nanoseconds
+     * @param longPressThresholdNanos threshold in nanoseconds (0 disables)
+     * @return gesture mode constant
+     */
+    i64 gestureFromHoldDuration(u64 holdNanos, u64 longPressThresholdNanos) {
+        if (longPressThresholdNanos > 0 && holdNanos >= longPressThresholdNanos) {
+            return KeyMap.KMODE_LONG_PRESS;
+        }
+        return KeyMap.KMODE_TAP;
+    }
+
+    /**
+     * Assembles a combo ID from keyCode, gestureType, and live modifier state.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self        KeyMap instance
+     * @param keyCode     KEY_* or MOUSE_* code
+     * @param gestureType KMODE_* gesture constant
+     * @return assembled 64-bit combo ID
+     */
+    i64 buildCombo(self, i64 keyCode, i64 gestureType) {
+        return gestureType | keyCode | KeyMap.modifierState(self);
+    }
+
+    /**
+     * Builds a combo ID for a key, folding in multi-tap count when gestureType is KMODE_TAP.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self        KeyMap instance
+     * @param key         KEY_* code
+     * @param gestureType KMODE_* gesture constant
+     * @return assembled 64-bit combo ID
+     */
+    i64 buildComboForKey(self, i32 key, i64 gestureType) {
+        i64 gesture = gestureType;
+        if (self.keys != null && gesture == KeyMap.KMODE_TAP) {
+            i32 taps = Key.taps(self.keys, key);
+            if (taps > 1) {
+                gesture = KeyMap.gestureFromTaps(taps);
+            }
+        }
+        return gesture | (i64) key | KeyMap.modifierState(self);
+    }
+
+    /**
+     * Builds a combo ID for a mouse button, folding in multi-click count when KMODE_TAP.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self        KeyMap instance
+     * @param button      MOUSE_* button index
+     * @param gestureType KMODE_* gesture constant
+     * @return assembled 64-bit combo ID
+     */
+    i64 buildComboForMouse(self, i32 button, i64 gestureType) {
+        i64 gesture = gestureType;
+        if (self.mouse != null && gesture == KeyMap.KMODE_TAP) {
+            i32 taps = Mouse.taps(self.mouse, button);
+            if (taps > 1) {
+                gesture = KeyMap.gestureFromTaps(taps);
+            }
+        }
+        return gesture | (i64) button | KeyMap.modifierState(self);
+    }
+
+    /**
+     * Builds a combo ID for a held key using the given long-press threshold.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self                    KeyMap instance
+     * @param key                     KEY_* code
+     * @param longPressThresholdNanos hold threshold in nanoseconds
+     * @return assembled 64-bit combo ID
+     */
+    i64 buildComboForHold(self, i32 key, u64 longPressThresholdNanos) {
+        u64 hold = (self.keys != null) ? Key.currentHoldDurationNanos(self.keys, key) : (u64) 0;
+        i64 gesture = KeyMap.gestureFromHoldDuration(hold, longPressThresholdNanos);
+        return gesture | (i64) key | KeyMap.modifierState(self);
+    }
+
+    /**
+     * Registers or updates a combo binding, growing storage exponentially.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self  KeyMap instance
+     * @param combo 64-bit combo ID
+     * @param cb    callback invoked with the matched combo ID
+     * @return true if bound
+     */
+    bool bind(self, i64 combo, fn(i64) cb) {
+        if (cb == null) {
+            return false;
+        }
+        for (u32 i = 0; i < self.count; i++) {
+            KeyMap slot = self.bindingSlots[i];
+            if (self.combos[i] == combo && slot != null && slot.slotFn == cb) {
+                return true;
+            }
+        }
+        if (self.count >= self.capacity) {
+            u32 newCap = (self.capacity == 0) ? KeyMap.INITIAL_CAPACITY : self.capacity * 2;
+            i64[] nCombos = i64[(bytes) newCap];
+            KeyMap[] nSlots = KeyMap[(bytes) newCap];
+            for (u32 i = 0; i < self.count; i++) {
+                nCombos[i] = self.combos[i];
+                nSlots[i] = self.bindingSlots[i];
+            }
+            if (self.combos.len > 0) {
+                deconstruct(self.combos);
+            }
+            if (self.bindingSlots.len > 0) {
+                deconstruct(self.bindingSlots);
+            }
+            self.combos = nCombos;
+            self.bindingSlots = nSlots;
+            self.capacity = newCap;
+        }
+        KeyMap entry = KeyMap(true);
+        entry.slotFn = cb;
+        self.combos[self.count] = combo;
+        self.bindingSlots[self.count] = entry;
+        self.count = self.count + 1;
+        return true;
+    }
+
+    /**
+     * Removes a registered combo binding matching both combo ID and callback.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self  KeyMap instance
+     * @param combo 64-bit combo ID
+     * @param cb    callback passed to bind
+     * @return true if found and removed
+     */
+    bool unbind(self, i64 combo, fn(i64) cb) {
+        if (cb == null) {
+            return false;
+        }
+        for (u32 i = 0; i < self.count; i++) {
+            KeyMap entry = self.bindingSlots[i];
+            if (self.combos[i] == combo && entry != null && entry.slotFn == cb) {
+                self.count = self.count - 1;
+                if (i != self.count) {
+                    self.combos[i] = self.combos[self.count];
+                    self.bindingSlots[i] = self.bindingSlots[self.count];
+                }
+                self.bindingSlots[self.count] = null;
+                deconstruct(entry);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Scans bindings for an exact combo match and returns its binding slot or null.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `null` when absent or invalid.
+     *
+     * @param self      KeyMap instance
+     * @param liveCombo 64-bit combo ID to match
+     * @return matching KeyMap slot or null
+     */
+    KeyMap match(self, i64 liveCombo) {
+        for (u32 i = 0; i < self.count; i++) {
+            if (self.combos[i] == liveCombo && self.bindingSlots[i] != null) {
+                return self.bindingSlots[i];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Invokes the callback stored on a binding slot with the given combo ID.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  binding slot KeyMap
+     * @param combo 64-bit combo ID
+     */
+    fn invoke(self, i64 combo) {
+        if (self.slotFn != null) {
+            self.slotFn(combo);
+        }
+    }
+
+    /**
+     * Returns true when live Key/Mouse state satisfies the combo's gesture.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self  KeyMap instance
+     * @param combo 64-bit combo ID
+     * @return true when gesture matches
+     */
+    bool gestureMatches(self, i64 combo) {
+        i64 code = combo & KeyMap.KEY_CODE_MASK;
+        i64 kmode = combo & KeyMap.KMODE_MASK;
+
+        if (code < KeyMap.MOUSE_ID_MAX) {
+            if (self.mouse == null) {
+                return false;
+            }
+            i32 button = (i32) code;
+            if (kmode == KeyMap.KMODE_LONG_PRESS) {
+                if (self.longPressNanos == 0) {
+                    return false;
+                }
+                return Mouse.isDown(self.mouse, button)
+                    && Mouse.currentHoldDurationNanos(self.mouse, button) >= self.longPressNanos
+                    && !Mouse.isLongPressFired(self.mouse, button);
+            }
+            if (!self.multiTapEnabled) {
+                if (kmode != KeyMap.KMODE_TAP) {
+                    return false;
+                }
+                return Mouse.taps(self.mouse, button) > 0 && !Mouse.isDown(self.mouse, button);
+            }
+            i32 phase = Mouse.tapPhase(self.mouse, button);
+            if (phase == Mouse.MOUSE_TAP_PENDING) {
+                return false;
+            }
+            if (kmode == KeyMap.KMODE_TAP) {
+                return phase == Mouse.MOUSE_TAP_SINGLE && !Mouse.isDown(self.mouse, button);
+            }
+            if (kmode == KeyMap.KMODE_DOUBLE_TAP) {
+                return phase == Mouse.MOUSE_TAP_DOUBLE;
+            }
+            if (kmode == KeyMap.KMODE_TRIPLE_TAP) {
+                return phase == Mouse.MOUSE_TAP_TRIPLE;
+            }
+            return false;
+        }
+
+        if (self.keys == null) {
+            return false;
+        }
+        i32 key = (i32) code;
+        if (kmode == KeyMap.KMODE_LONG_PRESS) {
+            if (self.longPressNanos == 0) {
+                return false;
+            }
+            return Key.isDown(self.keys, key)
+                && Key.currentHoldDurationNanos(self.keys, key) >= self.longPressNanos
+                && !Key.isLongPressFired(self.keys, key);
+        }
+        if (!self.multiTapEnabled) {
+            if (kmode != KeyMap.KMODE_TAP) {
+                return false;
+            }
+            return Key.taps(self.keys, key) > 0 && !Key.isDown(self.keys, key);
+        }
+        i32 phase = Key.tapPhase(self.keys, key);
+        if (phase == Key.KEY_TAP_PENDING) {
+            return false;
+        }
+        if (kmode == KeyMap.KMODE_TAP) {
+            return phase == Key.KEY_TAP_SINGLE && !Key.isDown(self.keys, key);
+        }
+        if (kmode == KeyMap.KMODE_DOUBLE_TAP) {
+            return phase == Key.KEY_TAP_DOUBLE;
+        }
+        if (kmode == KeyMap.KMODE_TRIPLE_TAP) {
+            return phase == Key.KEY_TAP_TRIPLE;
+        }
+        return false;
+    }
+
+    /**
+     * Consumes the underlying Key or Mouse gesture counter after a match.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  KeyMap instance
+     * @param combo 64-bit combo ID
+     */
+    fn consumeGesture(self, i64 combo) {
+        i64 code = combo & KeyMap.KEY_CODE_MASK;
+        i64 kmode = combo & KeyMap.KMODE_MASK;
+        if (code < KeyMap.MOUSE_ID_MAX) {
+            if (self.mouse == null) {
+                return;
+            }
+            i32 button = (i32) code;
+            if (kmode == KeyMap.KMODE_LONG_PRESS) {
+                Mouse.setLongPressFired(self.mouse, button, true);
+            }
+            Mouse.resetTaps(self.mouse, button);
+        } else {
+            if (self.keys == null) {
+                return;
+            }
+            i32 key = (i32) code;
+            if (kmode == KeyMap.KMODE_LONG_PRESS) {
+                Key.setLongPressFired(self.keys, key, true);
+            }
+            Key.resetTaps(self.keys, key);
+        }
+    }
+
+    /**
+     * Resolves live Key/Mouse gesture state against the binding table once per frame.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self KeyMap instance
+     * @return true if a binding matched and fired
+     */
+    bool resolve(self) {
+        i64 liveMods = KeyMap.modifierState(self) & KeyMap.KMOD_ALL_MASK;
+        bool hasBest = false;
+        u32 bestIdx = 0;
+        i64 bestKm = -1;
+
+        for (u32 i = 0; i < self.count; i++) {
+            KeyMap slot = self.bindingSlots[i];
+            if (slot == null || slot.slotFn == null) {
+                continue;
+            }
+            i64 combo = self.combos[i];
+            i64 bm = combo & KeyMap.KMODE_MASK;
+            if (hasBest && bm <= bestKm) {
+                continue;
+            }
+            if ((combo & KeyMap.KMOD_ALL_MASK) != liveMods) {
+                continue;
+            }
+            if (!KeyMap.gestureMatches(self, combo)) {
+                continue;
+            }
+            hasBest = true;
+            bestIdx = i;
+            bestKm = bm;
+        }
+
+        for (u32 i = 0; i < self.count; i++) {
+            KeyMap slot = self.bindingSlots[i];
+            if (slot == null || slot.slotFn == null) {
+                continue;
+            }
+            i64 combo = self.combos[i];
+            if (!KeyMap.gestureMatches(self, combo)) {
+                continue;
+            }
+            if ((combo & KeyMap.KMOD_ALL_MASK) == liveMods) {
+                continue;
+            }
+            KeyMap.consumeGesture(self, combo);
+        }
+
+        if (!hasBest) {
+            return false;
+        }
+
+        i64 bestCombo = self.combos[bestIdx];
+        KeyMap.consumeGesture(self, bestCombo);
+        self.lastCombo = bestCombo;
+        KeyMap.invoke(self.bindingSlots[bestIdx], bestCombo);
+        return true;
+    }
+
+    /**
+     * Returns the combo ID fired by the most recent successful resolve call.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return most recently resolved combo ID
+     */
+    i64 lastCombo(self) {
+        return self.lastCombo;
+    }
+
+    /**
+     * Returns true if windowed multi-tap recognition is enabled.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return true when multi-tap is enabled
+     */
+    bool isMultiTapEnabled(self) {
+        return self.multiTapEnabled;
+    }
+
+    /**
+     * Enables or disables windowed multi-tap recognition (false = rhythm mode).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    KeyMap instance
+     * @param enabled true for multi-tap, false for instant singles
+     */
+    fn setMultiTapEnabled(self, bool enabled) {
+        self.multiTapEnabled = enabled;
+    }
+
+    /**
+     * Returns the LONG_PRESS hold threshold in nanoseconds (0 = disabled).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return hold threshold in nanoseconds
+     */
+    u64 getLongPressNanos(self) {
+        return self.longPressNanos;
+    }
+
+    /**
+     * Sets the LONG_PRESS hold threshold in nanoseconds (0 disables).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  KeyMap instance
+     * @param nanos hold threshold in nanoseconds
+     */
+    fn setLongPressNanos(self, u64 nanos) {
+        self.longPressNanos = nanos;
+    }
+
+    /**
+     * Returns the number of active bindings in this KeyMap.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return active binding count
+     */
+    u32 count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true if this KeyMap has zero active bindings.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self KeyMap instance
+     * @return true when empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+}

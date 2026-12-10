@@ -1,17 +1,55 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 /**
- * Deterministic non-cryptographic 64-bit hash functions (FNV-1a and SplitMix64).
+ * Deterministic non-cryptographic 64-bit hash and bit-avalanche utility functions.
+ *
+ * Use `Hash` for hash tables (`HashMap`, `HashSet`, `SymbolTable`), fingerprints,
+ * and deterministic bucketing. Implements SplitMix64 (`mix64`) and 64-bit FNV-1a
+ * (`FNV_OFFSET = 0xCBF29CE484222325`, `FNV_PRIME = 0x100000001B3`). Do NOT use for
+ * cryptographic signatures or password hashing.
+ *
+ * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
+ * and is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * u64 h = Hash.mix64(Hash.stringFnv1a("vexlang"));
+ * ```
+ *
+ * @see core.re.HashMap
+ * @see core.re.HashSet
+ * @see core.re.SymbolTable
  */
-final class Hash {
-    final u64 FNV_OFFSET = 0xCBF29CE484222325;
-    final u64 FNV_PRIME = 0x100000001B3;
+class Hash {
+    #final u64 FNV_OFFSET = 0xCBF29CE484222325;
+    #final u64 FNV_PRIME = 0x100000001B3;
 
     /**
-     * Mixes a 64-bit integer using SplitMix64 finalizer.
+     * Applies the SplitMix64 bijective finalizer to avalanche all 64 bits of `x`.
      *
-     * @param x input 64-bit key
-     * @return mixed 64-bit hash
+     * Deterministic, O(1) time, zero allocations (`#hotcode`-safe). Suitable for
+     * conditioning sequential integers or raw FNV-1a outputs before power-of-two masking.
+     *
+     * @param x raw 64-bit input
+     * @return well-mixed 64-bit hash value
      */
     u64 mix64(u64 x) {
         u64 z = x + 0x9E3779B97F4A7C15;
@@ -21,10 +59,13 @@ final class Hash {
     }
 
     /**
-     * Computes 64-bit FNV-1a hash over a byte slice.
+     * Computes the 64-bit FNV-1a hash of a `u8[]` byte slice.
      *
-     * @param data byte slice
-     * @return 64-bit hash
+     * An empty slice returns `FNV_OFFSET` (`0xCBF29CE484222325`). Complexity: O(data.len)
+     * time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data input byte slice
+     * @return 64-bit FNV-1a hash
      */
     u64 bytesFnv1a(u8[] data) {
         u64 h = FNV_OFFSET;
@@ -36,12 +77,15 @@ final class Hash {
     }
 
     /**
-     * Computes 64-bit FNV-1a hash over a mutable chars slice.
+     * Computes the 64-bit FNV-1a hash of a `utf8[]` byte slice.
      *
-     * @param text chars slice
-     * @return 64-bit hash
+     * An empty slice returns `FNV_OFFSET`. Complexity: O(text.len) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param text input UTF-8 byte slice
+     * @return 64-bit FNV-1a hash
      */
-    u64 charsFnv1a(chars text) {
+    u64 utf8Fnv1a(utf8[] text) {
         u64 h = FNV_OFFSET;
         for (bytes i = 0; i < text.len; i++) {
             h = h ^ (u64) ((u8) text[i]);
@@ -51,10 +95,13 @@ final class Hash {
     }
 
     /**
-     * Computes 64-bit FNV-1a hash over an immutable string.
+     * Computes the 64-bit FNV-1a hash of a `string` over its UTF-8 byte sequence.
+     *
+     * An empty string returns `FNV_OFFSET`. Complexity: O(s.len) time, zero allocations
+     * (`#hotcode`-safe).
      *
      * @param s input string
-     * @return 64-bit hash
+     * @return 64-bit FNV-1a hash
      */
     u64 stringFnv1a(string s) {
         u64 h = FNV_OFFSET;

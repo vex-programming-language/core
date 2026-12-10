@@ -1,0 +1,1720 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Zero-dependency arena-backed JSON parser and DOM node inspector.
+ *
+ * Use `Json` to parse JSON documents into an indexed node pool (`rootRef()`) and query
+ * object members, array elements, strings, numbers, and booleans without dynamic per-node
+ * heap allocations.
+ *
+ * Memory & `#hotcode`: `construct` allocates fixed-capacity node and scratch pools (default
+ * or explicit `nodeCap`/`scratchCap`). `parse` resets and reuses those pools. Query
+ * methods (`rootRef`, `isOk`, `member`, etc.) perform zero allocations (`#hotcode`-safe).
+ * Call `close(self)` and `deconstruct(doc)` when done.
+ *
+ * Example:
+ * ```vex
+ * Json doc = Json();
+ * if (doc.parse("{\"ok\":true}")) {
+ *     i32 root = doc.rootRef();
+ * }
+ * doc.close();
+ * deconstruct(doc);
+ * ```
+ *
+ * @field nodeCap       maximum number of nodes in the pool
+ * @field nodeCount     number of allocated nodes
+ * @field nodeType      node type tags
+ * @field nodeChild     first element or member node index (-1 if none)
+ * @field nodeNext      next sibling node index (-1 if none)
+ * @field nodeOffset    string or key start offset in src or scratch
+ * @field nodeLength    decoded string or key byte length
+ * @field nodeInScratch true when nodeOffset indexes into scratch
+ * @field nodeNumber    numeric payload for number nodes
+ * @field src           source JSON text
+ * @field scratch       decode arena for escaped strings
+ * @field scratchCap    capacity of scratch arena in bytes
+ * @field scratchUsed   bytes used in scratch arena
+ * @field root          root node index (-1 if none)
+ * @field ok            parse success flag
+ * @field cursor        current byte offset in src during parsing
+ * @field wOut          streaming writer destination slice
+ * @field wCap          streaming writer capacity in bytes
+ * @field wUsed         bytes written by streaming writer
+ * @field wOk           streaming writer status flag
+ * @field wDepth        current container nesting depth in streaming writer
+ * @field wNeedComma    per-depth comma tracking flags
+ * @see core.io.NetFacade
+ * @see core.io.Http
+ */
+class Json {
+    extern "shim/net_posix.h" {
+        bool net_posix_parse_f64(string src, bytes startOffset, f64[] valOut, bytes[] endOut);
+        i64 net_posix_format_f64(f64 v, utf8[] outBuf);
+    }
+
+    #final i32 MAX_DEPTH = 32;
+    #final u32 DEFAULT_NODE_CAP = 256;
+    #final u32 DEFAULT_SCRATCH_CAP = 4096;
+
+    class JsonType {
+        enum jsonNull;
+        enum jsonFalse;
+        enum jsonTrue;
+        enum jsonNumber;
+        enum jsonString;
+        enum jsonArray;
+        enum jsonObject;
+    }
+
+    struct {
+        u32 nodeCap,
+        u32 nodeCount,
+        u8[] nodeType,
+        i32[] nodeChild,
+        i32[] nodeNext,
+        u32[] nodeOffset,
+        u32[] nodeLength,
+        bool[] nodeInScratch,
+        f64[] nodeNumber,
+        string src,
+        utf8[] scratch,
+        u32 scratchCap,
+        u32 scratchUsed,
+        i32 root,
+        bool ok,
+        bytes cursor,
+        utf8[] wOut,
+        bytes wCap,
+        bytes wUsed,
+        bool wOk,
+        i32 wDepth,
+        bool[] wNeedComma
+    }
+
+    /**
+     * Constructs a Json instance with default node (256) and scratch (4096) capacities.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        u32 nc = Json.DEFAULT_NODE_CAP;
+        u32 sc = Json.DEFAULT_SCRATCH_CAP;
+        self.nodeCap = nc;
+        self.nodeCount = 0;
+        self.nodeType = u8[nc];
+        self.nodeChild = i32[nc];
+        self.nodeNext = i32[nc];
+        self.nodeOffset = u32[nc];
+        self.nodeLength = u32[nc];
+        self.nodeInScratch = bool[nc];
+        self.nodeNumber = f64[nc];
+        self.src = "";
+        self.scratch = utf8[sc];
+        self.scratchCap = sc;
+        self.scratchUsed = 0;
+        self.root = -1;
+        self.ok = false;
+        self.cursor = 0;
+        self.wOut = utf8[0];
+        self.wCap = 0;
+        self.wUsed = 0;
+        self.wOk = false;
+        self.wDepth = 0;
+        self.wNeedComma = bool[Json.MAX_DEPTH];
+    }
+
+    /**
+     * Constructs a Json instance with caller-specified node and scratch capacities.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param nodeCap    maximum number of nodes in the pool
+     * @param scratchCap capacity of the escape-decode scratch arena in bytes
+     */
+    construct(u32 nodeCap, u32 scratchCap) {
+        u32 nc = (nodeCap > 0) ? nodeCap : 1;
+        u32 sc = (scratchCap > 0) ? scratchCap : 1;
+        self.nodeCap = nc;
+        self.nodeCount = 0;
+        self.nodeType = u8[nc];
+        self.nodeChild = i32[nc];
+        self.nodeNext = i32[nc];
+        self.nodeOffset = u32[nc];
+        self.nodeLength = u32[nc];
+        self.nodeInScratch = bool[nc];
+        self.nodeNumber = f64[nc];
+        self.src = "";
+        self.scratch = utf8[sc];
+        self.scratchCap = sc;
+        self.scratchUsed = 0;
+        self.root = -1;
+        self.ok = false;
+        self.cursor = 0;
+        self.wOut = utf8[0];
+        self.wCap = 0;
+        self.wUsed = 0;
+        self.wOk = false;
+        self.wDepth = 0;
+        self.wNeedComma = bool[Json.MAX_DEPTH];
+    }
+
+    /**
+     * Releases all owned node and scratch pools idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Json instance
+     */
+    fn close(self) {
+        if (self.nodeType.len > 0) {
+            deconstruct(self.nodeType);
+            self.nodeType = {};
+        }
+        if (self.nodeChild.len > 0) {
+            deconstruct(self.nodeChild);
+            self.nodeChild = i32[0];
+        }
+        if (self.nodeNext.len > 0) {
+            deconstruct(self.nodeNext);
+            self.nodeNext = i32[0];
+        }
+        if (self.nodeOffset.len > 0) {
+            deconstruct(self.nodeOffset);
+            self.nodeOffset = u32[0];
+        }
+        if (self.nodeLength.len > 0) {
+            deconstruct(self.nodeLength);
+            self.nodeLength = u32[0];
+        }
+        if (self.nodeInScratch.len > 0) {
+            deconstruct(self.nodeInScratch);
+            self.nodeInScratch = bool[0];
+        }
+        if (self.nodeNumber.len > 0) {
+            deconstruct(self.nodeNumber);
+            self.nodeNumber = f64[0];
+        }
+        if (self.scratch.len > 0) {
+            deconstruct(self.scratch);
+            self.scratch = utf8[0];
+        }
+        if (self.wNeedComma.len > 0) {
+            deconstruct(self.wNeedComma);
+            self.wNeedComma = bool[0];
+        }
+        self.nodeCap = 0;
+        self.nodeCount = 0;
+        self.scratchCap = 0;
+        self.scratchUsed = 0;
+        self.root = -1;
+        self.ok = false;
+        self.wOk = false;
+    }
+
+    /**
+     * Allocates a fresh node from the pool and initializes its fields.
+     *
+     * @param self Json instance
+     * @return node index, or -1 if the pool is exhausted
+     */
+    private i32 allocNode(self) {
+        if (self.nodeCount >= self.nodeCap) {
+            return -1;
+        }
+        i32 idx = (i32) self.nodeCount;
+        self.nodeType[idx] = (u8) JsonType.jsonNull;
+        self.nodeChild[idx] = -1;
+        self.nodeNext[idx] = -1;
+        self.nodeOffset[idx] = 0;
+        self.nodeLength[idx] = 0;
+        self.nodeInScratch[idx] = false;
+        self.nodeNumber[idx] = 0.0;
+        self.nodeCount = self.nodeCount + 1;
+        return idx;
+    }
+
+    /**
+     * Advances cursor past JSON whitespace characters.
+     *
+     * @param self Json instance
+     */
+    private fn skipWs(self) {
+        bytes n = self.src.len;
+        while (self.cursor < n) {
+            utf8 c = self.src[self.cursor];
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                self.cursor = self.cursor + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Marks the document parse as failed and returns false.
+     *
+     * @param self Json instance
+     * @return always false
+     */
+    private bool fail(self) {
+        self.ok = false;
+        return false;
+    }
+
+    /**
+     * Checks whether src matches literal lit at the current cursor.
+     *
+     * @param self Json instance
+     * @param lit  literal keyword to match
+     * @return true if lit matches at cursor
+     */
+    private bool matchLit(self, string lit) {
+        bytes n = lit.len;
+        if (self.cursor + n > self.src.len) {
+            return false;
+        }
+        for (bytes i = 0; i < n; i++) {
+            if (self.src[self.cursor + i] != lit[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Decodes a JSON string body starting after the opening quote.
+     *
+     * @param self           Json instance
+     * @param offOut         single-element u32 slice receiving start offset
+     * @param lenOut         single-element u32 slice receiving decoded byte length
+     * @param scratchFlagOut single-element bool slice set to true if copied to scratch
+     * @return true on valid string, false on syntax or capacity error
+     */
+    private bool parseStringBody(self, u32[] offOut, u32[] lenOut, bool[] scratchFlagOut) {
+        bytes n = self.src.len;
+        bytes start = self.cursor;
+        bytes q = start;
+        while (q < n && self.src[q] != '"' && self.src[q] != '\\') {
+            q = q + 1;
+        }
+        if (q < n && self.src[q] == '"') {
+            offOut[0] = (u32) start;
+            lenOut[0] = (u32) (q - start);
+            scratchFlagOut[0] = false;
+            self.cursor = q + 1;
+            return true;
+        }
+        if (q >= n) {
+            return Json.fail(self);
+        }
+
+        u32 dstStart = self.scratchUsed;
+        u32 outIdx = dstStart;
+        u32 cap = self.scratchCap;
+        self.cursor = start;
+        while (self.cursor < n && self.src[self.cursor] != '"') {
+            utf8 c = self.src[self.cursor];
+            if (c == '\\') {
+                self.cursor = self.cursor + 1;
+                if (self.cursor >= n) {
+                    return Json.fail(self);
+                }
+                utf8 esc = self.src[self.cursor];
+                if (esc == '"') {
+                    c = (utf8) '"';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == '\\') {
+                    c = (utf8) '\\';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == '/') {
+                    c = (utf8) '/';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 'b') {
+                    c = (utf8) '\b';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 'f') {
+                    c = (utf8) '\f';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 'n') {
+                    c = (utf8) '\n';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 'r') {
+                    c = (utf8) '\r';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 't') {
+                    c = (utf8) '\t';
+                    self.cursor = self.cursor + 1;
+                } else if (esc == 'u') {
+                    u32 cp = 0;
+                    for (i32 i = 0; i < 4; i++) {
+                        self.cursor = self.cursor + 1;
+                        if (self.cursor >= n) {
+                            return Json.fail(self);
+                        }
+                        utf8 h = self.src[self.cursor];
+                        cp = cp << 4;
+                        if (h >= '0' && h <= '9') {
+                            cp = cp | (u32) (h - '0');
+                        } else if (h >= 'a' && h <= 'f') {
+                            cp = cp | (u32) (h - 'a' + 10);
+                        } else if (h >= 'A' && h <= 'F') {
+                            cp = cp | (u32) (h - 'A' + 10);
+                        } else {
+                            return Json.fail(self);
+                        }
+                    }
+                    self.cursor = self.cursor + 1;
+                    if (cp < 0x80) {
+                        if (outIdx + 1 > cap) {
+                            return Json.fail(self);
+                        }
+                        self.scratch[outIdx] = (utf8) cp;
+                        outIdx = outIdx + 1;
+                    } else if (cp < 0x800) {
+                        if (outIdx + 2 > cap) {
+                            return Json.fail(self);
+                        }
+                        self.scratch[outIdx] = (utf8) (0xC0 | (cp >> 6));
+                        self.scratch[outIdx + 1] = (utf8) (0x80 | (cp & 0x3F));
+                        outIdx = outIdx + 2;
+                    } else {
+                        if (outIdx + 3 > cap) {
+                            return Json.fail(self);
+                        }
+                        self.scratch[outIdx] = (utf8) (0xE0 | (cp >> 12));
+                        self.scratch[outIdx + 1] = (utf8) (0x80 | ((cp >> 6) & 0x3F));
+                        self.scratch[outIdx + 2] = (utf8) (0x80 | (cp & 0x3F));
+                        outIdx = outIdx + 3;
+                    }
+                    continue;
+                } else {
+                    return Json.fail(self);
+                }
+            } else {
+                self.cursor = self.cursor + 1;
+            }
+            if (outIdx + 1 > cap) {
+                return Json.fail(self);
+            }
+            self.scratch[outIdx] = c;
+            outIdx = outIdx + 1;
+        }
+        if (self.cursor >= n || self.src[self.cursor] != '"') {
+            return Json.fail(self);
+        }
+        self.cursor = self.cursor + 1;
+
+        offOut[0] = dstStart;
+        lenOut[0] = outIdx - dstStart;
+        scratchFlagOut[0] = true;
+        if (outIdx < cap) {
+            self.scratch[outIdx] = (utf8) 0;
+            self.scratchUsed = outIdx + 1;
+        } else {
+            self.scratchUsed = outIdx;
+        }
+        return true;
+    }
+
+    /**
+     * Parses a JSON object starting at '{'.
+     *
+     * @param self  Json instance
+     * @param out   single-element i32 slice receiving object node index
+     * @param depth current recursion depth
+     * @return true on success
+     */
+    private bool parseObject(self, i32[] out, i32 depth) {
+        i32 obj = Json.allocNode(self);
+        if (obj < 0) {
+            return Json.fail(self);
+        }
+        self.nodeType[obj] = (u8) JsonType.jsonObject;
+        self.cursor = self.cursor + 1;
+        Json.skipWs(self);
+
+        if (self.cursor < self.src.len && self.src[self.cursor] == '}') {
+            self.cursor = self.cursor + 1;
+            out[0] = obj;
+            return true;
+        }
+
+        i32 tail = -1;
+        u32[] kOff = u32[1];
+        u32[] kLen = u32[1];
+        bool[] kScratch = bool[1];
+        i32[] valRef = i32[1];
+        bool okLoop = true;
+
+        while (true) {
+            Json.skipWs(self);
+            if (self.cursor >= self.src.len || self.src[self.cursor] != '"') {
+                okLoop = Json.fail(self);
+                break;
+            }
+            self.cursor = self.cursor + 1;
+            if (!Json.parseStringBody(self, kOff, kLen, kScratch)) {
+                okLoop = Json.fail(self);
+                break;
+            }
+            Json.skipWs(self);
+            if (self.cursor >= self.src.len || self.src[self.cursor] != ':') {
+                okLoop = Json.fail(self);
+                break;
+            }
+            self.cursor = self.cursor + 1;
+
+            i32 member = Json.allocNode(self);
+            if (member < 0) {
+                okLoop = Json.fail(self);
+                break;
+            }
+            self.nodeOffset[member] = kOff[0];
+            self.nodeLength[member] = kLen[0];
+            self.nodeInScratch[member] = kScratch[0];
+            if (!Json.parseValue(self, valRef, depth + 1)) {
+                okLoop = Json.fail(self);
+                break;
+            }
+            self.nodeChild[member] = valRef[0];
+
+            if (tail < 0) {
+                self.nodeChild[obj] = member;
+            } else {
+                self.nodeNext[tail] = member;
+            }
+            tail = member;
+
+            Json.skipWs(self);
+            if (self.cursor < self.src.len && self.src[self.cursor] == ',') {
+                self.cursor = self.cursor + 1;
+                continue;
+            }
+            if (self.cursor < self.src.len && self.src[self.cursor] == '}') {
+                self.cursor = self.cursor + 1;
+                break;
+            }
+            okLoop = Json.fail(self);
+            break;
+        }
+
+        deconstruct(kOff);
+        deconstruct(kLen);
+        deconstruct(kScratch);
+        deconstruct(valRef);
+        if (okLoop) {
+            out[0] = obj;
+        }
+        return okLoop;
+    }
+
+    /**
+     * Parses a JSON array starting at '['.
+     *
+     * @param self  Json instance
+     * @param out   single-element i32 slice receiving array node index
+     * @param depth current recursion depth
+     * @return true on success
+     */
+    private bool parseArray(self, i32[] out, i32 depth) {
+        i32 arr = Json.allocNode(self);
+        if (arr < 0) {
+            return Json.fail(self);
+        }
+        self.nodeType[arr] = (u8) JsonType.jsonArray;
+        self.cursor = self.cursor + 1;
+        Json.skipWs(self);
+
+        if (self.cursor < self.src.len && self.src[self.cursor] == ']') {
+            self.cursor = self.cursor + 1;
+            out[0] = arr;
+            return true;
+        }
+
+        i32 tail = -1;
+        i32[] valRef = i32[1];
+        bool okLoop = true;
+
+        while (true) {
+            i32 elem = Json.allocNode(self);
+            if (elem < 0) {
+                okLoop = Json.fail(self);
+                break;
+            }
+            if (!Json.parseValue(self, valRef, depth + 1)) {
+                okLoop = Json.fail(self);
+                break;
+            }
+            self.nodeChild[elem] = valRef[0];
+
+            if (tail < 0) {
+                self.nodeChild[arr] = elem;
+            } else {
+                self.nodeNext[tail] = elem;
+            }
+            tail = elem;
+
+            Json.skipWs(self);
+            if (self.cursor < self.src.len && self.src[self.cursor] == ',') {
+                self.cursor = self.cursor + 1;
+                continue;
+            }
+            if (self.cursor < self.src.len && self.src[self.cursor] == ']') {
+                self.cursor = self.cursor + 1;
+                break;
+            }
+            okLoop = Json.fail(self);
+            break;
+        }
+
+        deconstruct(valRef);
+        if (okLoop) {
+            out[0] = arr;
+        }
+        return okLoop;
+    }
+
+    /**
+     * Parses any JSON value at cursor up to MAX_DEPTH.
+     *
+     * @param self  Json instance
+     * @param out   single-element i32 slice receiving value node index
+     * @param depth current recursion depth
+     * @return true on success
+     */
+    private bool parseValue(self, i32[] out, i32 depth) {
+        if (depth > Json.MAX_DEPTH) {
+            return Json.fail(self);
+        }
+        Json.skipWs(self);
+        if (self.cursor >= self.src.len) {
+            return Json.fail(self);
+        }
+
+        utf8 c = self.src[self.cursor];
+        if (c == '{') {
+            return Json.parseObject(self, out, depth);
+        }
+        if (c == '[') {
+            return Json.parseArray(self, out, depth);
+        }
+        if (c == '"') {
+            self.cursor = self.cursor + 1;
+            u32[] off = u32[1];
+            u32[] len = u32[1];
+            bool[] inScratch = bool[1];
+            bool okStr = Json.parseStringBody(self, off, len, inScratch);
+            if (okStr) {
+                i32 s = Json.allocNode(self);
+                if (s < 0) {
+                    okStr = Json.fail(self);
+                } else {
+                    self.nodeType[s] = (u8) JsonType.jsonString;
+                    self.nodeOffset[s] = off[0];
+                    self.nodeLength[s] = len[0];
+                    self.nodeInScratch[s] = inScratch[0];
+                    out[0] = s;
+                }
+            }
+            deconstruct(off);
+            deconstruct(len);
+            deconstruct(inScratch);
+            return okStr;
+        }
+        if (c == 't') {
+            if (!Json.matchLit(self, "true")) {
+                return Json.fail(self);
+            }
+            self.cursor = self.cursor + 4;
+            i32 v = Json.allocNode(self);
+            if (v < 0) {
+                return Json.fail(self);
+            }
+            self.nodeType[v] = (u8) JsonType.jsonTrue;
+            out[0] = v;
+            return true;
+        }
+        if (c == 'f') {
+            if (!Json.matchLit(self, "false")) {
+                return Json.fail(self);
+            }
+            self.cursor = self.cursor + 5;
+            i32 v = Json.allocNode(self);
+            if (v < 0) {
+                return Json.fail(self);
+            }
+            self.nodeType[v] = (u8) JsonType.jsonFalse;
+            out[0] = v;
+            return true;
+        }
+        if (c == 'n') {
+            if (!Json.matchLit(self, "null")) {
+                return Json.fail(self);
+            }
+            self.cursor = self.cursor + 4;
+            i32 v = Json.allocNode(self);
+            if (v < 0) {
+                return Json.fail(self);
+            }
+            self.nodeType[v] = (u8) JsonType.jsonNull;
+            out[0] = v;
+            return true;
+        }
+
+        f64[] valOut = f64[1];
+        bytes[] endOut = bytes[1];
+        bool parsedNum = net_posix_parse_f64(self.src, self.cursor, valOut, endOut);
+        bool okNum = false;
+        if (parsedNum && endOut[0] > self.cursor) {
+            i32 v = Json.allocNode(self);
+            if (v >= 0) {
+                self.nodeType[v] = (u8) JsonType.jsonNumber;
+                self.nodeNumber[v] = valOut[0];
+                self.cursor = endOut[0];
+                out[0] = v;
+                okNum = true;
+            }
+        }
+        deconstruct(valOut);
+        deconstruct(endOut);
+        if (!okNum) {
+            return Json.fail(self);
+        }
+        return true;
+    }
+
+    /**
+     * Parses JSON text into this document's node pool and scratch arena.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param text NUL-terminated JSON input string
+     * @return true if parsing succeeded with no trailing non-whitespace bytes
+     */
+    bool parse(self, string text) {
+        if (text == null || self.nodeCap == 0) {
+            self.ok = false;
+            return false;
+        }
+        self.nodeCount = 0;
+        self.src = text;
+        self.scratchUsed = 0;
+        self.root = -1;
+        self.ok = true;
+        self.cursor = 0;
+
+        i32[] rootOut = i32[1];
+        rootOut[0] = -1;
+        bool parsed = Json.parseValue(self, rootOut, 0);
+        i32 r = rootOut[0];
+        deconstruct(rootOut);
+        if (!parsed) {
+            self.ok = false;
+            return false;
+        }
+        Json.skipWs(self);
+        if (self.cursor != self.src.len) {
+            self.ok = false;
+            return false;
+        }
+        self.root = r;
+        return self.ok;
+    }
+
+    /**
+     * Returns the root node index (-1 if none).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @return root node index
+     */
+    i32 rootRef(self) {
+        return self.root;
+    }
+
+    /**
+     * Returns true if the last parse succeeded.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @return parse status
+     */
+    bool isOk(self) {
+        return self.ok;
+    }
+
+    /**
+     * Compares a node's string/key span against a target string.
+     *
+     * @param self Json instance
+     * @param ref  node index carrying offset/length/inScratch
+     * @param key  target string to compare
+     * @return true if equal
+     */
+    private bool nodeTextEquals(self, i32 ref, string key) {
+        if (ref < 0 || key == null) {
+            return false;
+        }
+        u32 len = self.nodeLength[ref];
+        if ((bytes) len != key.len) {
+            return false;
+        }
+        u32 off = self.nodeOffset[ref];
+        if (self.nodeInScratch[ref]) {
+            for (u32 i = 0; i < len; i++) {
+                if (self.scratch[off + i] != key[i]) {
+                    return false;
+                }
+            }
+        } else {
+            for (u32 i = 0; i < len; i++) {
+                if (self.src[off + i] != key[i]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Looks up an object member value node by key.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param self Json instance
+     * @param obj  object node index
+     * @param key  member key string
+     * @return member value node index, or -1 if missing or not an object
+     */
+    i32 member(self, i32 obj, string key) {
+        if (obj < 0 || (u32) obj >= self.nodeCount || key == null) {
+            return -1;
+        }
+        if (self.nodeType[obj] != (u8) JsonType.jsonObject) {
+            return -1;
+        }
+        i32 m = self.nodeChild[obj];
+        while (m >= 0) {
+            if (Json.nodeTextEquals(self, m, key)) {
+                return self.nodeChild[m];
+            }
+            m = self.nodeNext[m];
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the element or member value at ordinal index inside an array or object.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param self  Json instance
+     * @param node  array or object node index
+     * @param index zero-based element index
+     * @return value node index, or -1 if out of range
+     */
+    i32 at(self, i32 node, u32 index) {
+        if (node < 0 || (u32) node >= self.nodeCount) {
+            return -1;
+        }
+        JsonType t = (JsonType) self.nodeType[node];
+        if (t != JsonType.jsonArray && t != JsonType.jsonObject) {
+            return -1;
+        }
+        u32 i = 0;
+        i32 e = self.nodeChild[node];
+        while (e >= 0) {
+            if (i == index) {
+                return self.nodeChild[e];
+            }
+            e = self.nodeNext[e];
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the number of elements in an array or members in an object.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @param node array or object node index
+     * @return child count (0 for non-containers)
+     */
+    u32 count(self, i32 node) {
+        if (node < 0 || (u32) node >= self.nodeCount) {
+            return 0;
+        }
+        JsonType t = (JsonType) self.nodeType[node];
+        if (t != JsonType.jsonArray && t != JsonType.jsonObject) {
+            return 0;
+        }
+        u32 n = 0;
+        i32 e = self.nodeChild[node];
+        while (e >= 0) {
+            n = n + 1;
+            e = self.nodeNext[e];
+        }
+        return n;
+    }
+
+    /**
+     * Returns the JsonType of a node (jsonNull if ref is invalid).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @param ref  node index
+     * @return node JsonType
+     */
+    JsonType typeOf(self, i32 ref) {
+        if (ref < 0 || (u32) ref >= self.nodeCount) {
+            return JsonType.jsonNull;
+        }
+        return (JsonType) self.nodeType[ref];
+    }
+
+    /**
+     * Returns a boolean value or def if ref is missing or not a boolean.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param ref  node index
+     * @param def  default value
+     * @return boolean value or def
+     */
+    bool getBool(self, i32 ref, bool def) {
+        if (ref < 0 || (u32) ref >= self.nodeCount) {
+            return def;
+        }
+        JsonType t = (JsonType) self.nodeType[ref];
+        if (t == JsonType.jsonTrue) {
+            return true;
+        }
+        if (t == JsonType.jsonFalse) {
+            return false;
+        }
+        return def;
+    }
+
+    /**
+     * Returns a numeric value or def if ref is missing or not a number.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @param ref  node index
+     * @param def  default value
+     * @return f64 value or def
+     */
+    f64 getNumber(self, i32 ref, f64 def) {
+        if (ref < 0 || (u32) ref >= self.nodeCount) {
+            return def;
+        }
+        if (self.nodeType[ref] != (u8) JsonType.jsonNumber) {
+            return def;
+        }
+        return self.nodeNumber[ref];
+    }
+
+    /**
+     * Copies a string node's decoded text into out (NUL-terminated).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param self Json instance
+     * @param ref  string node index
+     * @param out  destination UTF-8 slice
+     * @param cap  destination capacity in bytes including NUL
+     * @return copied byte length excluding NUL, or -1 if invalid or too small
+     */
+    i64 getString(self, i32 ref, utf8[] out, bytes cap) {
+        if (ref < 0 || (u32) ref >= self.nodeCount || cap == 0 || out.len < cap) {
+            return -1;
+        }
+        if (self.nodeType[ref] != (u8) JsonType.jsonString) {
+            return -1;
+        }
+        u32 len = self.nodeLength[ref];
+        if ((bytes) len >= cap) {
+            return -1;
+        }
+        u32 off = self.nodeOffset[ref];
+        if (self.nodeInScratch[ref]) {
+            for (u32 i = 0; i < len; i++) {
+                out[i] = self.scratch[off + i];
+            }
+        } else {
+            for (u32 i = 0; i < len; i++) {
+                out[i] = self.src[off + i];
+            }
+        }
+        out[len] = (utf8) 0;
+        return (i64) len;
+    }
+
+    /**
+     * Copies an object member node's key into out (NUL-terminated).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param self Json instance
+     * @param ref  member node index
+     * @param out  destination UTF-8 slice
+     * @param cap  destination capacity in bytes including NUL
+     * @return copied key byte length excluding NUL, or -1 if invalid or too small
+     */
+    i64 getKey(self, i32 ref, utf8[] out, bytes cap) {
+        if (ref < 0 || (u32) ref >= self.nodeCount || cap == 0 || out.len < cap) {
+            return -1;
+        }
+        u32 len = self.nodeLength[ref];
+        if ((bytes) len >= cap) {
+            return -1;
+        }
+        u32 off = self.nodeOffset[ref];
+        if (self.nodeInScratch[ref]) {
+            for (u32 i = 0; i < len; i++) {
+                out[i] = self.scratch[off + i];
+            }
+        } else {
+            for (u32 i = 0; i < len; i++) {
+                out[i] = self.src[off + i];
+            }
+        }
+        out[len] = (utf8) 0;
+        return (i64) len;
+    }
+
+    /**
+     * Returns true if obj is an object containing member key.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @param obj  object node index
+     * @param key  member key string
+     * @return true if member exists
+     */
+    bool has(self, i32 obj, string key) {
+        return Json.member(self, obj, key) >= 0;
+    }
+
+    /**
+     * Looks up a member using a key slice of explicit length.
+     *
+     * @param self   Json instance
+     * @param obj    object node index
+     * @param keyBuf key byte slice
+     * @param keyLen length of key in keyBuf
+     * @return member value node index, or -1 if missing
+     */
+    private i32 memberBytes(self, i32 obj, utf8[] keyBuf, bytes keyLen) {
+        if (obj < 0 || (u32) obj >= self.nodeCount) {
+            return -1;
+        }
+        if (self.nodeType[obj] != (u8) JsonType.jsonObject) {
+            return -1;
+        }
+        i32 m = self.nodeChild[obj];
+        while (m >= 0) {
+            if ((bytes) self.nodeLength[m] == keyLen) {
+                u32 off = self.nodeOffset[m];
+                bool eq = true;
+                if (self.nodeInScratch[m]) {
+                    for (bytes i = 0; i < keyLen; i++) {
+                        if (self.scratch[off + i] != keyBuf[i]) {
+                            eq = false;
+                            break;
+                        }
+                    }
+                } else {
+                    for (bytes i = 0; i < keyLen; i++) {
+                        if (self.src[off + i] != keyBuf[i]) {
+                            eq = false;
+                            break;
+                        }
+                    }
+                }
+                if (eq) {
+                    return self.nodeChild[m];
+                }
+            }
+            m = self.nodeNext[m];
+        }
+        return -1;
+    }
+
+    /**
+     * Evaluates a dotted/indexed path such as "a.b[0].c" from startNode.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param self      Json instance
+     * @param startNode starting node index
+     * @param pathStr   dotted/bracketed path string
+     * @return resolved node index, or -1 if any hop is missing
+     */
+    i32 path(self, i32 startNode, string pathStr) {
+        if (startNode < 0 || pathStr == null || pathStr.len == 0) {
+            return -1;
+        }
+        i32 cur = startNode;
+        bytes p = 0;
+        bytes plen = pathStr.len;
+        utf8[] keyBuf = utf8[128];
+        bool failed = false;
+
+        while (p < plen) {
+            if (pathStr[p] == '.') {
+                p = p + 1;
+                continue;
+            }
+            if (pathStr[p] != '[') {
+                bytes klen = 0;
+                while (p < plen && pathStr[p] != '.' && pathStr[p] != '[') {
+                    if (klen + 1 < 128) {
+                        keyBuf[klen] = pathStr[p];
+                        klen = klen + 1;
+                    } else {
+                        failed = true;
+                        break;
+                    }
+                    p = p + 1;
+                }
+                if (failed) {
+                    break;
+                }
+                if (klen > 0) {
+                    cur = Json.memberBytes(self, cur, keyBuf, klen);
+                    if (cur < 0) {
+                        failed = true;
+                        break;
+                    }
+                }
+                continue;
+            }
+            p = p + 1;
+            u32 idx = 0;
+            bool anyDigit = false;
+            while (p < plen && pathStr[p] >= '0' && pathStr[p] <= '9') {
+                anyDigit = true;
+                idx = idx * 10 + (u32) (pathStr[p] - '0');
+                p = p + 1;
+            }
+            if (!anyDigit || p >= plen || pathStr[p] != ']') {
+                failed = true;
+                break;
+            }
+            p = p + 1;
+            cur = Json.at(self, cur, idx);
+            if (cur < 0) {
+                failed = true;
+                break;
+            }
+        }
+        deconstruct(keyBuf);
+        if (failed) {
+            return -1;
+        }
+        return cur;
+    }
+
+    /**
+     * Formats an f64 as JSON number text into out (NUL-terminated).
+     *
+     * Binds directly to host native `net_posix_format_f64`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `-1` on invalid index, miss, or error instead of
+     * crashing.
+     *
+     * @param out destination UTF-8 slice
+     * @param cap destination capacity in bytes
+     * @param v   numeric value
+     * @return bytes written excluding NUL, or -1 on failure
+     */
+    i64 writeNumber(utf8[] out, bytes cap, f64 v) {
+        if (cap == 0 || out.len < cap) {
+            return -1;
+        }
+        utf8[] sub = out[0, cap];
+        return net_posix_format_f64(v, sub);
+    }
+
+    /**
+     * Escapes and writes a JSON string into out (NUL-terminated).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param out destination UTF-8 slice
+     * @param cap destination capacity in bytes
+     * @param s   input string
+     * @return bytes written excluding NUL, or -1 if out is too small
+     */
+    i64 writeString(utf8[] out, bytes cap, string s) {
+        if (s == null || cap < 2 || out.len < cap) {
+            return -1;
+        }
+        bytes used = 0;
+        out[used] = (utf8) '"';
+        used = used + 1;
+        bytes slen = s.len;
+        for (bytes i = 0; i < slen; i++) {
+            utf8 c = s[i];
+            string esc = "";
+            bool hasEsc = true;
+            if (c == '"') {
+                esc = "\\\"";
+            } else if (c == '\\') {
+                esc = "\\\\";
+            } else if (c == '\n') {
+                esc = "\\n";
+            } else if (c == '\r') {
+                esc = "\\r";
+            } else if (c == '\t') {
+                esc = "\\t";
+            } else if (c == '\b') {
+                esc = "\\b";
+            } else if (c == '\f') {
+                esc = "\\f";
+            } else {
+                hasEsc = false;
+            }
+            if (hasEsc) {
+                bytes elen = esc.len;
+                if (used + elen >= cap) {
+                    return -1;
+                }
+                for (bytes j = 0; j < elen; j++) {
+                    out[used + j] = esc[j];
+                }
+                used = used + elen;
+            } else {
+                if (used + 1 >= cap) {
+                    return -1;
+                }
+                out[used] = c;
+                used = used + 1;
+            }
+        }
+        if (used + 1 >= cap) {
+            return -1;
+        }
+        out[used] = (utf8) '"';
+        used = used + 1;
+        out[used] = (utf8) 0;
+        return (i64) used;
+    }
+
+    /**
+     * Writes "true" or "false" into out (NUL-terminated).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param out destination UTF-8 slice
+     * @param cap destination capacity in bytes
+     * @param v   boolean value
+     * @return bytes written excluding NUL, or -1 if out is too small
+     */
+    i64 writeBool(utf8[] out, bytes cap, bool v) {
+        string lit = v ? "true" : "false";
+        bytes n = lit.len;
+        if (cap <= n || out.len < cap) {
+            return -1;
+        }
+        for (bytes i = 0; i < n; i++) {
+            out[i] = lit[i];
+        }
+        out[n] = (utf8) 0;
+        return (i64) n;
+    }
+
+    /**
+     * Initializes the streaming JSON writer to append into out[0..cap).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @param out  caller-owned destination UTF-8 slice
+     * @param cap  destination capacity in bytes
+     * @return true if out and cap are valid
+     */
+    bool beginWriter(self, utf8[] out, bytes cap) {
+        self.wOut = out;
+        self.wCap = (out.len < cap) ? out.len : cap;
+        self.wUsed = 0;
+        self.wDepth = 0;
+        self.wOk = (self.wCap > 0);
+        for (i32 i = 0; i < Json.MAX_DEPTH; i++) {
+            self.wNeedComma[i] = false;
+        }
+        if (self.wOk) {
+            self.wOut[0] = (utf8) 0;
+        }
+        return self.wOk;
+    }
+
+    /**
+     * Returns true if the streaming writer has not overflowed or errored.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @return writer status
+     */
+    bool writerOk(self) {
+        return self.wOk;
+    }
+
+    /**
+     * Returns bytes written by the streaming writer excluding NUL.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Json instance
+     * @return bytes written
+     */
+    bytes writerUsed(self) {
+        return self.wUsed;
+    }
+
+    /**
+     * Marks the streaming writer as failed and returns false.
+     *
+     * @param self Json instance
+     * @return always false
+     */
+    private bool writerFail(self) {
+        self.wOk = false;
+        return false;
+    }
+
+    /**
+     * Checks that n more bytes plus NUL fit in the writer buffer.
+     *
+     * @param self Json instance
+     * @param n    required byte count
+     * @return true if room is available
+     */
+    private bool writerReserve(self, bytes n) {
+        if (!self.wOk) {
+            return false;
+        }
+        if (self.wUsed + n >= self.wCap) {
+            return Json.writerFail(self);
+        }
+        return true;
+    }
+
+    /**
+     * Appends one UTF-8 byte to the streaming writer.
+     *
+     * @param self Json instance
+     * @param c    byte to append
+     * @return true on success
+     */
+    private bool writerPut(self, utf8 c) {
+        if (!Json.writerReserve(self, 1)) {
+            return false;
+        }
+        self.wOut[self.wUsed] = c;
+        self.wUsed = self.wUsed + 1;
+        self.wOut[self.wUsed] = (utf8) 0;
+        return true;
+    }
+
+    /**
+     * Appends n bytes from s to the streaming writer.
+     *
+     * @param self Json instance
+     * @param s    source string
+     * @param n    byte count to append
+     * @return true on success
+     */
+    private bool writerAppend(self, string s, bytes n) {
+        if (n == 0) {
+            return true;
+        }
+        if (!Json.writerReserve(self, n)) {
+            return false;
+        }
+        for (bytes i = 0; i < n; i++) {
+            self.wOut[self.wUsed + i] = s[i];
+        }
+        self.wUsed = self.wUsed + n;
+        self.wOut[self.wUsed] = (utf8) 0;
+        return true;
+    }
+
+    /**
+     * Escapes and writes string body characters to the streaming writer.
+     *
+     * @param self Json instance
+     * @param s    input string
+     * @return true on success
+     */
+    private bool writerStringBody(self, string s) {
+        bytes slen = s.len;
+        for (bytes i = 0; i < slen; i++) {
+            utf8 c = s[i];
+            string esc = "";
+            bool hasEsc = true;
+            if (c == '"') {
+                esc = "\\\"";
+            } else if (c == '\\') {
+                esc = "\\\\";
+            } else if (c == '\n') {
+                esc = "\\n";
+            } else if (c == '\r') {
+                esc = "\\r";
+            } else if (c == '\t') {
+                esc = "\\t";
+            } else if (c == '\b') {
+                esc = "\\b";
+            } else if (c == '\f') {
+                esc = "\\f";
+            } else {
+                hasEsc = false;
+            }
+            if (hasEsc) {
+                if (!Json.writerAppend(self, esc, esc.len)) {
+                    return false;
+                }
+            } else {
+                if (!Json.writerPut(self, c)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Emits a leading comma if required before a value at current depth.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    private bool writerValueOpen(self) {
+        if (!self.wOk) {
+            return false;
+        }
+        if (self.wDepth == 0) {
+            return true;
+        }
+        if (self.wDepth < 0 || self.wDepth > Json.MAX_DEPTH) {
+            return Json.writerFail(self);
+        }
+        i32 parent = self.wDepth - 1;
+        if (self.wNeedComma[parent]) {
+            if (!Json.writerPut(self, (utf8) ',')) {
+                return false;
+            }
+            self.wNeedComma[parent] = false;
+        }
+        return true;
+    }
+
+    /**
+     * Marks that the next sibling value at current depth will need a comma.
+     *
+     * @param self Json instance
+     * @return current writerOk state
+     */
+    private bool writerValueClose(self) {
+        if (self.wDepth == 0) {
+            return self.wOk;
+        }
+        i32 parent = self.wDepth - 1;
+        self.wNeedComma[parent] = true;
+        return self.wOk;
+    }
+
+    /**
+     * Begins a JSON object in the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    bool beginObject(self) {
+        if (!Json.writerValueOpen(self)) {
+            return false;
+        }
+        if (!Json.writerPut(self, (utf8) '{')) {
+            return false;
+        }
+        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH) {
+            return Json.writerFail(self);
+        }
+        self.wNeedComma[self.wDepth] = false;
+        self.wDepth = self.wDepth + 1;
+        return true;
+    }
+
+    /**
+     * Ends the current JSON object in the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    bool endObject(self) {
+        if (!self.wOk) {
+            return false;
+        }
+        if (self.wDepth <= 0) {
+            return Json.writerFail(self);
+        }
+        if (!Json.writerPut(self, (utf8) '}')) {
+            return false;
+        }
+        self.wDepth = self.wDepth - 1;
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Begins a JSON array in the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    bool beginArray(self) {
+        if (!Json.writerValueOpen(self)) {
+            return false;
+        }
+        if (!Json.writerPut(self, (utf8) '[')) {
+            return false;
+        }
+        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH) {
+            return Json.writerFail(self);
+        }
+        self.wNeedComma[self.wDepth] = false;
+        self.wDepth = self.wDepth + 1;
+        return true;
+    }
+
+    /**
+     * Ends the current JSON array in the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    bool endArray(self) {
+        if (!self.wOk) {
+            return false;
+        }
+        if (self.wDepth <= 0) {
+            return Json.writerFail(self);
+        }
+        if (!Json.writerPut(self, (utf8) ']')) {
+            return false;
+        }
+        self.wDepth = self.wDepth - 1;
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Writes an object member key followed by a colon.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param k    member key string
+     * @return true on success
+     */
+    bool addKey(self, string k) {
+        if (k == null || !self.wOk) {
+            return false;
+        }
+        if (self.wDepth <= 0) {
+            return Json.writerFail(self);
+        }
+        i32 idx = self.wDepth - 1;
+        if (self.wNeedComma[idx]) {
+            if (!Json.writerPut(self, (utf8) ',')) {
+                return false;
+            }
+        }
+        if (!Json.writerPut(self, (utf8) '"')) {
+            return false;
+        }
+        if (!Json.writerStringBody(self, k)) {
+            return false;
+        }
+        if (!Json.writerAppend(self, "\":", 2)) {
+            return false;
+        }
+        self.wNeedComma[idx] = false;
+        return true;
+    }
+
+    /**
+     * Writes a string value into the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param s    string value
+     * @return true on success
+     */
+    bool stringVal(self, string s) {
+        if (s == null || !Json.writerValueOpen(self)) {
+            return false;
+        }
+        if (!Json.writerPut(self, (utf8) '"')) {
+            return false;
+        }
+        if (!Json.writerStringBody(self, s)) {
+            return false;
+        }
+        if (!Json.writerPut(self, (utf8) '"')) {
+            return false;
+        }
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Writes a numeric value into the streaming writer.
+     *
+     * Binds directly to host native `net_posix_format_f64`. Allocates temporary or
+     * backing storage in the active arena; not `#hotcode`-safe. Returns `false` without
+     * crashing when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param v    f64 number
+     * @return true on success
+     */
+    bool numberVal(self, f64 v) {
+        if (!Json.writerValueOpen(self)) {
+            return false;
+        }
+        utf8[] tmp = utf8[32];
+        i64 n = net_posix_format_f64(v, tmp);
+        bool okApp = false;
+        if (n > 0 && (bytes) n < 32) {
+            okApp = Json.writerReserve(self, (bytes) n);
+            if (okApp) {
+                for (bytes i = 0; i < (bytes) n; i++) {
+                    self.wOut[self.wUsed + i] = tmp[i];
+                }
+                self.wUsed = self.wUsed + (bytes) n;
+                self.wOut[self.wUsed] = (utf8) 0;
+            }
+        } else {
+            Json.writerFail(self);
+        }
+        deconstruct(tmp);
+        if (!okApp) {
+            return false;
+        }
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Writes a boolean value into the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param v    boolean value
+     * @return true on success
+     */
+    bool boolVal(self, bool v) {
+        if (!Json.writerValueOpen(self)) {
+            return false;
+        }
+        string lit = v ? "true" : "false";
+        if (!Json.writerAppend(self, lit, lit.len)) {
+            return false;
+        }
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Writes a null literal into the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @return true on success
+     */
+    bool nullVal(self) {
+        if (!Json.writerValueOpen(self)) {
+            return false;
+        }
+        if (!Json.writerAppend(self, "null", 4)) {
+            return false;
+        }
+        return Json.writerValueClose(self);
+    }
+
+    /**
+     * Writes pre-formatted raw JSON text into the streaming writer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self Json instance
+     * @param raw  raw JSON text
+     * @return true on success
+     */
+    bool rawVal(self, string raw) {
+        if (raw == null || !Json.writerValueOpen(self)) {
+            return false;
+        }
+        if (!Json.writerAppend(self, raw, raw.len)) {
+            return false;
+        }
+        return Json.writerValueClose(self);
+    }
+}

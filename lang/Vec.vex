@@ -1,0 +1,434 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.Math
+
+/**
+ * Overloaded 2D/3D/4D vector math utilities operating on native `vec*f` and `vec*d` SIMD primitives.
+ *
+ * Use `Vec` for dot/cross products, Euclidean length and squared length, safe
+ * normalization (returning the zero vector when `length <= 1e-6`), linear interpolation,
+ * distance, component-wise min/max/clamp, and surface reflection.
+ *
+ * Memory & `#hotcode`: stateless utility class; every method operates by value with
+ * zero allocations and is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * vec3f n = Vec.normalize(vec3f(3.0, 4.0, 0.0));
+ * f32 d = Vec.dot(n, vec3f(1.0, 0.0, 0.0));
+ * ```
+ *
+ * @see core.lang.Mat
+ * @see core.lang.CoordFrame
+ */
+class Vec {
+    /**
+     * Computes the dot product of two 2D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f32 dot(vec2f a, vec2f b) {
+        return a.x * b.x + a.y * b.y;
+    }
+
+    /**
+     * Computes the dot product of two 3D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f32 dot(vec3f a, vec3f b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+
+    /**
+     * Computes the dot product of two 4D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f32 dot(vec4f a, vec4f b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    }
+
+    /**
+     * Computes the dot product of two 2D double-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f64 dot(vec2d a, vec2d b) {
+        return a.x * b.x + a.y * b.y;
+    }
+
+    /**
+     * Computes the dot product of two 3D double-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f64 dot(vec3d a, vec3d b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z;
+    }
+
+    /**
+     * Computes the dot product of two 4D double-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return scalar dot product
+     */
+    f64 dot(vec4d a, vec4d b) {
+        return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    }
+
+    /**
+     * Computes the 3D cross product of two single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return perpendicular vector a x b
+     */
+    vec3f cross(vec3f a, vec3f b) {
+        return vec3f(
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x
+        );
+    }
+
+    /**
+     * Computes the 3D cross product of two double-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return perpendicular vector a x b
+     */
+    vec3d cross(vec3d a, vec3d b) {
+        return vec3d(
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x
+        );
+    }
+
+    /**
+     * Computes the squared Euclidean length of a 2D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return squared length
+     */
+    f32 lengthSquared(vec2f v) {
+        return dot(v, v);
+    }
+
+    /**
+     * Computes the squared Euclidean length of a 3D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return squared length
+     */
+    f32 lengthSquared(vec3f v) {
+        return dot(v, v);
+    }
+
+    /**
+     * Computes the squared Euclidean length of a 4D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return squared length
+     */
+    f32 lengthSquared(vec4f v) {
+        return dot(v, v);
+    }
+
+    /**
+     * Computes the Euclidean length of a 2D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return length
+     */
+    f32 length(vec2f v) {
+        return Math.sqrtf(dot(v, v));
+    }
+
+    /**
+     * Computes the Euclidean length of a 3D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return length
+     */
+    f32 length(vec3f v) {
+        return Math.sqrtf(dot(v, v));
+    }
+
+    /**
+     * Computes the Euclidean length of a 4D single-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return length
+     */
+    f32 length(vec4f v) {
+        return Math.sqrtf(dot(v, v));
+    }
+
+    /**
+     * Computes the Euclidean length of a 3D double-precision vector.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return length
+     */
+    f64 length(vec3d v) {
+        return Math.sqrt(dot(v, v));
+    }
+
+    /**
+     * Returns the unit-length direction of a 2D single-precision vector, or
+     * zero vector when length is near zero.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return normalized vector
+     */
+    vec2f normalize(vec2f v) {
+        f32 len = length(v);
+        if (len <= 0.000_001) {
+            return vec2f(0.0, 0.0);
+        }
+        f32 inv = 1.0 / len;
+        return vec2f(v.x * inv, v.y * inv);
+    }
+
+    /**
+     * Returns the unit-length direction of a 3D single-precision vector, or
+     * zero vector when length is near zero.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return normalized vector
+     */
+    vec3f normalize(vec3f v) {
+        f32 len = length(v);
+        if (len <= 0.000_001) {
+            return vec3f(0.0, 0.0, 0.0);
+        }
+        f32 inv = 1.0 / len;
+        return vec3f(v.x * inv, v.y * inv, v.z * inv);
+    }
+
+    /**
+     * Returns the unit-length direction of a 4D single-precision vector, or
+     * zero vector when length is near zero.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v input vector
+     * @return normalized vector
+     */
+    vec4f normalize(vec4f v) {
+        f32 len = length(v);
+        if (len <= 0.000_001) {
+            return vec4f(0.0, 0.0, 0.0, 0.0);
+        }
+        f32 inv = 1.0 / len;
+        return vec4f(v.x * inv, v.y * inv, v.z * inv, v.w * inv);
+    }
+
+    /**
+     * Linearly interpolates between two 2D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start vector
+     * @param b end vector
+     * @param t interpolation factor
+     * @return interpolated vector
+     */
+    vec2f lerp(vec2f a, vec2f b, f32 t) {
+        return vec2f(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t
+        );
+    }
+
+    /**
+     * Linearly interpolates between two 3D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start vector
+     * @param b end vector
+     * @param t interpolation factor
+     * @return interpolated vector
+     */
+    vec3f lerp(vec3f a, vec3f b, f32 t) {
+        return vec3f(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t
+        );
+    }
+
+    /**
+     * Linearly interpolates between two 4D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start vector
+     * @param b end vector
+     * @param t interpolation factor
+     * @return interpolated vector
+     */
+    vec4f lerp(vec4f a, vec4f b, f32 t) {
+        return vec4f(
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+            a.w + (b.w - a.w) * t
+        );
+    }
+
+    /**
+     * Computes Euclidean distance between two 2D single-precision points.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first point
+     * @param b second point
+     * @return distance
+     */
+    f32 distance(vec2f a, vec2f b) {
+        return length(vec2f(b.x - a.x, b.y - a.y));
+    }
+
+    /**
+     * Computes Euclidean distance between two 3D single-precision points.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first point
+     * @param b second point
+     * @return distance
+     */
+    f32 distance(vec3f a, vec3f b) {
+        return length(vec3f(b.x - a.x, b.y - a.y, b.z - a.z));
+    }
+
+    /**
+     * Computes component-wise minimum of two 3D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return component-wise minimum
+     */
+    vec3f min(vec3f a, vec3f b) {
+        return vec3f(
+            a.x < b.x ? a.x : b.x,
+            a.y < b.y ? a.y : b.y,
+            a.z < b.z ? a.z : b.z
+        );
+    }
+
+    /**
+     * Computes component-wise maximum of two 3D single-precision vectors.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a first vector
+     * @param b second vector
+     * @return component-wise maximum
+     */
+    vec3f max(vec3f a, vec3f b) {
+        return vec3f(
+            a.x > b.x ? a.x : b.x,
+            a.y > b.y ? a.y : b.y,
+            a.z > b.z ? a.z : b.z
+        );
+    }
+
+    /**
+     * Clamps each component of v between lo and hi.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v  input vector
+     * @param lo lower bound vector
+     * @param hi upper bound vector
+     * @return clamped vector
+     */
+    vec3f clamp(vec3f v, vec3f lo, vec3f hi) {
+        return max(lo, min(v, hi));
+    }
+
+    /**
+     * Reflects an incident 3D vector across a unit surface normal n.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param v incident vector
+     * @param n unit surface normal
+     * @return reflected vector
+     */
+    vec3f reflect(vec3f v, vec3f n) {
+        f32 d = (f32) 2.0 * dot(v, n);
+        return vec3f(v.x - d * n.x, v.y - d * n.y, v.z - d * n.z);
+    }
+}

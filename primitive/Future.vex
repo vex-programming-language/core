@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Stack-value asynchronous result cell holding a value that resolves once.
+ *
+ * Use `future<T>` for thread, I/O, or network results that arrive later. Use
+ * `core.primitive.maybe<T>` for synchronous presence/absence and `core.primitive.lazy<T>`
+ * for on-demand deferred computation.
+ *
+ * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
+ * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ *
+ * Example:
+ * ```vex
+ * future<u32> pending = 0;
+ * pending = 42;
+ * u32 code = pending;
+ * ```
+ *
+ * @field value resolved payload (default until `ready` is true)
+ * @field ready atomic completion flag
+ * @see core.primitive.maybe
+ * @see core.primitive.lazy
+ * @see core.primitive.sync
+ */
+class Future<T> {
+
+    #primitive future<T> {
+        T value
+    }
+
+    struct {
+        atomic bool ready
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this future has been resolved.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self future instance
+     * @return true when resolved
+     */
+    #hotcode
+    bool isReady(self) {
+        return self.ready;
+    }
+
+    /**
+     * Resolves this future once with `result`.
+     *
+     * Subsequent calls after resolution return false without overwriting `value`.
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   future instance
+     * @param result resolved value to publish
+     * @return true if this call resolved the future, false if already resolved
+     */
+    #hotcode
+    bool resolve(self, T result) {
+        if (self.ready) {
+            return false;
+        }
+        self.value = result;
+        self.ready = (atomic) true;
+        return true;
+    }
+
+    /**
+     * Returns the resolved value when ready, or `fallback` if still pending.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     future instance
+     * @param fallback value returned while unresolved
+     * @return resolved value or fallback
+     */
+    #hotcode
+    T getOr(self, T fallback) {
+        if (self.ready) {
+            return self.value;
+        }
+        return fallback;
+    }
+}

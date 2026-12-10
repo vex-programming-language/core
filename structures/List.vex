@@ -1,0 +1,122 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+/**
+ * Generic abstract base contract (`List<T>`) for ordered, indexed collections.
+ *
+ * `List<T>` is a stateless abstract contract (it declares no `struct {}` and cannot
+ * be instantiated directly). Concrete list implementations such as `ArrayList`
+ * inherit from `List` (`class ArrayList : List`) and implement every contract method.
+ *
+ * Polymorphic instantiation & type inference:
+ * - `List<u32> list = ArrayList();` infers `ArrayList<u32>` automatically from the LHS.
+ * - `T` must be a concrete primitive or class type (`any` is an opaque pointer and is rejected).
+ *
+ * Example:
+ * ```vex
+ * List<u32> items = ArrayList();
+ * List.add(items, 42);
+ * u32 first = List.get(items, 0);
+ * deconstruct(items);
+ * ```
+ *
+ * @see core.structures.ArrayList
+ * @see core.lang.Array
+ */
+abstract class List<T> {
+    /**
+     * Returns the number of elements currently stored in the list.
+     *
+     * Must run in O(1) time without allocating (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return active element count (>= 0)
+     */
+    abstract bytes count(self);
+
+    /**
+     * Returns true when the list contains zero elements (`count(self) == 0`).
+     *
+     * Must run in O(1) time without allocating (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return true when empty
+     */
+    abstract bool isEmpty(self);
+
+    /**
+     * Appends `value` to the end of the list, growing backing capacity if needed.
+     *
+     * @param self  list instance
+     * @param value element to append
+     */
+    abstract fn add(self, T value);
+
+    /**
+     * Returns the element at 0-based index `idx`.
+     *
+     * Precondition: `idx < count(self)`.
+     *
+     * @param self list instance
+     * @param idx  0-based element index
+     * @return element at `idx`
+     */
+    abstract T get(self, bytes idx);
+
+    /**
+     * Replaces the element at 0-based index `idx` with `value`.
+     *
+     * Precondition: `idx < count(self)`.
+     *
+     * @param self  list instance
+     * @param idx   0-based element index
+     * @param value replacement element value
+     */
+    abstract fn set(self, bytes idx, T value);
+
+    /**
+     * Removes and returns the last element in the list.
+     *
+     * Precondition: `!isEmpty(self)`.
+     *
+     * @param self list instance
+     * @return removed last element
+     */
+    abstract T pop(self);
+
+    /**
+     * Removes all elements from the list without necessarily releasing its
+     * backing capacity.
+     *
+     * After `clear(self)`, `count(self) == 0` and `isEmpty(self) == true`.
+     *
+     * @param self list instance
+     */
+    abstract fn clear(self);
+
+    /**
+     * Releases any backing storage owned by the list idempotently.
+     *
+     * Invoked automatically by `deconstruct(list)`.
+     *
+     * @param self list instance
+     */
+    abstract fn close(self);
+}

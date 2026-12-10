@@ -1,0 +1,283 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+#import core.structures.ReactiveEngine
+#import core.structures.Random
+
+/**
+ * Thread-safe reactive probabilistic value combining `ReactiveEngine` with weighted sampling.
+ *
+ * Use `ReactiveProbable` when both the candidate `u64` value and its probability
+ * `chance` (`[0.0, 1.0]`) may change dynamically and notify watchers.
+ *
+ * Memory & `#hotcode`: `construct` allocates the backing `ReactiveEngine`. `set`, `get`,
+ * `getChance`, and `drain` perform zero arena allocations (`#hotcode`-safe). Call
+ * `close(self)` and `deconstruct(rp)` when done.
+ *
+ * Example:
+ * ```vex
+ * ReactiveProbable rp = ReactiveProbable(100, 0.5);
+ * f32 c = rp.getChance();
+ * rp.close();
+ * deconstruct(rp);
+ * ```
+ *
+ * @field engine underlying atomic reactive word engine
+ * @field chance probability in [0.0, 1.0] of returning the held value on get()
+ * @field rng    PRNG used for probabilistic sampling on get()
+ * @see core.lang.Probable
+ * @see core.structures.ReactiveEngine
+ */
+class ReactiveProbable {
+    struct {
+        ReactiveEngine engine,
+        f32 chance,
+        Random rng
+    }
+
+    /**
+     * Constructs an empty ReactiveProbable with value 0 and chance 0.0.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.engine = ReactiveEngine((u64) 0);
+        self.chance = 0.0;
+        self.rng = Random();
+    }
+
+    /**
+     * Constructs a ReactiveProbable with an initial value and hit probability.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param value  initial 64-bit value
+     * @param chance probability in [0.0, 1.0]
+     */
+    construct(u64 value, f32 chance) {
+        self.engine = ReactiveEngine(value);
+        self.chance = chance;
+        self.rng = Random();
+    }
+
+    /**
+     * Releases all observer state in the underlying engine.
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self ReactiveProbable instance
+     */
+    fn close(self) {
+        ReactiveEngine.close(self.engine);
+    }
+
+    /**
+     * Updates the held value and hit probability, marking the engine dirty.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   ReactiveProbable instance
+     * @param value  new 64-bit value
+     * @param chance new probability in [0.0, 1.0]
+     */
+    fn set(self, u64 value, f32 chance) {
+        self.chance = chance;
+        ReactiveEngine.store(self.engine, value);
+    }
+
+    /**
+     * Returns the configured hit probability in [0.0, 1.0].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveProbable instance
+     * @return hit probability
+     */
+    f32 getChance(self) {
+        return self.chance;
+    }
+
+    /**
+     * Loads the held value (firing onGet) and returns it with probability chance, or 0.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveProbable instance
+     * @return held value on hit, or 0 on miss
+     */
+    u64 get(self) {
+        u64 held = ReactiveEngine.load(self.engine);
+        f64 roll = Random.nextDouble(self.rng);
+        if (roll < (f64) self.chance) {
+            return held;
+        }
+        return (u64) 0;
+    }
+
+    /**
+     * Drains pending writes and dispatches onSet, onChanged, and onNullptr observers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveProbable instance
+     * @return true if a dirty batch was drained
+     */
+    bool drain(self) {
+        return ReactiveEngine.drain(self.engine);
+    }
+
+    /**
+     * Registers an onSet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchSet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.watchSet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onSet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchSet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchSet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onChanged observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchChanged(self, fn(u64, u64, any) cb, any userdata) {
+        return ReactiveEngine.watchChanged(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onChanged observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchChanged(self, fn(u64, u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchChanged(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onGet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchGet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.watchGet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onGet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchGet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchGet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onNullptr observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchNullptr(self, fn(any) cb, any userdata) {
+        return ReactiveEngine.watchNullptr(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onNullptr observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveProbable instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchNullptr(self, fn(any) cb, any userdata) {
+        return ReactiveEngine.unwatchNullptr(self.engine, cb, userdata);
+    }
+
+    /**
+     * Returns true if a store occurred since the last drain.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveProbable instance
+     * @return dirty state
+     */
+    bool isDirty(self) {
+        return ReactiveEngine.isDirty(self.engine);
+    }
+
+    /**
+     * Returns the total count of active observers across all channels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveProbable instance
+     * @return active observer count
+     */
+    bytes observerCount(self) {
+        return ReactiveEngine.observerCount(self.engine);
+    }
+}

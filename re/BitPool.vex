@@ -1,21 +1,58 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Fixed-stride generational slot pool with O(1) claim/release and automatic capacity doubling.
+ * Fixed-stride generational slot pool with O(1) claim/release and automatic doubling.
  *
- * Each slot tracks a 32-bit generation counter incremented on release so stale handles
- * are rejected in O(1) time.
+ * Use `BitPool<T>` when you need stable, ABA-safe handles to pooled objects without
+ * raw pointers. Each slot pairs its 32-bit index with a 32-bit generation counter
+ * (starting at 1; 0 is reserved as invalid) that increments on every `release` so
+ * stale handles are rejected in O(1) time.
  *
- * @field slots     backing element storage
+ * Memory & `#hotcode`: `construct` and `grow` (triggered on `claim` when full) allocate
+ * parallel arena slices. `isAlive`, `generation`, `get`, `set`, `release`, and `live`
+ * never allocate and are `#hotcode`-safe. Call `deconstruct(pool)` when done.
+ *
+ * Example:
+ * ```vex
+ * BitPool<i32> pool = BitPool(16);
+ * i32 idx = pool.claim();
+ * u32 gen = pool.generation(idx);
+ * pool.set(idx, gen, 42);
+ * i32 val = pool.get(idx, gen);
+ * pool.release(idx, gen);
+ * deconstruct(pool);
+ * ```
+ *
+ * @field slots     backing element storage slice
  * @field gens      32-bit generation counter per slot (0 is reserved as invalid)
  * @field used      occupancy flag per slot (0 = free, 1 = live)
  * @field cap       total allocated slot capacity
  * @field liveCount number of currently claimed slots
- * @field freeList  stack of released slot indices for O(1) reuse
+ * @field freeList  LIFO stack of released slot indices for O(1) reuse
  * @field freeCount number of indices currently on freeList
  * @field nextBump  next never-used slot index
+ * @see core.re.LinkedList
+ * @see core.structures.SparseSet
  */
 class BitPool {
     struct<T> {
@@ -30,9 +67,12 @@ class BitPool {
     }
 
     /**
-     * Constructs a BitPool with at least initialCap slots.
+     * Constructs an empty BitPool with at least `initialCap` slots.
      *
-     * @param initialCap initial slot capacity (clamped to at least 8)
+     * Clamps `initialCap` to a minimum of 8 and initializes every slot's generation to 1.
+     * Allocates 4 backing arena slices (`slots`, `gens`, `used`, `freeList`); not `#hotcode`-safe.
+     *
+     * @param initialCap requested initial slot capacity (clamped to >= 8)
      */
     construct(bytes initialCap) {
         bytes c = initialCap;
@@ -53,7 +93,10 @@ class BitPool {
     }
 
     /**
-     * Doubles the backing slot capacity while preserving live slots and generations.
+     * Doubles the backing slot capacity while preserving all live slots and generations.
+     *
+     * Complexity: O(n) time and space where n is the current capacity. Newly added slots
+     * start with generation 1 and occupancy 0. Allocates new arena slices; not `#hotcode`-safe.
      *
      * @param self pool instance
      */
@@ -85,10 +128,16 @@ class BitPool {
     }
 
     /**
-     * Claims a free slot in O(1) amortized time and returns its index.
+     * Claims a free slot in O(1) amortized time and returns its 0-based index.
+     *
+     * Reuses the most recently released index from `freeList` when non-empty; otherwise
+     * bumps `nextBump`, calling `grow(self)` (doubling capacity) when `nextBump >= cap`.
+     * Pair the returned index with `generation(self, idx)` to form a generational handle.
      *
      * @param self pool instance
-     * @return claimed slot index
+     * @return claimed 0-based slot index
+     * @see BitPool.generation
+     * @see BitPool.release
      */
     i32 claim(self) {
         if (self.freeCount > 0) {
@@ -109,12 +158,18 @@ class BitPool {
     }
 
     /**
-     * Releases a live slot if its generation matches, bumping its generation.
+     * Releases a live slot if its generation matches, invalidating existing handles.
+     *
+     * Bumps `gens[idx]` (wrapping past 0 to 1 so 0 remains permanently invalid) and pushes
+     * `idx` onto `freeList`. No-op returning `false` when `idx` is out of bounds, already
+     * free, or `gen` is stale. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self pool instance
-     * @param idx  slot index
+     * @param idx  0-based slot index
      * @param gen  expected 32-bit generation
-     * @return true if the slot was live and released
+     * @return true if the slot was live and released; false if invalid or stale
+     * @see BitPool.claim
+     * @see BitPool.isAlive
      */
     bool release(self, i32 idx, u32 gen) {
         if (!self.isAlive(idx, gen)) {
@@ -133,12 +188,15 @@ class BitPool {
     }
 
     /**
-     * Returns true when idx is in bounds, occupied, and matches gen.
+     * Returns true when `idx` is in bounds, currently occupied, and matches `gen`.
+     *
+     * Always returns `false` when `idx < 0`, `idx >= cap`, or `gen == 0`. O(1) time,
+     * zero allocations (`#hotcode`-safe).
      *
      * @param self pool instance
-     * @param idx  slot index
+     * @param idx  0-based slot index
      * @param gen  expected 32-bit generation
-     * @return true if slot is live at gen
+     * @return true if slot is live at `gen`
      */
     bool isAlive(self, i32 idx, u32 gen) {
         if (idx < 0 || (bytes) idx >= self.cap || gen == 0) {
@@ -148,11 +206,14 @@ class BitPool {
     }
 
     /**
-     * Returns the current 32-bit generation of slot idx, or 0 if out of bounds.
+     * Returns the current 32-bit generation of slot `idx`, or 0 if out of bounds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Does not check whether the slot is
+     * currently occupied -- combine with `isAlive` when validating untrusted handles.
      *
      * @param self pool instance
-     * @param idx  slot index
-     * @return current generation, or 0 if invalid index
+     * @param idx  0-based slot index
+     * @return current generation (>= 1), or 0 if `idx` is out of bounds
      */
     u32 generation(self, i32 idx) {
         if (idx < 0 || (bytes) idx >= self.cap) {
@@ -162,12 +223,17 @@ class BitPool {
     }
 
     /**
-     * Returns the value stored in slot idx if live at gen; crashes otherwise.
+     * Returns the value stored in slot `idx` when live at `gen`.
+     *
+     * Precondition: `isAlive(self, idx, gen)` must be true; otherwise aborts immediately
+     * via `System.crash("BitPool.get: invalid or stale slot")`. O(1) time, `#hotcode`-safe.
      *
      * @param self pool instance
-     * @param idx  slot index
+     * @param idx  0-based slot index
      * @param gen  expected 32-bit generation
-     * @return stored value at idx
+     * @return stored value at `idx`
+     * @see BitPool.isAlive
+     * @see BitPool.set
      */
     T get(self, i32 idx, u32 gen) {
         if (!self.isAlive(idx, gen)) {
@@ -178,13 +244,17 @@ class BitPool {
     }
 
     /**
-     * Stores val into slot idx if live at gen.
+     * Writes `val` into slot `idx` if and only if the slot is live at `gen`.
+     *
+     * No-op returning `false` when `idx` is out of bounds, free, or stale. O(1) time,
+     * zero allocations (`#hotcode`-safe).
      *
      * @param self pool instance
-     * @param idx  slot index
+     * @param idx  0-based slot index
      * @param gen  expected 32-bit generation
-     * @param val  value to write
-     * @return true if the slot was live and updated
+     * @param val  value to store
+     * @return true if updated; false if slot was invalid or stale
+     * @see BitPool.get
      */
     bool set(self, i32 idx, u32 gen, T val) {
         if (!self.isAlive(idx, gen)) {
@@ -195,10 +265,12 @@ class BitPool {
     }
 
     /**
-     * Returns the number of currently live slots.
+     * Returns the number of currently claimed slots.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self pool instance
-     * @return live slot count
+     * @return count of live slots (>= 0)
      */
     bytes live(self) {
         return self.liveCount;

@@ -1,0 +1,545 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * In-place utility operations for built-in Vex slice blocks (`T[]`).
+ *
+ * Use `Array` when you already have a fixed-allocation slice (`i32[] xs = i32[n];`)
+ * and want sorting, binary search, filling, reversal, linear search, equality, or
+ * independent duplication. Use `core.structures.ArrayList` instead when you need
+ * a growable collection that supports `add` and `pop`.
+ *
+ * Memory & `#hotcode`: every method except `Array.copy(src)` operates strictly in
+ * place with zero heap/arena allocations and is safe inside `#hotcode` functions.
+ * `Array.copy(src)` allocates a new slice that the caller must `deconstruct(...)`.
+ *
+ * Example:
+ * ```vex
+ * i32[] nums = i32[4];
+ * nums[0] = 30; nums[1] = 10; nums[2] = 40; nums[3] = 20;
+ * Array.sort(nums);
+ * i64 idx = Array.binarySearch(nums, 20);
+ * deconstruct(nums);
+ * ```
+ *
+ * @see core.structures.ArrayList
+ * @see core.structures.List
+ */
+class Array<T> {
+
+    private fn swapI32(i32[] data, bytes i, bytes j) {
+        if (i == j) {
+            return;
+        }
+        i32 tmp = data[i];
+        data[i] = data[j];
+        data[j] = tmp;
+    }
+
+    private bytes partitionI32(i32[] data, bytes low, bytes high) {
+        i32 pivot = data[high];
+        bytes i = low;
+        for (bytes j = low; j < high; j++) {
+            if (data[j] <= pivot) {
+                swapI32(data, i, j);
+                i++;
+            }
+        }
+        swapI32(data, i, high);
+        return i;
+    }
+
+    private fn quicksortI32(i32[] data, bytes low, bytes high) {
+        if (low >= high) {
+            return;
+        }
+        bytes pi = partitionI32(data, low, high);
+        if (pi > low) {
+            quicksortI32(data, low, pi - 1);
+        }
+        if (pi < high) {
+            quicksortI32(data, pi + 1, high);
+        }
+    }
+
+    private fn swapI64(i64[] data, bytes i, bytes j) {
+        if (i == j) {
+            return;
+        }
+        i64 tmp = data[i];
+        data[i] = data[j];
+        data[j] = tmp;
+    }
+
+    private bytes partitionI64(i64[] data, bytes low, bytes high) {
+        i64 pivot = data[high];
+        bytes i = low;
+        for (bytes j = low; j < high; j++) {
+            if (data[j] <= pivot) {
+                swapI64(data, i, j);
+                i++;
+            }
+        }
+        swapI64(data, i, high);
+        return i;
+    }
+
+    private fn quicksortI64(i64[] data, bytes low, bytes high) {
+        if (low >= high) {
+            return;
+        }
+        bytes pi = partitionI64(data, low, high);
+        if (pi > low) {
+            quicksortI64(data, low, pi - 1);
+        }
+        if (pi < high) {
+            quicksortI64(data, pi + 1, high);
+        }
+    }
+
+    private fn swapF64(f64[] data, bytes i, bytes j) {
+        if (i == j) {
+            return;
+        }
+        f64 tmp = data[i];
+        data[i] = data[j];
+        data[j] = tmp;
+    }
+
+    private bytes partitionF64(f64[] data, bytes low, bytes high) {
+        f64 pivot = data[high];
+        bytes i = low;
+        for (bytes j = low; j < high; j++) {
+            if (data[j] <= pivot) {
+                swapF64(data, i, j);
+                i++;
+            }
+        }
+        swapF64(data, i, high);
+        return i;
+    }
+
+    private fn quicksortF64(f64[] data, bytes low, bytes high) {
+        if (low >= high) {
+            return;
+        }
+        bytes pi = partitionF64(data, low, high);
+        if (pi > low) {
+            quicksortF64(data, low, pi - 1);
+        }
+        if (pi < high) {
+            quicksortF64(data, pi + 1, high);
+        }
+    }
+
+    /**
+     * Sorts an i32 slice in ascending order in place using Lomuto quicksort.
+     *
+     * Complexity: O(n log n) average, O(n^2) worst case, O(log n) stack space.
+     * Not stable. No-op when `data.len <= 1`. Does not allocate and is `#hotcode`-safe.
+     *
+     * @param data slice to sort in place
+     * @see Array.binarySearch
+     */
+    fn sort(i32[] data) {
+        if (data.len <= 1) {
+            return;
+        }
+        quicksortI32(data, 0, data.len - 1);
+    }
+
+    /**
+     * Sorts an i64 slice in ascending order in place using Lomuto quicksort.
+     *
+     * Complexity: O(n log n) average, O(n^2) worst case, O(log n) stack space.
+     * Not stable. No-op when `data.len <= 1`. Does not allocate and is `#hotcode`-safe.
+     *
+     * @param data slice to sort in place
+     * @see Array.binarySearch
+     */
+    fn sort(i64[] data) {
+        if (data.len <= 1) {
+            return;
+        }
+        quicksortI64(data, 0, data.len - 1);
+    }
+
+    /**
+     * Sorts an f64 slice in ascending order in place using Lomuto quicksort.
+     *
+     * Precondition: elements should be finite numbers; NaN values break total
+     * ordering and produce unspecified element placement. No-op when `data.len <= 1`.
+     * Does not allocate and is `#hotcode`-safe.
+     *
+     * @param data slice to sort in place
+     */
+    fn sort(f64[] data) {
+        if (data.len <= 1) {
+            return;
+        }
+        quicksortF64(data, 0, data.len - 1);
+    }
+
+    /**
+     * Searches a sorted ascending i32 slice for key using binary search.
+     *
+     * Precondition: `data` must already be sorted in ascending order (for example via
+     * `Array.sort(data)`); results are undefined on unsorted slices. Runs in O(log n)
+     * time with zero allocations (`#hotcode`-safe).
+     *
+     * When `key` is absent, the returned negative value encodes the insertion point
+     * as `-(insertionPoint + 1)`, so `(bytes) (-(res + 1))` gives the index where
+     * `key` would keep the slice sorted. An empty slice returns `-1`.
+     *
+     * @param data sorted ascending i32[] slice
+     * @param key  target value to locate
+     * @return 0-based index of a matching element, or -(insertionPoint + 1) if absent
+     * @see Array.sort
+     * @see Array.indexOf
+     */
+    i64 binarySearch(i32[] data, i32 key) {
+        bytes low = 0;
+        bytes high = data.len;
+        while (low < high) {
+            bytes mid = low + (high - low) / 2;
+            i32 v = data[mid];
+            if (v < key) {
+                low = mid + 1;
+            } else if (v > key) {
+                high = mid;
+            } else {
+                return (i64) mid;
+            }
+        }
+        return -(i64) (low + 1);
+    }
+
+    /**
+     * Searches a sorted ascending i64 slice for key using binary search.
+     *
+     * Precondition: `data` must already be sorted in ascending order. Runs in O(log n)
+     * time with zero allocations (`#hotcode`-safe). Returns `-(insertionPoint + 1)`
+     * when absent (`-1` on an empty slice).
+     *
+     * @param data sorted ascending i64[] slice
+     * @param key  target value to locate
+     * @return 0-based index of a matching element, or -(insertionPoint + 1) if absent
+     * @see Array.sort
+     * @see Array.indexOf
+     */
+    i64 binarySearch(i64[] data, i64 key) {
+        bytes low = 0;
+        bytes high = data.len;
+        while (low < high) {
+            bytes mid = low + (high - low) / 2;
+            i64 v = data[mid];
+            if (v < key) {
+                low = mid + 1;
+            } else if (v > key) {
+                high = mid;
+            } else {
+                return (i64) mid;
+            }
+        }
+        return -(i64) (low + 1);
+    }
+
+    /**
+     * Overwrites every element of a u8 slice with value in place.
+     *
+     * No-op when `data.len == 0`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  target u8[] slice
+     * @param value fill byte
+     */
+    fn fill(u8[] data, u8 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            data[i] = value;
+        }
+    }
+
+    /**
+     * Overwrites every element of an i32 slice with value in place.
+     *
+     * No-op when `data.len == 0`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  target i32[] slice
+     * @param value fill value
+     */
+    fn fill(i32[] data, i32 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            data[i] = value;
+        }
+    }
+
+    /**
+     * Overwrites every element of an i64 slice with value in place.
+     *
+     * No-op when `data.len == 0`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  target i64[] slice
+     * @param value fill value
+     */
+    fn fill(i64[] data, i64 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            data[i] = value;
+        }
+    }
+
+    /**
+     * Overwrites every element of a utf8 slice with value in place.
+     *
+     * No-op when `data.len == 0`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  target utf8[] slice
+     * @param value fill byte
+     */
+    fn fill(utf8[] data, utf8 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            data[i] = value;
+        }
+    }
+
+    /**
+     * Reverses the order of elements in an i32 slice in place.
+     *
+     * No-op when `data.len <= 1`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data i32[] slice to reverse in place
+     */
+    fn reverse(i32[] data) {
+        if (data.len <= 1) {
+            return;
+        }
+        bytes lo = 0;
+        bytes hi = data.len - 1;
+        while (lo < hi) {
+            swapI32(data, lo, hi);
+            lo++;
+            hi--;
+        }
+    }
+
+    /**
+     * Reverses the order of elements in an i64 slice in place.
+     *
+     * No-op when `data.len <= 1`. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data i64[] slice to reverse in place
+     */
+    fn reverse(i64[] data) {
+        if (data.len <= 1) {
+            return;
+        }
+        bytes lo = 0;
+        bytes hi = data.len - 1;
+        while (lo < hi) {
+            swapI64(data, lo, hi);
+            lo++;
+            hi--;
+        }
+    }
+
+    /**
+     * Scans an i32 slice from index 0 and returns the first index matching value,
+     * or -1 when absent.
+     *
+     * Works on unsorted slices. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack i32[] slice
+     * @param value target value
+     * @return first matching 0-based index, or -1 if absent
+     * @see Array.binarySearch
+     */
+    i64 indexOf(i32[] data, i32 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return (i64) i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Scans an i64 slice from index 0 and returns the first index matching value,
+     * or -1 when absent.
+     *
+     * Works on unsorted slices. O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack i64[] slice
+     * @param value target value
+     * @return first matching 0-based index, or -1 if absent
+     * @see Array.binarySearch
+     */
+    i64 indexOf(i64[] data, i64 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return (i64) i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Compares two i32 slices element by element for value equality.
+     *
+     * Returns true when both slices have the same length and identical elements at
+     * every index (two empty slices are equal). O(n) time, `#hotcode`-safe.
+     *
+     * @param a first i32[] slice
+     * @param b second i32[] slice
+     * @return true when lengths and all elements match
+     */
+    bool equals(i32[] a, i32[] b) {
+        if (a.len != b.len) {
+            return false;
+        }
+        for (bytes i = 0; i < a.len; i++) {
+            if (a[i] != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Compares two u8 slices byte by byte for value equality.
+     *
+     * Returns true when both slices have the same length and identical bytes at
+     * every index. O(n) time, `#hotcode`-safe.
+     *
+     * @param a first u8[] slice
+     * @param b second u8[] slice
+     * @return true when lengths and all bytes match
+     */
+    bool equals(u8[] a, u8[] b) {
+        if (a.len != b.len) {
+            return false;
+        }
+        for (bytes i = 0; i < a.len; i++) {
+            if (a[i] != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Copies up to count bytes from src into dest in place, clamping automatically
+     * to `min(count, src.len, dest.len)` so out-of-bounds writes cannot occur.
+     *
+     * Does not allocate (`#hotcode`-safe). For overlapping regions within the same
+     * backing buffer, copy into an intermediate slice via `Array.copy(src)` first.
+     *
+     * @param src   source u8[] slice
+     * @param dest  destination u8[] slice
+     * @param count maximum number of bytes to copy
+     */
+    fn copy(u8[] src, u8[] dest, bytes count) {
+        bytes limit = count;
+        if (src.len < limit) {
+            limit = src.len;
+        }
+        if (dest.len < limit) {
+            limit = dest.len;
+        }
+        for (bytes i = 0; i < limit; i++) {
+            dest[i] = src[i];
+        }
+    }
+
+    /**
+     * Allocates a fresh independent shallow copy of any slice block `T[]` in the
+     * active arena and preserves the element type `T[]` at the call site.
+     *
+     * Ownership: caller owns the returned slice and must `deconstruct(...)` it when
+     * done. Allocates in the arena, so calling `Array.copy(src)` inside `#hotcode`
+     * is a compile-time `[HOT]` error.
+     *
+     * @param src source slice block of any element type `T[]`
+     * @return newly allocated independent copy with the same length and elements
+     */
+    #intrinsic
+    any copy(any src);
+
+    /**
+     * Allocates a new slice containing every element of `src` for which `pred(el)`
+     * returns `true`, preserving element order and slice element type `T[]`.
+     *
+     * Ownership: caller owns the returned slice and must `deconstruct(...)` it when
+     * done. Allocates in the active arena (`[HOT]` error inside `#hotcode`).
+     *
+     * @param src  source slice block `T[]`
+     * @param pred predicate function `bool(T)` (supports inline `(param) { ... }` lambdas)
+     * @return newly allocated filtered slice of matching elements
+     */
+    #intrinsic
+    any filter(any src, any pred);
+
+    /**
+     * Invokes `action(el)` for every element of `src` in index order.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe when `action` is
+     * `#hotcode`-safe).
+     *
+     * @param src    source slice block `T[]`
+     * @param action callback function `fn(T)` (supports inline `(param) { ... }` lambdas)
+     */
+    #intrinsic
+    fn forEach(any src, any action);
+
+    /**
+     * Returns `true` if `pred(el)` returns `true` for at least one element of `src`.
+     *
+     * Short-circuits on the first match. Returns `false` for empty slices.
+     * O(n) worst-case time, zero allocations (`#hotcode`-safe).
+     *
+     * @param src  source slice block `T[]`
+     * @param pred predicate function `bool(T)` (supports inline `(param) { ... }` lambdas)
+     * @return true when at least one element satisfies `pred`
+     */
+    #intrinsic
+    bool any(any src, any pred);
+
+    /**
+     * Returns `true` if `pred(el)` returns `true` for every element of `src`.
+     *
+     * Short-circuits on the first non-matching element. Returns `true` for empty
+     * slices. O(n) worst-case time, zero allocations (`#hotcode`-safe).
+     *
+     * @param src  source slice block `T[]`
+     * @param pred predicate function `bool(T)` (supports inline `(param) { ... }` lambdas)
+     * @return true when every element satisfies `pred`
+     */
+    #intrinsic
+    bool all(any src, any pred);
+
+    /**
+     * Counts how many elements of `src` satisfy `pred(el)`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe).
+     *
+     * @param src  source slice block `T[]`
+     * @param pred predicate function `bool(T)` (supports inline `(param) { ... }` lambdas)
+     * @return number of matching elements
+     */
+    #intrinsic
+    bytes count(any src, any pred);
+}

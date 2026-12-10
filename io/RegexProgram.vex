@@ -1,0 +1,449 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.NodeList
+
+/**
+ * Compiled NFA bytecode instruction stream generated from a `RegexParser` `NodeList`.
+ *
+ * Use `RegexProgram` as the executable bytecode representation consumed by `RegexVm`.
+ * Most callers should use `core.io.Regex` instead of building bytecode manually.
+ *
+ * Memory & `#hotcode`: `construct` and `build` allocate instruction slices; instruction
+ * accessors (`count`, `opAt`, `byteAt`, etc.) run in O(1) time with zero allocations
+ * (`#hotcode`-safe). Call `close(self)` and `deconstruct(prog)` when done.
+ *
+ * Example:
+ * ```vex
+ * RegexProgram prog = RegexProgram();
+ * prog.close();
+ * deconstruct(prog);
+ * ```
+ *
+ * @field ops      instruction opcode tags
+ * @field litBytes literal byte operands for OP_CHAR
+ * @field a        first operand (target pc, class index, or save slot)
+ * @field b        second operand (alternate target pc for OP_SPLIT)
+ * @field count    number of instructions in use
+ * @field capacity allocated instruction capacity
+ * @see core.io.Regex
+ * @see core.io.RegexVm
+ * @see core.io.NodeList
+ */
+class RegexProgram {
+    #final u32 MAX_PROGRAM = (u32) 32768;
+    #final u32 SEED_CAPACITY = (u32) 64;
+    #final u32 INVALID_INST = (u32) 0xFFFFFFFF;
+
+    #final u8 OP_CHAR = (u8) 0;
+    #final u8 OP_ANY = (u8) 1;
+    #final u8 OP_CLASS = (u8) 2;
+    #final u8 OP_SPLIT = (u8) 3;
+    #final u8 OP_JUMP = (u8) 4;
+    #final u8 OP_SAVE = (u8) 5;
+    #final u8 OP_BOL = (u8) 6;
+    #final u8 OP_EOL = (u8) 7;
+    #final u8 OP_MATCH = (u8) 8;
+
+    struct {
+        u8[] ops,
+        u8[] litBytes,
+        u32[] a,
+        u32[] b,
+        u32 count,
+        u32 capacity
+    }
+
+    /**
+     * Constructs an empty RegexProgram with zero allocated capacity.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.ops = u8[0];
+        self.litBytes = u8[0];
+        self.a = u32[0];
+        self.b = u32[0];
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+    }
+
+    /**
+     * Releases all instruction slices and resets counts to zero.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self RegexProgram instance
+     */
+    fn close(self) {
+        if (self.ops.len > 0) {
+            deconstruct(self.ops);
+            self.ops = u8[0];
+        }
+        if (self.litBytes.len > 0) {
+            deconstruct(self.litBytes);
+            self.litBytes = u8[0];
+        }
+        if (self.a.len > 0) {
+            deconstruct(self.a);
+            self.a = u32[0];
+        }
+        if (self.b.len > 0) {
+            deconstruct(self.b);
+            self.b = u32[0];
+        }
+        self.count = (u32) 0;
+        self.capacity = (u32) 0;
+    }
+
+    /**
+     * Ensures room for at least one more instruction, growing up to MAX_PROGRAM.
+     *
+     * @param self RegexProgram instance
+     * @return true if capacity is available
+     */
+    private bool growToOneMore(self) {
+        if (self.count >= RegexProgram.MAX_PROGRAM) {
+            return false;
+        }
+        if (self.count < self.capacity) {
+            return true;
+        }
+        u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : RegexProgram.SEED_CAPACITY;
+        if (next > RegexProgram.MAX_PROGRAM) {
+            next = RegexProgram.MAX_PROGRAM;
+        }
+        bytes ncap = (bytes) next;
+        u8[] nops = u8[ncap];
+        u8[] nlit = u8[ncap];
+        u32[] na = u32[ncap];
+        u32[] nb = u32[ncap];
+        for (u32 i = 0; i < self.count; i++) {
+            bytes idx = (bytes) i;
+            nops[idx] = self.ops[idx];
+            nlit[idx] = self.litBytes[idx];
+            na[idx] = self.a[idx];
+            nb[idx] = self.b[idx];
+        }
+        if (self.ops.len > 0) {
+            deconstruct(self.ops);
+        }
+        if (self.litBytes.len > 0) {
+            deconstruct(self.litBytes);
+        }
+        if (self.a.len > 0) {
+            deconstruct(self.a);
+        }
+        if (self.b.len > 0) {
+            deconstruct(self.b);
+        }
+        self.ops = nops;
+        self.litBytes = nlit;
+        self.a = na;
+        self.b = nb;
+        self.capacity = next;
+        return true;
+    }
+
+    /**
+     * Appends one instruction and returns its program counter, or INVALID_INST.
+     *
+     * @param self    RegexProgram instance
+     * @param op      opcode tag
+     * @param litByte literal byte operand
+     * @param aVal    first operand
+     * @param bVal    second operand
+     * @return instruction index, or RegexProgram.INVALID_INST on ceiling/OOM
+     */
+    private u32 emit(self, u8 op, u8 litByte, u32 aVal, u32 bVal) {
+        if (!RegexProgram.growToOneMore(self)) {
+            return RegexProgram.INVALID_INST;
+        }
+        u32 idx = self.count;
+        bytes bidx = (bytes) idx;
+        self.ops[bidx] = op;
+        self.litBytes[bidx] = litByte;
+        self.a[bidx] = aVal;
+        self.b[bidx] = bVal;
+        self.count = self.count + (u32) 1;
+        return idx;
+    }
+
+    /**
+     * Recursively emits Thompson-NFA instructions for AST node at index.
+     *
+     * @param self  RegexProgram instance
+     * @param nodes source AST NodeList
+     * @param index AST node index
+     * @return true on success, false on ceiling breach or invalid node
+     */
+    private bool emitNode(self, NodeList nodes, u32 index) {
+        if (index >= NodeList.count(nodes)) {
+            return false;
+        }
+        u8 kind = NodeList.kindAt(nodes, index);
+        if (kind == NodeList.KIND_EMPTY) {
+            return true;
+        }
+        if (kind == NodeList.KIND_CHAR) {
+            return RegexProgram.emit(self, RegexProgram.OP_CHAR, NodeList.byteAt(nodes, index), (u32) 0, (u32) 0) != RegexProgram.INVALID_INST;
+        }
+        if (kind == NodeList.KIND_ANY) {
+            return RegexProgram.emit(self, RegexProgram.OP_ANY, (u8) 0, (u32) 0, (u32) 0) != RegexProgram.INVALID_INST;
+        }
+        if (kind == NodeList.KIND_CLASS) {
+            return RegexProgram.emit(self, RegexProgram.OP_CLASS, (u8) 0, NodeList.clsIndexAt(nodes, index), (u32) 0) != RegexProgram.INVALID_INST;
+        }
+        if (kind == NodeList.KIND_BOL) {
+            return RegexProgram.emit(self, RegexProgram.OP_BOL, (u8) 0, (u32) 0, (u32) 0) != RegexProgram.INVALID_INST;
+        }
+        if (kind == NodeList.KIND_EOL) {
+            return RegexProgram.emit(self, RegexProgram.OP_EOL, (u8) 0, (u32) 0, (u32) 0) != RegexProgram.INVALID_INST;
+        }
+        if (kind == NodeList.KIND_CONCAT) {
+            return RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))
+                && RegexProgram.emitNode(self, nodes, NodeList.bAt(nodes, index));
+        }
+        if (kind == NodeList.KIND_ALT) {
+            u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+            if (split == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.a[(bytes) split] = split + (u32) 1;
+            if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
+                return false;
+            }
+            u32 jump = RegexProgram.emit(self, RegexProgram.OP_JUMP, (u8) 0, (u32) 0, (u32) 0);
+            if (jump == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.b[(bytes) split] = self.count;
+            if (!RegexProgram.emitNode(self, nodes, NodeList.bAt(nodes, index))) {
+                return false;
+            }
+            self.a[(bytes) jump] = self.count;
+            return true;
+        }
+        if (kind == NodeList.KIND_STAR) {
+            u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+            if (split == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.a[(bytes) split] = split + (u32) 1;
+            if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
+                return false;
+            }
+            u32 jump = RegexProgram.emit(self, RegexProgram.OP_JUMP, (u8) 0, (u32) 0, (u32) 0);
+            if (jump == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.a[(bytes) jump] = split;
+            self.b[(bytes) split] = self.count;
+            return true;
+        }
+        if (kind == NodeList.KIND_PLUS) {
+            u32 start = self.count;
+            if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
+                return false;
+            }
+            u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+            if (split == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.a[(bytes) split] = start;
+            self.b[(bytes) split] = self.count;
+            return true;
+        }
+        if (kind == NodeList.KIND_QUEST) {
+            u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+            if (split == RegexProgram.INVALID_INST) {
+                return false;
+            }
+            self.a[(bytes) split] = split + (u32) 1;
+            if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
+                return false;
+            }
+            self.b[(bytes) split] = self.count;
+            return true;
+        }
+        if (kind == NodeList.KIND_REPEAT) {
+            u32 min = NodeList.repMinAt(nodes, index);
+            u32 max = NodeList.repMaxAt(nodes, index);
+            u32 child = NodeList.aAt(nodes, index);
+            for (u32 i = 0; i < min; i++) {
+                if (!RegexProgram.emitNode(self, nodes, child)) {
+                    return false;
+                }
+            }
+            if (max == NodeList.REP_INF) {
+                u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+                if (split == RegexProgram.INVALID_INST) {
+                    return false;
+                }
+                self.a[(bytes) split] = split + (u32) 1;
+                if (!RegexProgram.emitNode(self, nodes, child)) {
+                    return false;
+                }
+                u32 jump = RegexProgram.emit(self, RegexProgram.OP_JUMP, (u8) 0, (u32) 0, (u32) 0);
+                if (jump == RegexProgram.INVALID_INST) {
+                    return false;
+                }
+                self.a[(bytes) jump] = split;
+                self.b[(bytes) split] = self.count;
+                return true;
+            }
+            for (u32 i = min; i < max; i++) {
+                u32 split = RegexProgram.emit(self, RegexProgram.OP_SPLIT, (u8) 0, (u32) 0, (u32) 0);
+                if (split == RegexProgram.INVALID_INST) {
+                    return false;
+                }
+                self.a[(bytes) split] = split + (u32) 1;
+                if (!RegexProgram.emitNode(self, nodes, child)) {
+                    return false;
+                }
+                self.b[(bytes) split] = self.count;
+            }
+            return true;
+        }
+        if (kind == NodeList.KIND_GROUP) {
+            u32 group = NodeList.groupAt(nodes, index);
+            if (group > (u32) 0) {
+                if (RegexProgram.emit(self, RegexProgram.OP_SAVE, (u8) 0, group * (u32) 2, (u32) 0) == RegexProgram.INVALID_INST) {
+                    return false;
+                }
+            }
+            if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
+                return false;
+            }
+            if (group > (u32) 0) {
+                if (RegexProgram.emit(self, RegexProgram.OP_SAVE, (u8) 0, group * (u32) 2 + (u32) 1, (u32) 0) == RegexProgram.INVALID_INST) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Emits the full Thompson program wrapped with group-0 SAVE and MATCH.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self  RegexProgram instance
+     * @param nodes parsed AST NodeList
+     * @param root  root AST node index
+     * @return true on success, false if instruction ceiling was exceeded
+     */
+    bool build(self, NodeList nodes, u32 root) {
+        if (RegexProgram.emit(self, RegexProgram.OP_SAVE, (u8) 0, (u32) 0, (u32) 0) == RegexProgram.INVALID_INST) {
+            return false;
+        }
+        if (!RegexProgram.emitNode(self, nodes, root)) {
+            return false;
+        }
+        if (RegexProgram.emit(self, RegexProgram.OP_SAVE, (u8) 0, (u32) 1, (u32) 0) == RegexProgram.INVALID_INST) {
+            return false;
+        }
+        if (RegexProgram.emit(self, RegexProgram.OP_MATCH, (u8) 0, (u32) 0, (u32) 0) == RegexProgram.INVALID_INST) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns the number of instructions in the compiled program.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self RegexProgram instance
+     * @return instruction count
+     */
+    u32 count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns the opcode tag of instruction at index, or 0 if out of range.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  RegexProgram instance
+     * @param index instruction index
+     * @return opcode tag
+     */
+    u8 opAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u8) 0;
+        }
+        return self.ops[(bytes) index];
+    }
+
+    /**
+     * Returns the literal byte of instruction at index, or 0 if out of range.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  RegexProgram instance
+     * @param index instruction index
+     * @return literal byte
+     */
+    u8 byteAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u8) 0;
+        }
+        return self.litBytes[(bytes) index];
+    }
+
+    /**
+     * Returns the first operand of instruction at index, or 0 if out of range.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  RegexProgram instance
+     * @param index instruction index
+     * @return first operand
+     */
+    u32 aAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.a[(bytes) index];
+    }
+
+    /**
+     * Returns the second operand of instruction at index, or 0 if out of range.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  RegexProgram instance
+     * @param index instruction index
+     * @return second operand
+     */
+    u32 bAt(self, u32 index) {
+        if (index >= self.count) {
+            return (u32) 0;
+        }
+        return self.b[(bytes) index];
+    }
+}

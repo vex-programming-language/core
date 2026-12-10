@@ -1,0 +1,253 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.graphics
+
+#import core.graphics.GraphicsBackend
+#import core.graphics.PixelFormat
+#import core.graphics.GpuDevice
+
+/**
+ * Vex-owned 2D GPU image and render-target backing over Metal or Vulkan.
+ *
+ * Use `GpuImage` to allocate 2D GPU textures, upload or read back CPU pixel
+ * slices, and execute GPU clear passes using strict `0xRRGGBBAA` colors.
+ *
+ * Memory & `#hotcode`: `construct` allocates GPU texture memory (not `#hotcode`-safe).
+ * Call `close(self)` before `deconstruct(img)` and before closing the owning `GpuDevice`.
+ *
+ * Example:
+ * ```vex
+ * GpuDevice dev = GpuDevice();
+ * GpuImage img = GpuImage(dev, 64, 64, PixelFormat.RGBA8_UNORM);
+ * img.clear(PixelFormat.packRgba(10, 20, 30, 255));
+ * img.close();
+ * deconstruct(img);
+ * dev.close();
+ * deconstruct(dev);
+ * ```
+ *
+ * @see core.graphics.GpuDevice
+ * @see core.graphics.PixelFormat
+ */
+class GpuImage {
+    extern "shim/metal.h" {
+        u64 metal_texture_alloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat);
+        fn metal_texture_free(u64 texHandle);
+        bool metal_texture_upload(u64 texHandle, u8[] pixels, bytes rowStrideBytes);
+        bool metal_texture_readback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes);
+        bool metal_texture_clear(u64 devHandle, u64 texHandle, u32 rgba);
+    }
+
+    extern "shim/vulkan.h" {
+        u64 vulkan_texture_alloc(u64 devHandle, u32 width, u32 height, u32 pixelFormat);
+        fn vulkan_texture_free(u64 texHandle);
+        bool vulkan_texture_upload(u64 texHandle, u8[] pixels, bytes rowStrideBytes);
+        bool vulkan_texture_readback(u64 texHandle, u8[] outPixels, bytes rowStrideBytes);
+        bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba);
+    }
+
+    struct {
+        u64 handle,
+        u64 devHandle,
+        u32 imgWidth,
+        u32 imgHeight,
+        PixelFormat imgFormat,
+        enum backendKind
+    }
+
+    /**
+     * Allocates a 2D GPU image backing on the given device.
+     *
+     * Not `#hotcode`-safe. Call `close(self)` and `deconstruct(...)` when done.
+     *
+     * @param device open GpuDevice
+     * @param width  image width in pixels (> 0)
+     * @param height image height in pixels (> 0)
+     * @param format pixel format enum
+     */
+    construct(GpuDevice device, u32 width, u32 height, PixelFormat format) {
+        self.handle = (u64) 0;
+        self.devHandle = (u64) 0;
+        self.imgWidth = (u32) 0;
+        self.imgHeight = (u32) 0;
+        self.imgFormat = format;
+        self.backendKind = GraphicsBackend.NONE;
+        if (device == null || !GpuDevice.isOpen(device) || width == (u32) 0 || height == (u32) 0) {
+            return;
+        }
+        enum b = GpuDevice.backend(device);
+        u64 dh = GpuDevice.nativeHandle(device);
+        u32 ord = PixelFormat.ordinal(format);
+        if (b == GraphicsBackend.METAL) {
+            u64 th = metal_texture_alloc(dh, width, height, ord);
+            if (th != (u64) 0) {
+                self.handle = th;
+                self.devHandle = dh;
+                self.imgWidth = width;
+                self.imgHeight = height;
+                self.backendKind = b;
+            }
+        } else if (b == GraphicsBackend.VULKAN) {
+            u64 th = vulkan_texture_alloc(dh, width, height, ord);
+            if (th != (u64) 0) {
+                self.handle = th;
+                self.devHandle = dh;
+                self.imgWidth = width;
+                self.imgHeight = height;
+                self.backendKind = b;
+            }
+        }
+    }
+
+    /**
+     * Returns true when this image holds an active GPU texture allocation.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return true when allocated
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Returns the image width in pixels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return width in pixels
+     */
+    #hotcode
+    u32 width(self) {
+        return self.imgWidth;
+    }
+
+    /**
+     * Returns the image height in pixels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return height in pixels
+     */
+    #hotcode
+    u32 height(self) {
+        return self.imgHeight;
+    }
+
+    /**
+     * Returns the tightly packed row stride in bytes (`width * bytesPerPixel`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self image instance
+     * @return row stride in bytes
+     */
+    #hotcode
+    bytes strideBytes(self) {
+        return (bytes) self.imgWidth * (bytes) PixelFormat.bytesPerPixel(self.imgFormat);
+    }
+
+    /**
+     * Uploads CPU pixel bytes into this 2D GPU image.
+     *
+     * @param self           image instance
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in pixels
+     * @return true on success
+     */
+    bool upload(self, u8[] pixels, bytes rowStrideBytes) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_texture_upload(self.handle, pixels, rowStrideBytes);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_upload(self.handle, pixels, rowStrideBytes);
+        }
+        return false;
+    }
+
+    /**
+     * Reads back GPU pixels into a CPU byte slice.
+     *
+     * @param self           image instance
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in outPixels
+     * @return true on success
+     */
+    bool readback(self, u8[] outPixels, bytes rowStrideBytes) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_texture_readback(self.handle, outPixels, rowStrideBytes);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_readback(self.handle, outPixels, rowStrideBytes);
+        }
+        return false;
+    }
+
+    /**
+     * Clears the entire image on the GPU to a packed 0xRRGGBBAA color.
+     *
+     * @param self image instance
+     * @param rgba packed 0xRRGGBBAA clear color
+     * @return true on success
+     */
+    bool clear(self, u32 rgba) {
+        if (self.handle == (u64) 0 || self.devHandle == (u64) 0) {
+            return false;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_texture_clear(self.devHandle, self.handle, rgba);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_texture_clear(self.devHandle, self.handle, rgba);
+        }
+        return false;
+    }
+
+    /**
+     * Releases the native GPU texture handle idempotently.
+     *
+     * Call before `deconstruct(img)`.
+     *
+     * @param self image instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                metal_texture_free(self.handle);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_texture_free(self.handle);
+            }
+            self.handle = (u64) 0;
+        }
+        self.devHandle = (u64) 0;
+        self.imgWidth = (u32) 0;
+        self.imgHeight = (u32) 0;
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}

@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.concurrent
+
+/**
+ * Low-level OS thread handle wrapper with `join`, `sleepMillis`, and `currentId`.
+ *
+ * Use `Thread` when you need a raw OS thread running `fn(any) entry`. Prefer
+ * `VexThread`, `Compute`, or `Dispatch` for structured queue-based worker loops.
+ *
+ * Memory & `#hotcode`: `construct` spawns an OS thread via the runtime shim. Always
+ * call `join(self)`, `close(self)`, and `deconstruct(t)` so threads do not outlive
+ * shared arena memory.
+ *
+ * Example:
+ * ```vex
+ * u64 tid = Thread.currentId();
+ * Thread.sleepMillis(1);
+ * ```
+ *
+ * @field osHandle opaque OS thread handle
+ * @field joined   true once join(self) has completed
+ * @see core.concurrent.VexThread
+ * @see core.re.SpinLock
+ */
+class Thread {
+    extern "shim/thread_os.h" {
+        u64 thread_os_spawn(fn(any) entry, any arg);
+        bool thread_os_join(u64 handle, u64 timeoutNs);
+        fn thread_os_sleep_ms(u32 ms);
+        u64 thread_os_current_id();
+    }
+
+    #final u64 DEFAULT_JOIN_TIMEOUT_NS = 500_000_000;
+
+    struct {
+        u64 osHandle,
+        bool joined
+    }
+
+    /**
+     * Spawns a new OS thread executing entry(arg).
+     *
+     * Binds directly to host native `thread_os_spawn`. Allocates the instance handle in
+     * the active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
+     *
+     * @param entry thread entry callback
+     * @param arg   opaque argument passed to entry
+     */
+    construct(fn(any) entry, any arg) {
+        self.osHandle = thread_os_spawn(entry, arg);
+        self.joined = false;
+    }
+
+    /**
+     * Waits for this thread to finish within DEFAULT_JOIN_TIMEOUT_NS.
+     *
+     * Binds directly to host native `thread_os_join`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self thread handle
+     * @return true when joined cleanly
+     */
+    bool join(self) {
+        if (self.joined || self.osHandle == 0) {
+            return true;
+        }
+        bool ok = thread_os_join(self.osHandle, DEFAULT_JOIN_TIMEOUT_NS);
+        self.osHandle = 0;
+        self.joined = true;
+        return ok;
+    }
+
+    /**
+     * Sleeps the calling thread for ms milliseconds.
+     *
+     * Binds directly to host native `thread_os_sleep_ms`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param ms sleep duration in milliseconds
+     */
+    fn sleepMillis(u32 ms) {
+        thread_os_sleep_ms(ms);
+    }
+
+    /**
+     * Returns an opaque numeric identifier for the calling OS thread.
+     *
+     * Binds directly to host native `thread_os_current_id`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @return current thread ID
+     */
+    u64 currentId() {
+        return thread_os_current_id();
+    }
+
+    /**
+     * Joins the thread automatically on deconstruct(thread).
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self thread handle
+     */
+    fn close(self) {
+        join(self);
+    }
+}

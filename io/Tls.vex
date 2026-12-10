@@ -1,0 +1,240 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Blocking TLS/TCP client socket wrapper backed by the host OS TLS shim.
+ *
+ * Use `Tls` for low-level encrypted socket transport (`connect`, `send`, `recv`,
+ * `readable`, `setBudget`). Use `core.io.Http` or `core.io.WebSocket` for higher-level
+ * protocols.
+ *
+ * Memory & `#hotcode`: wraps an OS/TLS connection handle and performs blocking network
+ * I/O; not `#hotcode`-safe. Always close and `deconstruct(tls)` when done.
+ *
+ * Example:
+ * ```vex
+ * Tls tls = Tls();
+ * tls.setBudget(5000);
+ * bool ok = tls.connect("example.com", 443);
+ * deconstruct(tls);
+ * ```
+ *
+ * @field handle      opaque native TLS connection handle (0 when closed)
+ * @field backendKind active TLS backend identifier
+ * @see core.io.Http
+ * @see core.io.WebSocket
+ */
+class Tls {
+    extern "shim/tls_apple.h" {
+        u64 tls_apple_connect(string host, i32 port);
+        bool tls_apple_send(u64 connHandle, u8[] buf, bytes offset, bytes len);
+        i64 tls_apple_recv(u64 connHandle, u8[] buf, bytes offset, bytes cap);
+        fn tls_apple_close(u64 connHandle);
+        bool tls_apple_readable(u64 connHandle, u32 budgetMs);
+        fn tls_apple_set_budget(u64 connHandle, u32 timeoutMs);
+        u32 tls_apple_get_budget(u64 connHandle);
+        i32 tls_apple_backend();
+    }
+
+    class BackendKind {
+        enum none;
+        enum apple;
+        enum curl;
+    }
+
+    struct {
+        u64 handle,
+        BackendKind backendKind
+    }
+
+    /**
+     * Constructs an unconnected Tls handle.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.handle = (u64) 0;
+        self.backendKind = BackendKind.none;
+    }
+
+    /**
+     * Opens a TLS connection to host:port and completes the handshake.
+     *
+     * Binds directly to host native `tls_apple_connect`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
+     * are not met.
+     *
+     * @param self Tls instance
+     * @param host target hostname
+     * @param port target TCP port
+     * @return true if the TLS handshake succeeded
+     */
+    bool connect(self, string host, i32 port) {
+        Tls.close(self);
+        if (host == null || port <= 0 || port > 65535) {
+            return false;
+        }
+        u64 h = tls_apple_connect(host, port);
+        if (h == (u64) 0) {
+            return false;
+        }
+        self.handle = h;
+        self.backendKind = BackendKind.apple;
+        return true;
+    }
+
+    /**
+     * Sends len bytes from buf[offset..offset+len) over the TLS connection.
+     *
+     * Binds directly to host native `tls_apple_send`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
+     * are not met.
+     *
+     * @param self   Tls instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in buf
+     * @param len    number of bytes to send
+     * @return true if all bytes were sent within the IO budget
+     */
+    bool send(self, u8[] buf, bytes offset, bytes len) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        return tls_apple_send(self.handle, buf, offset, len);
+    }
+
+    /**
+     * Receives up to cap bytes into buf[offset..offset+cap) over the TLS connection.
+     *
+     * Binds directly to host native `tls_apple_recv`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `-1` on invalid index, miss, or error instead of
+     * crashing.
+     *
+     * @param self   Tls instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in buf
+     * @param cap    maximum bytes to receive
+     * @return positive byte count received, or -1 on error/EOF
+     */
+    i64 recv(self, u8[] buf, bytes offset, bytes cap) {
+        if (self.handle == (u64) 0) {
+            return -1;
+        }
+        return tls_apple_recv(self.handle, buf, offset, cap);
+    }
+
+    /**
+     * Checks whether at least one byte is readable within budgetMs without consuming it.
+     *
+     * Binds directly to host native `tls_apple_readable`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
+     * are not met.
+     *
+     * @param self     Tls instance
+     * @param budgetMs readiness wait budget in milliseconds
+     * @return true if data is available to read
+     */
+    bool readable(self, u32 budgetMs) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        return tls_apple_readable(self.handle, budgetMs);
+    }
+
+    /**
+     * Sets the per-operation IO timeout budget in milliseconds (0 restores default).
+     *
+     * Binds directly to host native `tls_apple_set_budget`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self      Tls instance
+     * @param timeoutMs timeout budget in milliseconds
+     */
+    fn setBudget(self, u32 timeoutMs) {
+        if (self.handle == (u64) 0) {
+            return;
+        }
+        tls_apple_set_budget(self.handle, timeoutMs);
+    }
+
+    /**
+     * Returns the active per-operation IO timeout budget in milliseconds.
+     *
+     * Binds directly to host native `tls_apple_get_budget`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self Tls instance
+     * @return timeout budget in milliseconds, or 0 if closed
+     */
+    u32 getBudget(self) {
+        if (self.handle == (u64) 0) {
+            return 0;
+        }
+        return tls_apple_get_budget(self.handle);
+    }
+
+    /**
+     * Returns true if this handle holds an active TLS connection.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Tls instance
+     * @return true when connected
+     */
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Closes the TLS connection and releases the native session idempotently.
+     *
+     * Binds directly to host native `tls_apple_close`. Releases associated OS/runtime
+     * resources; call before `deconstruct(self)`.
+     *
+     * @param self Tls instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            tls_apple_close(self.handle);
+            self.handle = (u64) 0;
+        }
+        self.backendKind = BackendKind.none;
+    }
+
+    /**
+     * Reports which TLS backend answered the last successful connect.
+     *
+     * Binds directly to host native `tls_apple_backend`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @return active BackendKind
+     */
+    BackendKind backend() {
+        i32 b = tls_apple_backend();
+        if (b == 1) {
+            return BackendKind.apple;
+        }
+        if (b == 2) {
+            return BackendKind.curl;
+        }
+        return BackendKind.none;
+    }
+}

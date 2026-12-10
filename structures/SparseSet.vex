@@ -1,0 +1,380 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+
+/**
+ * O(1) ECS-style sparse-to-dense entity/component set with fixed capacity and stride.
+ *
+ * Use `SparseSet` for cache-dense iteration over active entities while supporting O(1)
+ * insert, remove (swap-and-pop), and membership lookup by entity ID (`0 .. maxEntities - 1`).
+ *
+ * Memory & `#hotcode`: `construct` allocates the sparse, dense, and payload arrays once.
+ * All runtime insert, remove, contains, and lookup methods run in O(1) time with zero
+ * allocations (`#hotcode`-safe). Release with `deconstruct(ss)`.
+ *
+ * Example:
+ * ```vex
+ * SparseSet ss = SparseSet(64, 1024, 8);
+ * bytes n = ss.count();
+ * deconstruct(ss);
+ * ```
+ *
+ * @field capacity           maximum dense/component entry capacity
+ * @field maxEntities        sparse array length (valid entity IDs in [0, maxEntities))
+ * @field count              number of live entries
+ * @field stride             component stride in bytes (0 for set-only)
+ * @field dense              dense[i] = entity ID
+ * @field sparse             sparse[entity] = dense index, or -1 if absent
+ * @field data               contiguous component data (capacity * stride bytes)
+ * @field exhaustionCount    refused-insertion count since construction
+ * @field exhaustionReported whether exhaustion has been reported
+ * @see core.re.BitPool
+ */
+class SparseSet {
+    struct {
+        bytes capacity,
+        bytes maxEntities,
+        bytes count,
+        bytes stride,
+        i32[] dense,
+        i32[] sparse,
+        u8[] data,
+        u64 exhaustionCount,
+        bool exhaustionReported
+    }
+
+    /**
+     * Constructs a set-only SparseSet over entity IDs [0, maxEntities).
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param capacity    maximum live entry capacity
+     * @param maxEntities sparse entity ID bound
+     */
+    construct(bytes capacity, bytes maxEntities) {
+        construct(capacity, maxEntities, 0);
+    }
+
+    /**
+     * Constructs a SparseSet over entity IDs [0, maxEntities) with optional component stride.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param capacity    maximum live entry capacity
+     * @param maxEntities sparse entity ID bound
+     * @param stride      component payload stride in bytes (0 for set-only)
+     */
+    construct(bytes capacity, bytes maxEntities, bytes stride) {
+        self.capacity = capacity;
+        self.maxEntities = maxEntities;
+        self.count = 0;
+        self.stride = stride;
+        self.dense = i32[capacity];
+        self.sparse = i32[maxEntities];
+        for (bytes i = 0; i < maxEntities; i++) {
+            self.sparse[i] = -1;
+        }
+        if (stride > 0) {
+            self.data = u8[capacity * stride];
+        } else {
+            self.data = u8[0];
+        }
+        self.exhaustionCount = (u64) 0;
+        self.exhaustionReported = false;
+    }
+
+    /**
+     * Returns the number of live entries in the set.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return live entry count
+     */
+    bytes count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns the number of refused insertions since construction.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return refused-insertion count
+     */
+    u64 exhaustionCount(self) {
+        return self.exhaustionCount;
+    }
+
+    /**
+     * Returns the maximum dense entry capacity.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return dense capacity
+     */
+    bytes capacity(self) {
+        return self.capacity;
+    }
+
+    /**
+     * Returns the sparse entity ID bound.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return maxEntities bound
+     */
+    bytes maxEntities(self) {
+        return self.maxEntities;
+    }
+
+    /**
+     * Returns the component stride in bytes (0 for set-only).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return component stride in bytes
+     */
+    bytes elementStride(self) {
+        return self.stride;
+    }
+
+    /**
+     * Reports whether entityId is currently present in the set.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @return true if present
+     */
+    bool contains(self, i32 entityId) {
+        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+            return false;
+        }
+        return self.sparse[(bytes) entityId] != -1;
+    }
+
+    /**
+     * Adds entityId to the set if absent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @return true if present or inserted, false if out of range or full
+     */
+    bool add(self, i32 entityId) {
+        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+            return false;
+        }
+        i32 denseIndex = self.sparse[(bytes) entityId];
+        if (denseIndex != -1) {
+            return true;
+        }
+        if (self.count >= self.capacity) {
+            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionReported = true;
+            return false;
+        }
+        bytes idx = self.count;
+        self.dense[idx] = entityId;
+        self.sparse[(bytes) entityId] = (i32) idx;
+        self.count = idx + 1;
+        return true;
+    }
+
+    /**
+     * Adds entityId if absent and returns a slice to its component data slot.
+     *
+     * Returns an empty slice if entityId is invalid, the set is full, or stride == 0.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @return component slot slice of length stride, or empty slice
+     */
+    u8[] addSlot(self, i32 entityId) {
+        if (!SparseSet.add(self, entityId) || self.stride == 0) {
+            return self.data[0, 0];
+        }
+        bytes denseIndex = (bytes) self.sparse[(bytes) entityId];
+        bytes start = denseIndex * self.stride;
+        return self.data[start, start + self.stride];
+    }
+
+    /**
+     * Removes entityId if present using swap-remove to preserve dense packing.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     */
+    fn remove(self, i32 entityId) {
+        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+            return;
+        }
+        i32 denseIndex = self.sparse[(bytes) entityId];
+        if (denseIndex == -1) {
+            return;
+        }
+        bytes lastIdx = self.count - 1;
+        i32 lastEntity = self.dense[lastIdx];
+        if ((bytes) denseIndex != lastIdx) {
+            self.dense[(bytes) denseIndex] = lastEntity;
+            self.sparse[(bytes) lastEntity] = denseIndex;
+            if (self.stride > 0) {
+                bytes destOff = (bytes) denseIndex * self.stride;
+                bytes srcOff = lastIdx * self.stride;
+                for (bytes i = 0; i < self.stride; i++) {
+                    self.data[destOff + i] = self.data[srcOff + i];
+                }
+            }
+        }
+        self.sparse[(bytes) entityId] = -1;
+        self.count = lastIdx;
+    }
+
+    /**
+     * Returns a component data slice for entityId, or an empty slice if absent or stride == 0.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @return component slot slice of length stride, or empty slice
+     */
+    u8[] getSlot(self, i32 entityId) {
+        if (entityId < 0 || (bytes) entityId >= self.maxEntities || self.stride == 0) {
+            return self.data[0, 0];
+        }
+        i32 denseIndex = self.sparse[(bytes) entityId];
+        if (denseIndex == -1) {
+            return self.data[0, 0];
+        }
+        bytes start = (bytes) denseIndex * self.stride;
+        return self.data[start, start + self.stride];
+    }
+
+    /**
+     * Copies component bytes for entityId into dest.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @param dest     destination byte slice of length >= stride
+     * @return true if entityId was present and dest had sufficient length
+     */
+    bool get(self, i32 entityId, u8[] dest) {
+        if (self.stride == 0 || dest.len < self.stride) {
+            return false;
+        }
+        u8[] slot = SparseSet.getSlot(self, entityId);
+        if (slot.len < self.stride) {
+            return false;
+        }
+        for (bytes i = 0; i < self.stride; i++) {
+            dest[i] = slot[i];
+        }
+        return true;
+    }
+
+    /**
+     * Inserts entityId if absent and copies stride bytes from src into its component slot.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     sparse set instance
+     * @param entityId entity identifier
+     * @param src      source byte slice of length >= stride
+     * @return true if stored
+     */
+    bool set(self, i32 entityId, u8[] src) {
+        if (self.stride == 0 || src.len < self.stride) {
+            return false;
+        }
+        u8[] slot = SparseSet.addSlot(self, entityId);
+        if (slot.len < self.stride) {
+            return false;
+        }
+        for (bytes i = 0; i < self.stride; i++) {
+            slot[i] = src[i];
+        }
+        return true;
+    }
+
+    /**
+     * Returns a slice view over the tightly packed live entity IDs [0..count).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return slice of live entity IDs
+     */
+    i32[] denseEntities(self) {
+        return self.dense[0, self.count];
+    }
+
+    /**
+     * Returns a slice view over the tightly packed live component bytes [0..count * stride).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self sparse set instance
+     * @return slice of live component bytes
+     */
+    u8[] denseData(self) {
+        return self.data[0, self.count * self.stride];
+    }
+
+    /**
+     * Releases all backing slices back to the active arena.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self sparse set instance
+     */
+    fn close(self) {
+        deconstruct(self.dense);
+        deconstruct(self.sparse);
+        deconstruct(self.data);
+        self.dense = i32[0];
+        self.sparse = i32[0];
+        self.data = u8[0];
+        self.count = 0;
+        self.capacity = 0;
+        self.maxEntities = 0;
+        self.stride = 0;
+    }
+}

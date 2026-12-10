@@ -1,0 +1,212 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.DateTime
+
+/**
+ * Proleptic Gregorian calendar arithmetic and weekday helpers operating on `DateTime`.
+ *
+ * Use `Calendar` for leap-year checks, month lengths, ISO-8601 day-of-week (1 = Monday
+ * .. 7 = Sunday via Zeller's congruence), and calendar-aware `addDays`, `addMonths`,
+ * and `addYears` mutations with end-of-month day clamping (for example Jan 31 + 1 month
+ * clamps to Feb 28/29).
+ *
+ * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
+ * and is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * DateTime dt = DateTime(1704067200000);
+ * Calendar.addMonths(dt, 1);
+ * i32 dow = Calendar.dayOfWeek(dt.year(), dt.month(), dt.day());
+ * deconstruct(dt);
+ * ```
+ *
+ * @see core.lang.DateTime
+ * @see core.lang.Clock
+ */
+class Calendar {
+    /**
+     * Reports whether year has the Gregorian leap-year extra day.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param year calendar year
+     * @return true if year is a Gregorian leap year
+     */
+    bool isLeapYear(i32 year) {
+        return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    }
+
+    /**
+     * Returns the month's Gregorian day count, or 0 for a month outside 1..12.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param year  calendar year
+     * @param month month number (1-12)
+     * @return 28, 29, 30, 31, or 0 if out of range
+     */
+    i32 daysInMonth(i32 year, i32 month) {
+        if (month < 1 || month > 12) {
+            return 0;
+        }
+        if (month == 2) {
+            return Calendar.isLeapYear(year) ? 29 : 28;
+        }
+        if (month == 4 || month == 6 || month == 9 || month == 11) {
+            return 30;
+        }
+        return 31;
+    }
+
+    /**
+     * Returns the ISO-8601 weekday number (1 = Monday .. 7 = Sunday) via
+     * Zeller's congruence.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param year  calendar year
+     * @param month month number (1-12)
+     * @param day   day of month (1-31)
+     * @return ISO-8601 weekday (1-7)
+     */
+    i32 dayOfWeek(i32 year, i32 month, i32 day) {
+        i32 y = year;
+        i32 m = month;
+        if (m < 3) {
+            m = m + 12;
+            y = y - 1;
+        }
+        i32 k = y % 100;
+        i32 j = y / 100;
+        i32 h = (day + 13 * (m + 1) / 5 + k + k / 4 + j / 4 + 5 * j) % 7;
+
+        if (h == 0) {
+            return 6;
+        }
+        if (h == 1) {
+            return 7;
+        }
+        if (h == 2) {
+            return 1;
+        }
+        if (h == 3) {
+            return 2;
+        }
+        if (h == 4) {
+            return 3;
+        }
+        if (h == 5) {
+            return 4;
+        }
+        return 5;
+    }
+
+    /**
+     * Inverse of Hinnant's civil-from-days algorithm: calendar fields to UTC
+     * epoch milliseconds.
+     *
+     * @param year        calendar year
+     * @param month       month (1-12)
+     * @param day         day of month (1-31)
+     * @param hour        hour (0-23)
+     * @param minute      minute (0-59)
+     * @param second      second (0-59)
+     * @param millisecond millisecond (0-999)
+     * @return Unix epoch milliseconds
+     */
+    private i64 toEpochMillis(i32 year, i32 month, i32 day, i32 hour, i32 minute, i32 second, i32 millisecond) {
+        i32 y = year - ((month <= 2) ? 1 : 0);
+        i32 m = month + ((month <= 2) ? 9 : -3);
+        i32 era = ((y >= 0) ? y : (y - 399)) / 400;
+        i32 yoe = y - era * 400;
+        i32 doy = (153 * m + 2) / 5 + day - 1;
+        i32 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        i64 totalDays = (i64) era * 146097 + (i64) doe - 719468;
+
+        i64 totalSecs = totalDays * 86400 + (i64) hour * 3600 + (i64) minute * 60 + (i64) second;
+        return totalSecs * 1000 + (i64) millisecond;
+    }
+
+    /**
+     * Advances the DateTime by the requested number of 24-hour days.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param dt   target DateTime
+     * @param days signed day delta
+     */
+    fn addDays(DateTime dt, i32 days) {
+        DateTime.setEpochMillis(dt, DateTime.epochMillis(dt) + (i64) days * 86400000);
+    }
+
+    /**
+     * Shifts the month while retaining time-of-day and clipping an invalid day
+     * to the target month's end.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param dt     target DateTime
+     * @param months signed month delta
+     */
+    fn addMonths(DateTime dt, i32 months) {
+        i32 year = DateTime.year(dt);
+        i32 month = DateTime.month(dt);
+        i32 day = DateTime.day(dt);
+        i32 hour = DateTime.hour(dt);
+        i32 minute = DateTime.minute(dt);
+        i32 second = DateTime.second(dt);
+        i32 millisecond = DateTime.millisecond(dt);
+
+        i32 totalMonths = (year * 12) + (month - 1) + months;
+        i32 newYear = totalMonths / 12;
+        i32 newMonth = (totalMonths % 12) + 1;
+
+        i32 maxDays = Calendar.daysInMonth(newYear, newMonth);
+        i32 newDay = (day < maxDays) ? day : maxDays;
+
+        DateTime.setEpochMillis(dt, Calendar.toEpochMillis(newYear, newMonth, newDay, hour, minute, second, millisecond));
+    }
+
+    /**
+     * Shifts the year while retaining month and time, clipping the day when needed.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param dt    target DateTime
+     * @param years signed year delta
+     */
+    fn addYears(DateTime dt, i32 years) {
+        i32 year = DateTime.year(dt);
+        i32 month = DateTime.month(dt);
+        i32 day = DateTime.day(dt);
+        i32 hour = DateTime.hour(dt);
+        i32 minute = DateTime.minute(dt);
+        i32 second = DateTime.second(dt);
+        i32 millisecond = DateTime.millisecond(dt);
+
+        i32 newYear = year + years;
+        i32 maxDays = Calendar.daysInMonth(newYear, month);
+        i32 newDay = (day < maxDays) ? day : maxDays;
+
+        DateTime.setEpochMillis(dt, Calendar.toEpochMillis(newYear, month, newDay, hour, minute, second, millisecond));
+    }
+}

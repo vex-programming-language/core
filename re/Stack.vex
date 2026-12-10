@@ -1,13 +1,49 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Growable LIFO stack backed by an arena-allocated slice.
+ * Growable LIFO stack backed by a doubling arena slice.
  *
- * @field data  backing element slice
+ * Use `Stack<T>` for last-in, first-out traversal, parser state, or undo stacks.
+ * Initial capacity is 16 elements and doubles whenever `push` fills the buffer.
+ *
+ * Memory & `#hotcode`: `construct` and `push` (when `count == cap`) allocate an arena
+ * slice. `pop`, `peek`, `len`, `isEmpty`, and `clear` never allocate (`#hotcode`-safe).
+ * Call `deconstruct(s)` when done.
+ *
+ * Example:
+ * ```vex
+ * Stack<i32> s = Stack();
+ * s.push(10);
+ * s.push(20);
+ * i32 top = s.pop();
+ * deconstruct(s);
+ * ```
+ *
+ * @field data  backing arena element slice
  * @field count number of active elements
  * @field cap   allocated capacity in elements
+ * @see core.re.Queue
+ * @see core.re.Deque
  */
 class Stack {
     struct<T> {
@@ -17,7 +53,9 @@ class Stack {
     }
 
     /**
-     * Constructs an empty Stack with default initial capacity.
+     * Constructs an empty Stack with an initial capacity of 16 elements.
+     *
+     * Allocates the backing slice in the active arena; not `#hotcode`-safe.
      */
     construct() {
         bytes c = 16;
@@ -27,10 +65,13 @@ class Stack {
     }
 
     /**
-     * Pushes an element onto the top of the stack, growing capacity if full.
+     * Pushes `val` onto the top of the stack in O(1) amortized time.
+     *
+     * Doubles backing capacity when `count == cap`.
      *
      * @param self stack instance
      * @param val  element to push
+     * @see Stack.pop
      */
     fn push(self, T val) {
         if (self.count == self.cap) {
@@ -47,10 +88,14 @@ class Stack {
     }
 
     /**
-     * Removes and returns the top element of the stack.
+     * Removes and returns the top element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Stack.pop: empty stack")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self stack instance
-     * @return popped top element
+     * @return removed top element
+     * @see Stack.peek
      */
     T pop(self) {
         if (self.count == 0) {
@@ -61,7 +106,10 @@ class Stack {
     }
 
     /**
-     * Returns the top element of the stack without removing it.
+     * Returns the top element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Stack.peek: empty stack")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self stack instance
      * @return top element
@@ -74,17 +122,21 @@ class Stack {
     }
 
     /**
-     * Returns the number of active elements in the stack.
+     * Returns the number of elements currently on the stack.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self stack instance
-     * @return active element count
+     * @return active element count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Returns true when the stack contains zero elements.
+     * Returns true when the stack contains zero elements (`len(self) == 0`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self stack instance
      * @return true if empty
@@ -94,7 +146,9 @@ class Stack {
     }
 
     /**
-     * Resets the stack to empty without releasing capacity.
+     * Resets the stack height to 0 while keeping the allocated backing slice.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self stack instance
      */

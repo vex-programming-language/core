@@ -1,0 +1,287 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.Clock
+
+/**
+ * High-resolution monotonic nanosecond timer and frame delta-time tracker.
+ *
+ * Use `Nanotime` both for static monotonic/wall-clock reads (`Nanotime.now()`,
+ * `Nanotime.unixMillis()`, `Nanotime.elapsedSeconds()`) and as a per-loop instance
+ * tracking `deltaTime` and `totalTime` via `tick(self)` or `tickWithClock(self, clk)`.
+ *
+ * Memory & `#hotcode`: `construct` allocates the instance handle. All static queries,
+ * `tick`, `reset`, and getters perform zero allocations (`#hotcode`-safe). Call
+ * `close(self)` and `deconstruct(nt)` when done.
+ *
+ * Example:
+ * ```vex
+ * Nanotime nt = Nanotime();
+ * nt.tick();
+ * f64 dt = nt.deltaTime();
+ * nt.close();
+ * deconstruct(nt);
+ * ```
+ *
+ * @field startNanos   monotonic nanosecond anchor at construct/reset
+ * @field lastNanos    previous tick monotonic nanoseconds
+ * @field currentNanos latest tick monotonic nanoseconds
+ * @field deltaTime    latest scaled delta in seconds
+ * @field totalTime    cumulative scaled elapsed seconds
+ * @see core.lang.Clock
+ * @see core.lang.Timer
+ */
+class Nanotime {
+    extern "shim/time_os.h" {
+        fn vex_time_epoch_init();
+        u64 vex_time_mono_nanos();
+        u64 vex_time_wall_millis();
+        u64 vex_time_epoch_start_nanos();
+        u64 vex_time_epoch_elapsed_nanos();
+    }
+
+    struct {
+        u64 startNanos,
+        u64 lastNanos,
+        u64 currentNanos,
+        f64 deltaTime,
+        f64 totalTime
+    }
+
+    /**
+     * Constructs a synchronous timer anchored at now with zero deltas.
+     *
+     * Delegates to the host OS / runtime shim. Allocates the instance handle in the
+     * active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
+     */
+    construct() {
+        u64 nowVal = vex_time_mono_nanos();
+        self.startNanos = nowVal;
+        self.lastNanos = nowVal;
+        self.currentNanos = nowVal;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+
+    /**
+     * Captures the process-wide monotonic engine epoch atomically. Idempotent.
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     */
+    fn init() {
+        vex_time_epoch_init();
+    }
+
+    /**
+     * Returns raw monotonic nanoseconds (CLOCK_MONOTONIC_RAW, never goes backwards).
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return monotonic nanoseconds
+     */
+    u64 now() {
+        return vex_time_mono_nanos();
+    }
+
+    /**
+     * Returns current Unix wall-clock milliseconds since 1970-01-01T00:00:00Z.
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return Unix wall milliseconds
+     */
+    u64 unixMillis() {
+        return vex_time_wall_millis();
+    }
+
+    /**
+     * Returns the engine start epoch in monotonic nanoseconds (0 before init).
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return monotonic start epoch in nanoseconds
+     */
+    u64 startNanos() {
+        return vex_time_epoch_start_nanos();
+    }
+
+    /**
+     * Returns monotonic nanoseconds elapsed since Nanotime.init (0 before init).
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return elapsed nanoseconds
+     */
+    u64 elapsedNanos() {
+        return vex_time_epoch_elapsed_nanos();
+    }
+
+    /**
+     * Returns monotonic milliseconds elapsed since Nanotime.init (0 before init).
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return elapsed milliseconds
+     */
+    u64 elapsedMillis() {
+        return vex_time_epoch_elapsed_nanos() / 1000000;
+    }
+
+    /**
+     * Returns monotonic seconds elapsed since Nanotime.init (0.0 before init).
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @return elapsed seconds
+     */
+    f64 elapsedSeconds() {
+        return (f64) vex_time_epoch_elapsed_nanos() / 1000000000.0;
+    }
+
+    /**
+     * Anchors all timer fields at now with zero deltas.
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @param self target Nanotime timer
+     */
+    fn reset(self) {
+        u64 nowVal = vex_time_mono_nanos();
+        self.startNanos = nowVal;
+        self.lastNanos = nowVal;
+        self.currentNanos = nowVal;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+
+    /**
+     * Advances one step scaled by clock.
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @param self  target Nanotime timer
+     * @param clock virtual Clock supplying pause and timeScale
+     */
+    fn tickWithClock(self, Clock clock) {
+        u64 nowVal = vex_time_mono_nanos();
+        u64 current = self.currentNanos;
+
+        self.lastNanos = current;
+        self.currentNanos = nowVal;
+
+        u64 rawDelta = (nowVal > current) ? (nowVal - current) : 0;
+        f64 realDeltaSec = (f64) rawDelta / 1000000000.0;
+
+        f64 scale = 1.0;
+        if (Clock.isPaused(clock)) {
+            scale = 0.0;
+        } else {
+            scale = Clock.timeScale(clock);
+        }
+
+        f64 scaledDeltaSec = realDeltaSec * scale;
+        self.deltaTime = scaledDeltaSec;
+        self.totalTime = self.totalTime + scaledDeltaSec;
+    }
+
+    /**
+     * Advances one step using raw unscaled monotonic time.
+     *
+     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     *
+     * @param self target Nanotime timer
+     */
+    fn tick(self) {
+        u64 nowVal = vex_time_mono_nanos();
+        u64 current = self.currentNanos;
+
+        self.lastNanos = current;
+        self.currentNanos = nowVal;
+
+        u64 rawDelta = (nowVal > current) ? (nowVal - current) : 0;
+        f64 realDeltaSec = (f64) rawDelta / 1000000000.0;
+
+        self.deltaTime = realDeltaSec;
+        self.totalTime = self.totalTime + realDeltaSec;
+    }
+
+    /**
+     * Returns the latest scaled delta time in seconds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self target Nanotime timer
+     * @return delta time in seconds
+     */
+    f64 deltaTime(self) {
+        return self.deltaTime;
+    }
+
+    /**
+     * Returns the cumulative scaled elapsed time in seconds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self target Nanotime timer
+     * @return total elapsed time in seconds
+     */
+    f64 totalTime(self) {
+        return self.totalTime;
+    }
+
+    /**
+     * Returns the latest raw monotonic delta in nanoseconds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self target Nanotime timer
+     * @return raw delta nanoseconds
+     */
+    u64 deltaNanos(self) {
+        return (self.currentNanos > self.lastNanos) ? (self.currentNanos - self.lastNanos) : 0;
+    }
+
+    /**
+     * Returns total raw monotonic nanoseconds elapsed since construct/reset.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self target Nanotime timer
+     * @return raw elapsed nanoseconds
+     */
+    u64 elapsedNanosOf(self) {
+        return (self.currentNanos > self.startNanos) ? (self.currentNanos - self.startNanos) : 0;
+    }
+
+    /**
+     * Idempotently zeroes all timer fields.
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self target Nanotime timer
+     */
+    fn close(self) {
+        self.startNanos = 0;
+        self.lastNanos = 0;
+        self.currentNanos = 0;
+        self.deltaTime = 0.0;
+        self.totalTime = 0.0;
+    }
+}

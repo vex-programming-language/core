@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.security
+
+/**
+ * Isolated secret-memory vault for allocating and zero-scrubbing sensitive byte buffers.
+ *
+ * Use `DarkVault` to allocate key material, tokens, or credentials via `allocSecret`
+ * and wipe them deterministically via `scrub(buf)` before release.
+ *
+ * Memory & `#hotcode`: `allocSecret` allocates in the active arena; `scrub` and
+ * `isSealed` perform zero allocations (`#hotcode`-safe). Always call `close(self)` and
+ * `deconstruct(v)` when done.
+ *
+ * Example:
+ * ```vex
+ * DarkVault v = DarkVault();
+ * u8[] key = v.allocSecret(32);
+ * DarkVault.scrub(key);
+ * deconstruct(key);
+ * v.close();
+ * deconstruct(v);
+ * ```
+ *
+ * @field sealed true once close(self) has sealed the vault
+ * @see core.security.SecureThread
+ */
+class DarkVault {
+    struct {
+        bool sealed
+    }
+
+    /**
+     * Constructs an open DarkVault boundary.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.sealed = false;
+    }
+
+    /**
+     * Allocates a zeroed secret byte buffer.
+     *
+     * @param self  vault handle
+     * @param count number of bytes to allocate
+     * @return zero-initialized secret byte slice
+     */
+    u8[] allocSecret(self, bytes count) {
+        return u8[count];
+    }
+
+    /**
+     * Overwrites every byte in buf with zero in place.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param buf secret byte slice to scrub
+     */
+    fn scrub(u8[] buf) {
+        for (bytes i = 0; i < buf.len; ++i) {
+            buf[i] = 0;
+        }
+    }
+
+    /**
+     * Returns true once this vault has been sealed.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self vault handle
+     * @return sealed flag
+     */
+    bool isSealed(self) {
+        return self.sealed;
+    }
+
+    /**
+     * Seals the vault when deconstruct(vault) runs.
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self vault handle
+     */
+    fn close(self) {
+        self.sealed = true;
+    }
+}

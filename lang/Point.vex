@@ -1,25 +1,62 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.lang
 
-#import core.math.Math
+#import core.lang.Math
 
 /**
- * Integer-precision 2D position in native hardware pixel space.
+ * Mutable 2D integer point (`i32 x, y`) with in-place out-parameter vector arithmetic.
  *
- * All coordinates are 32-bit signed integers with top-left origin (+Y down),
- * matching backing-store and screen pixel orientation. Distance calculations
- * widen to 64-bit signed integers to prevent overflow.
+ * Use `Point` for pixel coordinates, grid positions, and UI hit-testing where integer
+ * precision is required and zero-allocation out-parameter ops (`add`, `sub`, `scale`,
+ * `negate`, `min`, `max`) avoid temporary object churn. Use `vec2f` / `core.lang.Vec`
+ * for floating-point SIMD geometry.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle. Every arithmetic, distance,
+ * and equality method performs zero allocations and is `#hotcode`-safe. Release with
+ * `deconstruct(p)`.
+ *
+ * Example:
+ * ```vex
+ * Point a = Point(3, 4);
+ * Point b = Point(0, 0);
+ * i64 d2 = a.distanceSquared(b);
+ * deconstruct(a);
+ * deconstruct(b);
+ * ```
  *
  * @field x horizontal pixel position
  * @field y vertical pixel position (Y-down)
+ * @see core.lang.Rectangle
+ * @see core.lang.Vec
  */
 class Point {
     struct {
-        public i32 x,
-        public i32 y
+        i32 x,
+        i32 y
     }
 
     /**
      * Constructs a Point at the origin (0, 0).
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
      */
     construct() {
         self.x = 0;
@@ -28,6 +65,9 @@ class Point {
 
     /**
      * Constructs a Point at the specified pixel coordinates.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
      *
      * @param x horizontal pixel position
      * @param y vertical pixel position
@@ -40,6 +80,8 @@ class Point {
     /**
      * Sets the horizontal pixel position.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self point instance
      * @param x    new horizontal pixel position
      */
@@ -50,6 +92,8 @@ class Point {
     /**
      * Sets the vertical pixel position.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self point instance
      * @param y    new vertical pixel position
      */
@@ -59,6 +103,8 @@ class Point {
 
     /**
      * Sets both horizontal and vertical pixel positions.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self point instance
      * @param x    new horizontal pixel position
@@ -72,6 +118,8 @@ class Point {
     /**
      * Returns the horizontal pixel position.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self point instance
      * @return horizontal pixel position
      */
@@ -81,6 +129,8 @@ class Point {
 
     /**
      * Returns the vertical pixel position.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self point instance
      * @return vertical pixel position
@@ -92,6 +142,8 @@ class Point {
     /**
      * Copies this point's coordinates into dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self source point
      * @param dest destination point
      */
@@ -102,6 +154,8 @@ class Point {
 
     /**
      * Adds this point and b, storing the result in dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first operand
      * @param b    second operand
@@ -115,6 +169,8 @@ class Point {
     /**
      * Subtracts b from this point, storing the result in dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self first operand
      * @param b    second operand
      * @param dest destination point
@@ -126,6 +182,8 @@ class Point {
 
     /**
      * Scales this point by scalar, storing the result in dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self   source point
      * @param scalar integer scale factor
@@ -139,6 +197,8 @@ class Point {
     /**
      * Negates this point's coordinates into dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self source point
      * @param dest destination point
      */
@@ -149,6 +209,8 @@ class Point {
 
     /**
      * Computes the component-wise minimum of this point and b into dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first operand
      * @param b    second operand
@@ -162,6 +224,8 @@ class Point {
     /**
      * Computes the component-wise maximum of this point and b into dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self first operand
      * @param b    second operand
      * @param dest destination point
@@ -173,6 +237,8 @@ class Point {
 
     /**
      * Returns the squared Euclidean distance between this point and b.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first point
      * @param b    second point
@@ -186,6 +252,8 @@ class Point {
 
     /**
      * Returns the Manhattan (L1) distance between this point and b.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first point
      * @param b    second point
@@ -206,6 +274,8 @@ class Point {
     /**
      * Returns the Euclidean distance between this point and b.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self first point
      * @param b    second point
      * @return Euclidean distance as f64
@@ -220,6 +290,8 @@ class Point {
 
     /**
      * Returns true when this point and b have identical coordinates.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first point
      * @param b    second point

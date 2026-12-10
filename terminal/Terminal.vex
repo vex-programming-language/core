@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+#import core.lang.Console
+
+/**
+ * Terminal viewport dimension state (`cols`, `rows`) and ANSI screen clear helper.
+ *
+ * Use `Terminal` to track terminal grid size and clear the active terminal viewport.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle; `resize` runs in O(1) time
+ * with zero allocations (`#hotcode`-safe); `clear` writes ANSI escape output to stdout.
+ * Release with `deconstruct(term)`.
+ *
+ * Example:
+ * ```vex
+ * Terminal term = Terminal(80, 24);
+ * term.resize(120, 40);
+ * deconstruct(term);
+ * ```
+ *
+ * @field cols    terminal width in columns
+ * @field rows    terminal height in rows
+ * @field rawMode true when raw input mode is active
+ * @see core.terminal.ConsoleUi
+ * @see core.lang.Console
+ */
+class Terminal {
+    struct {
+        u32 cols,
+        u32 rows,
+        bool rawMode
+    }
+
+    /**
+     * Constructs a Terminal descriptor with default 80x24 dimensions.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.cols = 80;
+        self.rows = 24;
+        self.rawMode = false;
+    }
+
+    /**
+     * Constructs a Terminal descriptor with explicit columns and rows.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param cols terminal columns
+     * @param rows terminal rows
+     */
+    construct(u32 cols, u32 rows) {
+        self.cols = cols;
+        self.rows = rows;
+        self.rawMode = false;
+    }
+
+    /**
+     * Updates the tracked terminal dimensions.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self terminal handle
+     * @param cols new column count
+     * @param rows new row count
+     */
+    fn resize(self, u32 cols, u32 rows) {
+        self.cols = cols;
+        self.rows = rows;
+    }
+
+    /**
+     * Emits an ANSI screen clear sequence to standard output.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     */
+    fn clear() {
+        Console.printf("\x1b[2J\x1b[H");
+    }
+}

@@ -1,15 +1,53 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Fixed-capacity bounded FIFO ring buffer backed by an arena-allocated slice.
+ * Fixed-capacity FIFO ring buffer with zero post-construction allocations.
  *
- * @field buf   backing circular slice
- * @field head  index of the oldest element
- * @field tail  index one past the newest element
- * @field count number of active elements
- * @field cap   fixed capacity in elements
+ * Use `Ring<T>` in `#hotcode` loops, audio/frame pipelines, or bounded producer-consumer
+ * buffers where capacity must never grow silently. Overflow and underflow return `false`
+ * from `tryPush` and `tryPop` instead of crashing.
+ *
+ * Memory & `#hotcode`: allocates once in `construct(cap)`. Every other method
+ * (`tryPush`, `tryPop`, `len`, `cap`, `isFull`, `isEmpty`, `clear`) runs in O(1) time
+ * with zero allocations and is `#hotcode`-safe. Call `deconstruct(r)` when done.
+ *
+ * Example:
+ * ```vex
+ * Ring<i32> r = Ring(4);
+ * r.tryPush(99);
+ * i32[] out = i32[1];
+ * bool got = r.tryPop(out);
+ * deconstruct(out);
+ * deconstruct(r);
+ * ```
+ *
+ * @field buf   fixed-size circular arena slice
+ * @field head  0-based index of the oldest element
+ * @field tail  0-based index for the next push
+ * @field count number of active elements (`0 <= count <= cap`)
+ * @field cap   fixed maximum capacity (`> 0`)
+ * @see core.re.Queue
+ * @see core.re.Deque
  */
 class Ring {
     struct<T> {
@@ -21,9 +59,13 @@ class Ring {
     }
 
     /**
-     * Constructs a bounded Ring buffer with the specified fixed capacity.
+     * Constructs an empty Ring with fixed maximum capacity `cap`.
      *
-     * @param cap fixed capacity in elements (must be > 0)
+     * Precondition: `cap > 0`; passing `0` aborts via
+     * `System.crash("Ring.construct: capacity must be > 0")`. Allocates once in the active
+     * arena; not `#hotcode`-safe.
+     *
+     * @param cap fixed maximum element count (must be > 0)
      */
     construct(bytes cap) {
         if (cap == 0) {
@@ -37,11 +79,14 @@ class Ring {
     }
 
     /**
-     * Attempts to push an element into the ring buffer without overwriting.
+     * Appends `val` to the ring if space is available, returning `false` when full.
      *
-     * @param self ring buffer instance
+     * Never reallocates and never crashes on overflow. O(1) time, `#hotcode`-safe.
+     *
+     * @param self ring instance
      * @param val  element to push
-     * @return true if pushed, false if full
+     * @return true if pushed; false if the ring is full
+     * @see Ring.tryPop
      */
     bool tryPush(self, T val) {
         if (self.count == self.cap) {
@@ -54,11 +99,16 @@ class Ring {
     }
 
     /**
-     * Attempts to pop the oldest element into outSlot[0].
+     * Removes the oldest element into `outSlot[0]` if non-empty, returning `false` if empty.
      *
-     * @param self    ring buffer instance
-     * @param outSlot destination slice of length >= 1
-     * @return true if popped, false if empty
+     * Precondition when non-empty: `outSlot.len >= 1`; passing an empty `outSlot` when the
+     * ring is non-empty aborts via `System.crash("Ring.tryPop: outSlot slice is empty")`.
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    ring instance
+     * @param outSlot destination slice of length >= 1 receiving the popped element at index 0
+     * @return true if an element was popped; false if the ring was empty
+     * @see Ring.tryPush
      */
     bool tryPop(self, T[] outSlot) {
         if (self.count == 0) {
@@ -74,29 +124,35 @@ class Ring {
     }
 
     /**
-     * Returns the number of active elements in the ring buffer.
+     * Returns the number of elements currently stored in the ring.
      *
-     * @param self ring buffer instance
-     * @return active element count
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ring instance
+     * @return active element count (`0 .. cap`)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Returns the fixed capacity of the ring buffer.
+     * Returns the fixed maximum capacity of the ring.
      *
-     * @param self ring buffer instance
-     * @return fixed capacity in elements
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ring instance
+     * @return fixed capacity (`> 0`)
      */
     bytes cap(self) {
         return self.cap;
     }
 
     /**
-     * Returns true when the ring buffer is at full capacity.
+     * Returns true when `len(self) == cap(self)` and `tryPush` will fail.
      *
-     * @param self ring buffer instance
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ring instance
      * @return true if full
      */
     bool isFull(self) {
@@ -104,9 +160,11 @@ class Ring {
     }
 
     /**
-     * Returns true when the ring buffer contains zero elements.
+     * Returns true when `len(self) == 0` and `tryPop` will return `false`.
      *
-     * @param self ring buffer instance
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ring instance
      * @return true if empty
      */
     bool isEmpty(self) {
@@ -114,9 +172,11 @@ class Ring {
     }
 
     /**
-     * Resets the ring buffer to empty without releasing its backing slice.
+     * Resets `head`, `tail`, and `count` to 0 in O(1) time.
      *
-     * @param self ring buffer instance
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self ring instance
      */
     fn clear(self) {
         self.head = 0;

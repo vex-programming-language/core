@@ -1,52 +1,116 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.lang
 
-#import core.annotation.Annotation
 
 /**
  * Immutable runtime type descriptor for a vex lang class.
  *
- * Every class that declares a struct{} emits a static Class descriptor holding
- * its exact case-sensitive name and instance byte width. Boxed `any` values
- * carry a pointer to their Class descriptor so callers can inspect dynamic
- * values without reflection overhead on normal typed handles.
+ * Every class that declares a `struct {}` emits a static `Class` descriptor
+ * holding its exact case-sensitive name and underlying payload byte width.
+ * Boxed `any` values carry a pointer to their `Class` descriptor so callers
+ * can inspect or validate dynamic values before unboxing without reflection
+ * overhead on normal typed handles.
+ *
+ * All methods on `Class` are zero-allocation compiler intrinsics (`#hotcode`-safe).
+ *
+ * Example:
+ * ```vex
+ * Class cls = Class.of(job);
+ * if (Class.isInstance(boxed, cls)) {
+ *     Console.print(Class.name(cls), " size=", Class.size(cls));
+ * }
+ * ```
  *
  * @field name exact case-sensitive class name
  * @field size byte size of the underlying instance struct
+ * @see core.lang.Object
  */
-final class Class {
+class Class {
     struct {
-        public final string name,
-        public final bytes size
+        #final string name,
+        #final bytes size
     }
 
     /**
-     * Returns the runtime Class descriptor for a boxed `any` value, or null
-     * when the value is a naked untyped `any`.
+     * Returns the runtime `Class` descriptor for a class handle or boxed `any`
+     * value, or `null` when passed a naked untyped `any`.
      *
-     * @param value dynamic `any` value to inspect
-     * @return runtime Class descriptor, or null if naked
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value class handle or dynamic `any` value to inspect
+     * @return immutable runtime `Class` descriptor, or null if naked
+     * @see core.lang.Object.typeOf
      */
-    #native
-    intrinsic Class of(any value);
+    #intrinsic
+    Class of(any value);
 
     /**
-     * Returns the exact case-sensitive class name from a runtime Class
-     * descriptor, or "" when cls is null.
+     * Returns the exact case-sensitive class name recorded in `cls`, or `""`
+     * when `cls` is null.
      *
-     * @param cls runtime Class descriptor
-     * @return case-sensitive class name string
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param cls runtime Class descriptor (may be null)
+     * @return case-sensitive class name string, or "" when cls is null
      */
-    #native
-    intrinsic string name(Class cls);
+    #intrinsic
+    string name(Class cls);
+
+    /**
+     * Returns the payload struct byte size recorded in `cls`, or `0` when `cls`
+     * is null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param cls runtime Class descriptor (may be null)
+     * @return instance payload size in bytes, or 0 when cls is null
+     */
+    #intrinsic
+    bytes size(Class cls);
+
+    /**
+     * Returns true when a boxed `any` value carries a runtime `Class` descriptor
+     * matching `cls`.
+     *
+     * Returns `false` when `value` is a naked `any` or `cls` is null.
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value boxed `any` value
+     * @param cls   expected runtime Class descriptor
+     * @return true when value is an instance of cls
+     */
+    #intrinsic
+    bool isInstance(any value, Class cls);
 
     /**
      * Checks identity equality between two class handles (matching backing
      * pointer and generation id).
      *
+     * Use `Class.equals(a, b)` or `Object.equals(a, b)` instead of `==` on class
+     * handles (`==` is rejected with `[EQ]`). Zero allocations (`#hotcode`-safe).
+     *
      * @param a first class handle
      * @param b second class handle
-     * @return true when both handles reference the same live instance
+     * @return true when both handles reference the exact same live instance
+     * @see core.lang.Object.isSame
      */
-    #native
-    intrinsic bool equals(any a, any b);
+    #intrinsic
+    bool equals(any a, any b);
 }

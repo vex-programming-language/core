@@ -1,0 +1,310 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+/**
+ * Callback bundle for mouse button, move, delta, scroll, enter/leave, and drag events.
+ *
+ * Use `MouseHandler` to register pointer callbacks and attach them to a `Mouse` hub.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle; all setters and `dispatch*`
+ * methods run in O(1) time with zero allocations (`#hotcode`-safe if callbacks are).
+ * Release with `deconstruct(mh)`.
+ *
+ * Example:
+ * ```vex
+ * MouseHandler mh = MouseHandler();
+ * mh.setOnMouseDown(myDown);
+ * deconstruct(mh);
+ * ```
+ *
+ * @field onMouseDown      callback invoked on button press (mouseEvent, exactNanos)
+ * @field onMouseUp        callback invoked on button release (mouseEvent, exactNanos)
+ * @field onMouseRepeat    callback invoked on button repeat (mouseEvent, exactNanos)
+ * @field onMouseMove      callback invoked on absolute cursor move (x, y)
+ * @field onMouseMoveDelta callback invoked on locked-cursor delta move (dx, dy)
+ * @field onMouseDrag      callback invoked on pointer drag (mouseEvent, x, y)
+ * @field onMouseScroll    callback invoked on scroll wheel or trackpad pan (dx, dy)
+ * @field onMouseZoom      callback invoked on pinch-to-zoom (magnification)
+ * @see core.terminal.Mouse
+ */
+class MouseHandler {
+    struct {
+        fn(i32, u64) onMouseDown,
+        fn(i32, u64) onMouseUp,
+        fn(i32, u64) onMouseRepeat,
+        fn(f64, f64) onMouseMove,
+        fn(f64, f64) onMouseMoveDelta,
+        fn(i32, f64, f64) onMouseDrag,
+        fn(f64, f64) onMouseScroll,
+        fn(f64) onMouseZoom
+    }
+
+    /**
+     * Constructs a MouseHandler with all callback slots initialized to null.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.onMouseDown = null;
+        self.onMouseUp = null;
+        self.onMouseRepeat = null;
+        self.onMouseMove = null;
+        self.onMouseMoveDelta = null;
+        self.onMouseDrag = null;
+        self.onMouseScroll = null;
+        self.onMouseZoom = null;
+    }
+
+    /**
+     * Registers or replaces the mouse-down callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (mouseEvent, exactNanos), or null to clear
+     */
+    fn setOnMouseDown(self, fn(i32, u64) cb) {
+        self.onMouseDown = cb;
+    }
+
+    /**
+     * Registers or replaces the mouse-up callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (mouseEvent, exactNanos), or null to clear
+     */
+    fn setOnMouseUp(self, fn(i32, u64) cb) {
+        self.onMouseUp = cb;
+    }
+
+    /**
+     * Registers or replaces the mouse-repeat callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (mouseEvent, exactNanos), or null to clear
+     */
+    fn setOnMouseRepeat(self, fn(i32, u64) cb) {
+        self.onMouseRepeat = cb;
+    }
+
+    /**
+     * Registers or replaces the absolute mouse-move callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (x, y), or null to clear
+     */
+    fn setOnMouseMove(self, fn(f64, f64) cb) {
+        self.onMouseMove = cb;
+    }
+
+    /**
+     * Registers or replaces the relative locked-cursor delta callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (dx, dy), or null to clear
+     */
+    fn setOnMouseMoveDelta(self, fn(f64, f64) cb) {
+        self.onMouseMoveDelta = cb;
+    }
+
+    /**
+     * Registers or replaces the mouse-drag callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (mouseEvent, x, y), or null to clear
+     */
+    fn setOnMouseDrag(self, fn(i32, f64, f64) cb) {
+        self.onMouseDrag = cb;
+    }
+
+    /**
+     * Registers or replaces the mouse-scroll callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (dx, dy), or null to clear
+     */
+    fn setOnMouseScroll(self, fn(f64, f64) cb) {
+        self.onMouseScroll = cb;
+    }
+
+    /**
+     * Registers or replaces the trackpad pinch-to-zoom callback.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param cb   callback taking (magnification), or null to clear
+     */
+    fn setOnMouseZoom(self, fn(f64) cb) {
+        self.onMouseZoom = cb;
+    }
+
+    /**
+     * Dispatches a mouse-down event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param mouseEvent packed button and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchMouseDown(self, i32 mouseEvent, u64 exactNanos) {
+        if (self.onMouseDown != null) {
+            self.onMouseDown(mouseEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a mouse-up event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param mouseEvent packed button and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchMouseUp(self, i32 mouseEvent, u64 exactNanos) {
+        if (self.onMouseUp != null) {
+            self.onMouseUp(mouseEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches a mouse-repeat event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param mouseEvent packed button and modifier flags
+     * @param exactNanos reconstructed engine-epoch OS delivery timestamp
+     */
+    fn dispatchMouseRepeat(self, i32 mouseEvent, u64 exactNanos) {
+        if (self.onMouseRepeat != null) {
+            self.onMouseRepeat(mouseEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Dispatches an absolute mouse-move event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param x    cursor horizontal coordinate
+     * @param y    cursor vertical coordinate
+     */
+    fn dispatchMouseMove(self, f64 x, f64 y) {
+        if (self.onMouseMove != null) {
+            self.onMouseMove(x, y);
+        }
+    }
+
+    /**
+     * Dispatches a locked-cursor relative movement delta if a listener is
+     * registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param dx   horizontal delta
+     * @param dy   vertical delta
+     */
+    fn dispatchMouseMoveDelta(self, f64 dx, f64 dy) {
+        if (self.onMouseMoveDelta != null) {
+            self.onMouseMoveDelta(dx, dy);
+        }
+    }
+
+    /**
+     * Dispatches a mouse-drag event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       handler instance
+     * @param mouseEvent packed button and modifier flags
+     * @param x          cursor horizontal coordinate
+     * @param y          cursor vertical coordinate
+     */
+    fn dispatchMouseDrag(self, i32 mouseEvent, f64 x, f64 y) {
+        if (self.onMouseDrag != null) {
+            self.onMouseDrag(mouseEvent, x, y);
+        }
+    }
+
+    /**
+     * Dispatches a scroll event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     * @param dx   horizontal scroll delta
+     * @param dy   vertical scroll delta
+     */
+    fn dispatchMouseScroll(self, f64 dx, f64 dy) {
+        if (self.onMouseScroll != null) {
+            self.onMouseScroll(dx, dy);
+        }
+    }
+
+    /**
+     * Dispatches a pinch-to-zoom event if a listener is registered.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self          handler instance
+     * @param magnification positive for zoom in, negative for zoom out
+     */
+    fn dispatchMouseZoom(self, f64 magnification) {
+        if (self.onMouseZoom != null) {
+            self.onMouseZoom(magnification);
+        }
+    }
+
+    /**
+     * Clears all registered mouse callbacks to null.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self handler instance
+     */
+    fn clear(self) {
+        self.onMouseDown = null;
+        self.onMouseUp = null;
+        self.onMouseRepeat = null;
+        self.onMouseMove = null;
+        self.onMouseMoveDelta = null;
+        self.onMouseDrag = null;
+        self.onMouseScroll = null;
+        self.onMouseZoom = null;
+    }
+}

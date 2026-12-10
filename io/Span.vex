@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Half-open byte offset range `[start, end)` representing a regex match or capture group.
+ *
+ * Use `Span` to inspect matched slice boundaries returned by `Regex` / `RegexVm`. An
+ * unset/missing capture reports `isSet() == false` and `length() == 0`.
+ *
+ * Memory & `#hotcode`: `construct` and `Span.none()` allocate the handle. `isSet`,
+ * `start`, `end`, and `length` run in O(1) time with zero allocations (`#hotcode`-safe).
+ * Release with `deconstruct(sp)`.
+ *
+ * Example:
+ * ```vex
+ * Span sp = Span(2, 7);
+ * bytes len = sp.length();
+ * deconstruct(sp);
+ * ```
+ *
+ * @field start inclusive byte offset within the subject
+ * @field end   exclusive byte offset within the subject
+ * @see core.io.Regex
+ * @see core.io.RegexVm
+ */
+class Span {
+    #final bytes UNSET = 0xFFFFFFFFFFFFFFFF;
+
+    struct {
+        bytes start,
+        bytes end
+    }
+
+    /**
+     * Constructs an unset Span representing a non-participating capture group.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.start = Span.UNSET;
+        self.end = Span.UNSET;
+    }
+
+    /**
+     * Constructs a Span with explicit inclusive start and exclusive end offsets.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param start inclusive byte offset
+     * @param end   exclusive byte offset
+     */
+    construct(bytes start, bytes end) {
+        self.start = start;
+        self.end = end;
+    }
+
+    /**
+     * Returns an unset Span whose start and end are both Span.UNSET.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return unset Span instance
+     */
+    Span none() {
+        return Span();
+    }
+
+    /**
+     * Returns true when both start and end are set (not Span.UNSET).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self span instance
+     * @return true if the group participated in the match
+     */
+    bool isSet(self) {
+        return self.start != Span.UNSET && self.end != Span.UNSET;
+    }
+
+    /**
+     * Returns the inclusive start byte offset.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self span instance
+     * @return start byte offset
+     */
+    bytes start(self) {
+        return self.start;
+    }
+
+    /**
+     * Returns the exclusive end byte offset.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self span instance
+     * @return end byte offset
+     */
+    bytes end(self) {
+        return self.end;
+    }
+
+    /**
+     * Returns end - start for a set, non-inverted span, or 0 otherwise.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self span instance
+     * @return matched byte length
+     */
+    bytes length(self) {
+        if (!Span.isSet(self) || self.end < self.start) {
+            return 0;
+        }
+        return self.end - self.start;
+    }
+}

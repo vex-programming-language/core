@@ -1,0 +1,1692 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.Tls
+#import core.io.Url
+
+/**
+ * RFC 6455 WebSocket client supporting text/binary frames, UTF-8 validation, and timed polling.
+ *
+ * Use `WebSocket` to open `ws://` or `wss://` connections, poll incoming frames within
+ * a millisecond budget, and send text or binary payloads with configurable max message
+ * size enforcement.
+ *
+ * Memory & `#hotcode`: allocates frame buffers and performs network I/O; not
+ * `#hotcode`-safe. `utf8Valid` performs zero allocations (`#hotcode`-safe). Always call
+ * `close(self)` and `deconstruct(ws)` when done.
+ *
+ * Example:
+ * ```vex
+ * WebSocket ws = WebSocket();
+ * ws.close();
+ * deconstruct(ws);
+ * ```
+ *
+ * @field fd                   connected TCP socket descriptor (-1 when closed)
+ * @field tls                  Tls session handle for wss://
+ * @field useTls               true when connected over wss://
+ * @field state                current WebSocket connection state
+ * @field timeoutMs            transport IO timeout budget in milliseconds
+ * @field maxMessageBytes      maximum reassembled message size in bytes
+ * @field message              owned reassembly buffer
+ * @field messageCap           capacity of message buffer in bytes
+ * @field messageLength        accumulated bytes in current message
+ * @field messageOpcode        active fragmented message opcode (0 when idle)
+ * @field control              125-byte scratch buffer for control frame payloads
+ * @field closeCode            finalized WebSocket close code (1005 when absent)
+ * @field closeReason          bounded close reason text
+ * @field closeReasonTruncated true if close reason was truncated to fit
+ * @field error                bounded last-error diagnostic text
+ * @field framesIn             count of complete frames decoded
+ * @field framesOut            count of complete frames encoded and sent
+ * @field pongsSent            count of automatic pong replies sent
+ * @field lastKind             MessageKind produced by the last poll
+ * @field lastLength           byte length of the last delivered payload
+ * @field lastCloseCode        close code of the last close event
+ * @field lastTruncated        truncation flag for the last event
+ * @field lastError            error text for the last error event
+ * @see core.io.Tls
+ * @see core.io.FrameInbox
+ * @see core.io.VexWsSource
+ */
+class WebSocket {
+    extern "shim/net_posix.h" {
+        u64 net_posix_now_ms();
+        i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs);
+        fn net_posix_set_timeout(i32 fd, u32 timeoutMs);
+        bool net_posix_send_all(i32 fd, u8[] data, bytes offset, bytes len);
+        i64 net_posix_recv(i32 fd, u8[] dst, bytes offset, bytes cap);
+        i32 net_posix_poll_in(i32 fd, i32 timeoutMs);
+        fn net_posix_close(i32 fd);
+        fn net_posix_random_bytes(u8[] dst, bytes len);
+    }
+
+    #final bytes HANDSHAKE_MAX_BYTES = 8192;
+    #final bytes RX_BYTES_DEFAULT = 4096;
+    #final bytes MESSAGE_BYTES_DEFAULT = 16777216;
+    #final bytes CONTROL_MAX_BYTES = 125;
+    #final bytes CLOSE_REASON_BYTES = 123;
+    #final bytes HOST_BYTES = 256;
+    #final bytes PATH_BYTES = 2048;
+    #final bytes TEXT_BYTES = 128;
+
+    class WsState {
+        enum closed;
+        enum open;
+        enum closing;
+        enum failed;
+    }
+
+    class Opcode {
+        #final u8 continuation = 0;
+        #final u8 text = 1;
+        #final u8 binary = 2;
+        #final u8 close = 8;
+        #final u8 ping = 9;
+        #final u8 pong = 10;
+    }
+
+    class MessageKind {
+        enum none;
+        enum text;
+        enum binary;
+        enum close;
+        enum error;
+    }
+
+    struct {
+        i32 fd,
+        Tls tls,
+        bool useTls,
+        WsState state,
+        u32 timeoutMs,
+        bytes maxMessageBytes,
+        u8[] message,
+        bytes messageCap,
+        bytes messageLength,
+        u32 messageOpcode,
+        u8[] control,
+        u16 closeCode,
+        utf8[] closeReason,
+        bool closeReasonTruncated,
+        utf8[] error,
+        u64 framesIn,
+        u64 framesOut,
+        u64 pongsSent,
+        MessageKind lastKind,
+        bytes lastLength,
+        u16 lastCloseCode,
+        bool lastTruncated,
+        utf8[] lastError
+    }
+
+    /**
+     * Constructs an unconnected WebSocket client with default budgets.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.fd = -1;
+        self.tls = Tls();
+        self.useTls = false;
+        self.state = WsState.closed;
+        self.timeoutMs = 5000;
+        self.maxMessageBytes = WebSocket.MESSAGE_BYTES_DEFAULT;
+        self.message = u8[0];
+        self.messageCap = 0;
+        self.messageLength = 0;
+        self.messageOpcode = 0;
+        self.control = u8[WebSocket.CONTROL_MAX_BYTES];
+        self.closeCode = 1005;
+        self.closeReason = utf8[WebSocket.TEXT_BYTES];
+        self.closeReason[0] = (utf8) 0;
+        self.closeReasonTruncated = false;
+        self.error = utf8[WebSocket.TEXT_BYTES];
+        self.error[0] = (utf8) 0;
+        self.framesIn = 0;
+        self.framesOut = 0;
+        self.pongsSent = 0;
+        self.lastKind = MessageKind.none;
+        self.lastLength = 0;
+        self.lastCloseCode = 1005;
+        self.lastTruncated = false;
+        self.lastError = utf8[WebSocket.TEXT_BYTES];
+        self.lastError[0] = (utf8) 0;
+    }
+
+    /**
+     * Sends a normal close frame when open, closes the transport, and releases
+     * all owned buffers idempotently.
+     *
+     * Binds directly to host native `net_posix_close`. Idempotent cleanup: releases
+     * owned internal buffers/resources; safe to call before `deconstruct(self)`.
+     *
+     * @param self WebSocket instance
+     */
+    fn close(self) {
+        if (self.state == WsState.open && (self.fd >= 0 || self.useTls)) {
+            WebSocket.writeClose(self, 1000, "");
+        }
+        if (self.tls != null) {
+            Tls.close(self.tls);
+            deconstruct(self.tls);
+            self.tls = null;
+        }
+        self.useTls = false;
+        if (self.fd >= 0) {
+            net_posix_close(self.fd);
+            self.fd = -1;
+        }
+        if (self.message.len > 0) {
+            deconstruct(self.message);
+            self.message = u8[0];
+        }
+        if (self.control.len > 0) {
+            deconstruct(self.control);
+            self.control = u8[0];
+        }
+        if (self.closeReason.len > 0) {
+            deconstruct(self.closeReason);
+            self.closeReason = utf8[0];
+        }
+        if (self.error.len > 0) {
+            deconstruct(self.error);
+            self.error = utf8[0];
+        }
+        if (self.lastError.len > 0) {
+            deconstruct(self.lastError);
+            self.lastError = utf8[0];
+        }
+        self.messageCap = 0;
+        self.messageLength = 0;
+        self.messageOpcode = 0;
+        self.state = WsState.closed;
+    }
+
+    /**
+     * Records a bounded error diagnostic and transitions state to failed.
+     *
+     * @param self   WebSocket instance
+     * @param reason error message string
+     */
+    private fn fail(self, string reason) {
+        if (self.error.len > 0 && reason != null) {
+            bytes cap = self.error.len - 1;
+            bytes n = (reason.len < cap) ? reason.len : cap;
+            for (bytes i = 0; i < n; i++) {
+                self.error[i] = reason[i];
+            }
+            self.error[n] = (utf8) 0;
+        }
+        self.state = WsState.failed;
+    }
+
+    /**
+     * Copies self.error into self.lastError.
+     *
+     * @param self WebSocket instance
+     */
+    private fn copyErrorToLast(self) {
+        if (self.lastError.len == 0 || self.error.len == 0) {
+            return;
+        }
+        bytes cap = (self.lastError.len < self.error.len) ? self.lastError.len : self.error.len;
+        for (bytes i = 0; i < cap; i++) {
+            self.lastError[i] = self.error[i];
+            if (self.error[i] == (utf8) 0) {
+                break;
+            }
+        }
+        self.lastError[cap - 1] = (utf8) 0;
+    }
+
+    /**
+     * Returns true if this client holds an active socket or TLS session.
+     *
+     * @param self WebSocket instance
+     * @return true when connected
+     */
+    private bool isConnected(self) {
+        return self.fd >= 0 || self.useTls;
+    }
+
+    /**
+     * Writes len bytes from data[0..len) through the active transport.
+     *
+     * @param self WebSocket instance
+     * @param data source byte slice
+     * @param len  number of bytes to write
+     * @return true if all bytes were written
+     */
+    private bool writeRaw(self, u8[] data, bytes len) {
+        if (len == 0) {
+            return true;
+        }
+        if (self.useTls) {
+            return Tls.send(self.tls, data, 0, len);
+        }
+        if (self.fd >= 0) {
+            return net_posix_send_all(self.fd, data, 0, len);
+        }
+        return false;
+    }
+
+    /**
+     * Reads exactly len bytes into dest[0..len) from the active transport.
+     *
+     * @param self WebSocket instance
+     * @param dest destination byte slice
+     * @param len  exact byte count to read
+     * @return true if all len bytes were received
+     */
+    private bool readExact(self, u8[] dest, bytes len) {
+        bytes got = 0;
+        while (got < len) {
+            i64 taken = -1;
+            if (self.useTls) {
+                taken = Tls.recv(self.tls, dest, got, len - got);
+            } else if (self.fd >= 0) {
+                taken = net_posix_recv(self.fd, dest, got, len - got);
+            }
+            if (taken <= 0) {
+                return false;
+            }
+            got = got + (bytes) taken;
+        }
+        return true;
+    }
+
+    /**
+     * Validates that data[0..len) is well-formed RFC 3629 UTF-8.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param data byte slice to validate
+     * @param len  byte length to inspect
+     * @return true if valid UTF-8
+     */
+    bool utf8Valid(u8[] data, bytes len) {
+        bytes i = 0;
+        while (i < len) {
+            u8 lead = data[i];
+            if (lead < 0x80) {
+                i = i + 1;
+                continue;
+            }
+            bytes extra = 0;
+            u32 cp = 0;
+            u32 minCp = 0;
+            if ((lead & 0xE0) == 0xC0) {
+                extra = 1;
+                cp = (u32) (lead & 0x1F);
+                minCp = 0x80;
+            } else if ((lead & 0xF0) == 0xE0) {
+                extra = 2;
+                cp = (u32) (lead & 0x0F);
+                minCp = 0x800;
+            } else if ((lead & 0xF8) == 0xF0) {
+                extra = 3;
+                cp = (u32) (lead & 0x07);
+                minCp = 0x10000;
+            } else {
+                return false;
+            }
+            if (i + extra >= len) {
+                return false;
+            }
+            for (bytes k = 1; k <= extra; k++) {
+                if ((data[i + k] & 0xC0) != 0x80) {
+                    return false;
+                }
+                cp = (cp << 6) | (u32) (data[i + k] & 0x3F);
+            }
+            if (cp < minCp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                return false;
+            }
+            i = i + extra + 1;
+        }
+        return true;
+    }
+
+    /**
+     * Appends payload bytes into the reassembly buffer, growing up to maxMessageBytes.
+     *
+     * @param self WebSocket instance
+     * @param data source byte slice
+     * @param len  byte count to append
+     * @return true on success
+     */
+    private bool appendMessage(self, u8[] data, bytes len) {
+        if (len > self.maxMessageBytes - self.messageLength) {
+            WebSocket.fail(self, "message exceeds the configured cap");
+            return false;
+        }
+        bytes wanted = self.messageLength + len;
+        if (wanted > self.messageCap) {
+            bytes newCap = (self.messageCap == 0) ? 1024 : self.messageCap;
+            while (newCap < wanted) {
+                newCap = newCap * 2;
+            }
+            u8[] grown = u8[newCap];
+            for (bytes i = 0; i < self.messageLength; i++) {
+                grown[i] = self.message[i];
+            }
+            if (self.message.len > 0) {
+                deconstruct(self.message);
+            }
+            self.message = grown;
+            self.messageCap = newCap;
+        }
+        for (bytes i = 0; i < len; i++) {
+            self.message[self.messageLength + i] = data[i];
+        }
+        self.messageLength = self.messageLength + len;
+        return true;
+    }
+
+    /**
+     * Encodes and sends one RFC 6455 frame with fresh 4-byte arc4random_buf masking.
+     *
+     * @param self    WebSocket instance
+     * @param opcode  RFC 6455 opcode
+     * @param fin     FIN bit
+     * @param payload payload byte slice
+     * @param len     payload length in bytes
+     * @return true if the frame was sent
+     */
+    private bool sendFrame(self, u8 opcode, bool fin, u8[] payload, bytes len) {
+        if (!WebSocket.isConnected(self)) {
+            return false;
+        }
+        u8[] header = u8[14];
+        bytes hlen = 0;
+        u8 finBit = fin ? (u8) 0x80 : (u8) 0x00;
+        header[hlen] = (u8) (finBit | (opcode & 0x0F));
+        hlen = hlen + 1;
+        if (len <= 125) {
+            header[hlen] = (u8) (0x80 | len);
+            hlen = hlen + 1;
+        } else if (len <= 0xFFFF) {
+            header[hlen] = (u8) (0x80 | 126);
+            header[hlen + 1] = (u8) (len >> 8);
+            header[hlen + 2] = (u8) (len & 0xFF);
+            hlen = hlen + 3;
+        } else {
+            header[hlen] = (u8) (0x80 | 127);
+            hlen = hlen + 1;
+            u64 v = (u64) len;
+            for (i32 s = 0; s < 8; s++) {
+                i32 shift = 56 - s * 8;
+                header[hlen] = (u8) ((v >> shift) & 0xFF);
+                hlen = hlen + 1;
+            }
+        }
+
+        u8[] mask = u8[4];
+        net_posix_random_bytes(mask, 4);
+        for (bytes i = 0; i < 4; i++) {
+            header[hlen + i] = mask[i];
+        }
+        hlen = hlen + 4;
+
+        bool sent = WebSocket.writeRaw(self, header, hlen);
+        deconstruct(header);
+
+        if (sent && len > 0) {
+            u8[] chunk = u8[WebSocket.RX_BYTES_DEFAULT];
+            bytes off = 0;
+            while (off < len) {
+                bytes take = (len - off < WebSocket.RX_BYTES_DEFAULT) ? (len - off) : WebSocket.RX_BYTES_DEFAULT;
+                for (bytes i = 0; i < take; i++) {
+                    chunk[i] = (u8) (payload[off + i] ^ mask[(off + i) & 3]);
+                }
+                if (!WebSocket.writeRaw(self, chunk, take)) {
+                    sent = false;
+                    break;
+                }
+                off = off + take;
+            }
+            deconstruct(chunk);
+        }
+        deconstruct(mask);
+
+        if (!sent) {
+            return false;
+        }
+        self.framesOut = self.framesOut + 1;
+        return true;
+    }
+
+    /**
+     * Left-rotates a 32-bit word by n bits for SHA-1.
+     *
+     * @param x 32-bit word
+     * @param n rotation count (1..31)
+     * @return rotated 32-bit word
+     */
+    private u32 sha1Rotl(u32 x, u32 n) {
+        return (x << n) | (x >> (32 - n));
+    }
+
+    /**
+     * Computes the 20-byte SHA-1 digest of base64Key || RFC6455_GUID.
+     *
+     * @param key    base64-encoded 16-byte client key
+     * @param keyLen byte length of key
+     * @param out    20-byte digest destination slice
+     */
+    private fn sha1Accept(utf8[] key, bytes keyLen, u8[] out) {
+        string guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        bytes guidLen = guid.len;
+        bytes total = keyLen + guidLen;
+        if (total > 118 || out.len < 20) {
+            return;
+        }
+        u8[] msg = u8[128];
+        for (bytes i = 0; i < 128; i++) {
+            msg[i] = 0;
+        }
+        for (bytes i = 0; i < keyLen; i++) {
+            msg[i] = (u8) key[i];
+        }
+        for (bytes i = 0; i < guidLen; i++) {
+            msg[keyLen + i] = (u8) guid[i];
+        }
+        msg[total] = 0x80;
+        bytes blocks = (total + 9 <= 64) ? 1 : 2;
+        u64 bitLen = (u64) total * 8;
+        bytes lenOff = blocks * 64 - 8;
+        for (u32 i = 0; i < 8; i++) {
+            msg[lenOff + i] = (u8) ((bitLen >> ((7 - i) * 8)) & 0xFF);
+        }
+
+        u32 h0 = 0x67452301;
+        u32 h1 = 0xEFCDAB89;
+        u32 h2 = 0x98BADCFE;
+        u32 h3 = 0x10325476;
+        u32 h4 = 0xC3D2E1F0;
+        u32[] w = u32[80];
+
+        for (bytes blk = 0; blk < blocks; blk++) {
+            bytes base = blk * 64;
+            for (u32 i = 0; i < 16; i++) {
+                w[i] = ((u32) msg[base + i * 4] << 24)
+                     | ((u32) msg[base + i * 4 + 1] << 16)
+                     | ((u32) msg[base + i * 4 + 2] << 8)
+                     | (u32) msg[base + i * 4 + 3];
+            }
+            for (u32 i = 16; i < 80; i++) {
+                w[i] = WebSocket.sha1Rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+            }
+            u32 va = h0;
+            u32 vb = h1;
+            u32 vc = h2;
+            u32 vd = h3;
+            u32 ve = h4;
+            for (u32 i = 0; i < 80; i++) {
+                u32 f = 0;
+                u32 k = 0;
+                if (i < 20) {
+                    f = (vb & vc) | ((~vb) & vd);
+                    k = 0x5A827999;
+                } else if (i < 40) {
+                    f = vb ^ vc ^ vd;
+                    k = 0x6ED9EBA1;
+                } else if (i < 60) {
+                    f = (vb & vc) | (vb & vd) | (vc & vd);
+                    k = 0x8F1BBCDC;
+                } else {
+                    f = vb ^ vc ^ vd;
+                    k = 0xCA62C1D6;
+                }
+                u32 temp = WebSocket.sha1Rotl(va, 5) + f + ve + k + w[i];
+                ve = vd;
+                vd = vc;
+                vc = WebSocket.sha1Rotl(vb, 30);
+                vb = va;
+                va = temp;
+            }
+            h0 = h0 + va;
+            h1 = h1 + vb;
+            h2 = h2 + vc;
+            h3 = h3 + vd;
+            h4 = h4 + ve;
+        }
+        deconstruct(w);
+        deconstruct(msg);
+
+        u32[] hs = u32[5];
+        hs[0] = h0;
+        hs[1] = h1;
+        hs[2] = h2;
+        hs[3] = h3;
+        hs[4] = h4;
+        for (u32 i = 0; i < 5; i++) {
+            out[i * 4] = (u8) ((hs[i] >> 24) & 0xFF);
+            out[i * 4 + 1] = (u8) ((hs[i] >> 16) & 0xFF);
+            out[i * 4 + 2] = (u8) ((hs[i] >> 8) & 0xFF);
+            out[i * 4 + 3] = (u8) (hs[i] & 0xFF);
+        }
+        deconstruct(hs);
+    }
+
+    /**
+     * Case-insensitive ASCII comparison of a utf8 slice against a string literal.
+     *
+     * @param a   first slice
+     * @param len byte count in a
+     * @param b   target string
+     * @return true if equal ignoring ASCII case
+     */
+    private bool ciEquals(utf8[] a, bytes len, string b) {
+        if (len != b.len) {
+            return false;
+        }
+        for (bytes i = 0; i < len; i++) {
+            u8 ca = (u8) a[i];
+            u8 cb = (u8) b[i];
+            if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
+                ca = ca + 32;
+            }
+            if (cb >= (u8) 'A' && cb <= (u8) 'Z') {
+                cb = cb + 32;
+            }
+            if (ca != cb) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Extracts a trimmed HTTP response header value by case-insensitive name.
+     *
+     * @param block    handshake response byte slice
+     * @param blockLen byte length of block
+     * @param name     header field name
+     * @param out      destination slice
+     * @param cap      destination capacity
+     * @return extracted value byte length, or -1 if missing or too large
+     */
+    private i64 headerValue(u8[] block, bytes blockLen, string name, utf8[] out, bytes cap) {
+        bytes nameLen = name.len;
+        bytes pos = 0;
+        while (pos < blockLen) {
+            bytes lineEnd = pos;
+            while (lineEnd + 1 < blockLen && !(block[lineEnd] == (u8) '\r' && block[lineEnd + 1] == (u8) '\n')) {
+                lineEnd = lineEnd + 1;
+            }
+            bytes colon = pos;
+            bool foundColon = false;
+            while (colon < lineEnd) {
+                if (block[colon] == (u8) ':') {
+                    foundColon = true;
+                    break;
+                }
+                colon = colon + 1;
+            }
+            if (foundColon && colon - pos == nameLen) {
+                bool match = true;
+                for (bytes i = 0; i < nameLen; i++) {
+                    u8 ca = block[pos + i];
+                    u8 cb = (u8) name[i];
+                    if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
+                        ca = ca + 32;
+                    }
+                    if (cb >= (u8) 'A' && cb <= (u8) 'Z') {
+                        cb = cb + 32;
+                    }
+                    if (ca != cb) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    bytes vs = colon + 1;
+                    while (vs < lineEnd && (block[vs] == (u8) ' ' || block[vs] == (u8) '\t')) {
+                        vs = vs + 1;
+                    }
+                    bytes ve = lineEnd;
+                    while (ve > vs && (block[ve - 1] == (u8) ' ' || block[ve - 1] == (u8) '\t')) {
+                        ve = ve - 1;
+                    }
+                    bytes vlen = ve - vs;
+                    if (vlen + 1 > cap) {
+                        return -1;
+                    }
+                    for (bytes i = 0; i < vlen; i++) {
+                        out[i] = (utf8) block[vs + i];
+                    }
+                    out[vlen] = (utf8) 0;
+                    return (i64) vlen;
+                }
+            }
+            if (lineEnd + 1 >= blockLen) {
+                break;
+            }
+            pos = lineEnd + 2;
+        }
+        return -1;
+    }
+
+    /**
+     * Parses a ws:// or wss:// URL into host, port, path, and secure flag.
+     *
+     * @param url       WebSocket URL string
+     * @param hostOut   destination host slice (256 bytes)
+     * @param pathOut   destination path slice (2048 bytes)
+     * @param portOut   single-element i32 slice receiving port
+     * @param secureOut single-element bool slice receiving TLS flag
+     * @return true if URL is valid
+     */
+    private bool parseUrl(string url, utf8[] hostOut, utf8[] pathOut, i32[] portOut, bool[] secureOut) {
+        if (url == null) {
+            return false;
+        }
+        bytes n = url.len;
+        bytes off = 0;
+        bool secure = false;
+        if (n >= 6 && url[0] == 'w' && url[1] == 's' && url[2] == 's' && url[3] == ':' && url[4] == '/' && url[5] == '/') {
+            secure = true;
+            off = 6;
+        } else if (n >= 5 && url[0] == 'w' && url[1] == 's' && url[2] == ':' && url[3] == '/' && url[4] == '/') {
+            off = 5;
+        } else {
+            return false;
+        }
+        bytes slash = off;
+        while (slash < n && url[slash] != '/') {
+            slash = slash + 1;
+        }
+        bytes authLen = slash - off;
+        if (authLen == 0 || authLen >= WebSocket.HOST_BYTES + 8) {
+            return false;
+        }
+        bytes hostStart = off;
+        for (bytes i = off; i < slash; i++) {
+            if (url[i] == '@') {
+                hostStart = i + 1;
+            }
+        }
+        i32 port = secure ? 443 : 80;
+        bytes hostLen = 0;
+        if (hostStart < slash && url[hostStart] == '[') {
+            bytes closeBr = hostStart + 1;
+            while (closeBr < slash && url[closeBr] != ']') {
+                closeBr = closeBr + 1;
+            }
+            if (closeBr >= slash) {
+                return false;
+            }
+            hostLen = closeBr - (hostStart + 1);
+            hostStart = hostStart + 1;
+            if (closeBr + 1 < slash) {
+                if (url[closeBr + 1] != ':') {
+                    return false;
+                }
+                i32 pv = 0;
+                for (bytes d = closeBr + 2; d < slash; d++) {
+                    if (url[d] < '0' || url[d] > '9') {
+                        return false;
+                    }
+                    pv = pv * 10 + (i32) (url[d] - '0');
+                    if (pv > 65535) {
+                        return false;
+                    }
+                }
+                port = pv;
+            }
+        } else {
+            bytes colon = slash;
+            for (bytes i = hostStart; i < slash; i++) {
+                if (url[i] == ':') {
+                    colon = i;
+                }
+            }
+            if (colon < slash) {
+                hostLen = colon - hostStart;
+                if (colon + 1 >= slash) {
+                    return false;
+                }
+                i32 pv = 0;
+                for (bytes d = colon + 1; d < slash; d++) {
+                    if (url[d] < '0' || url[d] > '9') {
+                        return false;
+                    }
+                    pv = pv * 10 + (i32) (url[d] - '0');
+                    if (pv > 65535) {
+                        return false;
+                    }
+                }
+                port = pv;
+            } else {
+                hostLen = slash - hostStart;
+            }
+        }
+        if (hostLen == 0 || hostLen >= WebSocket.HOST_BYTES) {
+            return false;
+        }
+        for (bytes i = 0; i < hostLen; i++) {
+            hostOut[i] = url[hostStart + i];
+        }
+        hostOut[hostLen] = (utf8) 0;
+
+        if (slash >= n) {
+            pathOut[0] = (utf8) '/';
+            pathOut[1] = (utf8) 0;
+        } else {
+            bytes plen = n - slash;
+            if (plen >= WebSocket.PATH_BYTES) {
+                return false;
+            }
+            for (bytes i = 0; i < plen; i++) {
+                pathOut[i] = url[slash + i];
+            }
+            pathOut[plen] = (utf8) 0;
+        }
+        portOut[0] = port;
+        secureOut[0] = secure;
+        return true;
+    }
+
+    /**
+     * Appends an ASCII string into u8 slice buf at off.
+     *
+     * @param buf destination byte slice
+     * @param cap destination capacity
+     * @param off current write offset
+     * @param s   ASCII string to append
+     * @return updated offset, or -1 on overflow
+     */
+    private i64 putStr(u8[] buf, bytes cap, i64 off, string s) {
+        if (off < 0 || s == null) {
+            return -1;
+        }
+        bytes n = s.len;
+        if ((bytes) off + n > cap) {
+            return -1;
+        }
+        for (bytes i = 0; i < n; i++) {
+            buf[(bytes) off + i] = (u8) s[i];
+        }
+        return off + (i64) n;
+    }
+
+    /**
+     * Appends a utf8 slice of length n into u8 slice buf at off.
+     *
+     * @param buf destination byte slice
+     * @param cap destination capacity
+     * @param off current write offset
+     * @param s   source utf8 slice
+     * @param n   number of bytes to append
+     * @return updated offset, or -1 on overflow
+     */
+    private i64 putUtf8(u8[] buf, bytes cap, i64 off, utf8[] s, bytes n) {
+        if (off < 0) {
+            return -1;
+        }
+        if ((bytes) off + n > cap) {
+            return -1;
+        }
+        for (bytes i = 0; i < n; i++) {
+            buf[(bytes) off + i] = (u8) s[i];
+        }
+        return off + (i64) n;
+    }
+
+    /**
+     * Appends a positive integer in decimal into u8 slice buf at off.
+     *
+     * @param buf destination byte slice
+     * @param cap destination capacity
+     * @param off current write offset
+     * @param val positive integer
+     * @return updated offset, or -1 on overflow
+     */
+    private i64 putPosInt(u8[] buf, bytes cap, i64 off, i32 val) {
+        if (off < 0 || val <= 0) {
+            return -1;
+        }
+        u8[] digits = u8[16];
+        bytes dlen = 0;
+        i32 v = val;
+        while (v > 0) {
+            digits[dlen] = (u8) ('0' + (v % 10));
+            dlen = dlen + 1;
+            v = v / 10;
+        }
+        i64 res = -1;
+        if ((bytes) off + dlen <= cap) {
+            for (bytes i = 0; i < dlen; i++) {
+                buf[(bytes) off + i] = digits[dlen - 1 - i];
+            }
+            res = off + (i64) dlen;
+        }
+        deconstruct(digits);
+        return res;
+    }
+
+    /**
+     * Executes the RFC 6455 opening handshake and verifies Sec-WebSocket-Accept.
+     *
+     * @param self WebSocket instance
+     * @param host target hostname slice
+     * @param port target TCP port
+     * @param path request target path slice
+     * @return true if the server accepted the upgrade with a valid accept hash
+     */
+    private bool handshake(self, utf8[] host, i32 port, utf8[] path) {
+        u8[] keyBytes = u8[16];
+        net_posix_random_bytes(keyBytes, 16);
+        utf8[] key = utf8[32];
+        i64 keyLen = Url.base64(keyBytes, 16, key, 32);
+        deconstruct(keyBytes);
+
+        utf8[] accept = utf8[64];
+        i64 acceptLen = -1;
+        if (keyLen > 0) {
+            u8[] hash = u8[20];
+            WebSocket.sha1Accept(key, (bytes) keyLen, hash);
+            acceptLen = Url.base64(hash, 20, accept, 64);
+            deconstruct(hash);
+        }
+
+        bool okHs = false;
+        if (keyLen <= 0) {
+            WebSocket.fail(self, "client key encoding failed");
+        } else if (acceptLen <= 0) {
+            WebSocket.fail(self, "accept hash encoding failed");
+        } else {
+            bytes hostLen = 0;
+            while (hostLen < host.len && host[hostLen] != (utf8) 0) {
+                hostLen = hostLen + 1;
+            }
+            bytes pathLen = 0;
+            while (pathLen < path.len && path[pathLen] != (utf8) 0) {
+                pathLen = pathLen + 1;
+            }
+
+            u8[] req = u8[WebSocket.PATH_BYTES + 512];
+            i64 r = 0;
+            r = WebSocket.putStr(req, WebSocket.PATH_BYTES + 512, r, "GET ");
+            r = WebSocket.putUtf8(req, WebSocket.PATH_BYTES + 512, r, path, pathLen);
+            r = WebSocket.putStr(req, WebSocket.PATH_BYTES + 512, r, " HTTP/1.1\r\nHost: ");
+            r = WebSocket.putUtf8(req, WebSocket.PATH_BYTES + 512, r, host, hostLen);
+            r = WebSocket.putStr(req, WebSocket.PATH_BYTES + 512, r, ":");
+            r = WebSocket.putPosInt(req, WebSocket.PATH_BYTES + 512, r, port);
+            r = WebSocket.putStr(req, WebSocket.PATH_BYTES + 512, r, "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ");
+            r = WebSocket.putUtf8(req, WebSocket.PATH_BYTES + 512, r, key, (bytes) keyLen);
+            r = WebSocket.putStr(req, WebSocket.PATH_BYTES + 512, r, "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+
+            bool sentReq = (r > 0) && WebSocket.writeRaw(self, req, (bytes) r);
+            deconstruct(req);
+            if (!sentReq) {
+                WebSocket.fail(self, "handshake request write failed");
+            } else {
+                u8[] resp = u8[WebSocket.HANDSHAKE_MAX_BYTES + 1];
+                u8[] one = u8[1];
+                bytes used = 0;
+                bool complete = false;
+                while (used < WebSocket.HANDSHAKE_MAX_BYTES) {
+                    if (!WebSocket.readExact(self, one, 1)) {
+                        break;
+                    }
+                    resp[used] = one[0];
+                    used = used + 1;
+                    resp[used] = (u8) 0;
+                    if (used >= 4 &&
+                        resp[used - 4] == (u8) '\r' && resp[used - 3] == (u8) '\n' &&
+                        resp[used - 2] == (u8) '\r' && resp[used - 1] == (u8) '\n') {
+                        complete = true;
+                        break;
+                    }
+                }
+                deconstruct(one);
+
+                okHs = complete;
+                if (okHs) {
+                    bool is101 = (used >= 12 && resp[0] == (u8) 'H' && resp[1] == (u8) 'T' &&
+                                  resp[2] == (u8) 'T' && resp[3] == (u8) 'P' &&
+                                  resp[4] == (u8) '/' && resp[5] == (u8) '1' &&
+                                  resp[6] == (u8) '.' && (resp[7] == (u8) '1' || resp[7] == (u8) '0') &&
+                                  resp[8] == (u8) ' ' && resp[9] == (u8) '1' &&
+                                  resp[10] == (u8) '0' && resp[11] == (u8) '1');
+                    if (!is101) {
+                        WebSocket.fail(self, "handshake rejected: no 101");
+                        okHs = false;
+                    }
+                } else {
+                    WebSocket.fail(self, "handshake response incomplete");
+                }
+
+                if (okHs) {
+                    utf8[] val = utf8[256];
+                    i64 vlen = WebSocket.headerValue(resp, used, "Upgrade", val, 256);
+                    if (vlen < 0 || !WebSocket.ciEquals(val, (bytes) vlen, "websocket")) {
+                        WebSocket.fail(self, "handshake lacks Upgrade");
+                        okHs = false;
+                    }
+                    if (okHs) {
+                        vlen = WebSocket.headerValue(resp, used, "Connection", val, 256);
+                        if (vlen < 0 || !WebSocket.ciEquals(val, (bytes) vlen, "Upgrade")) {
+                            WebSocket.fail(self, "handshake lacks Connection");
+                            okHs = false;
+                        }
+                    }
+                    if (okHs) {
+                        vlen = WebSocket.headerValue(resp, used, "Sec-WebSocket-Accept", val, 256);
+                        if (vlen != acceptLen) {
+                            okHs = false;
+                        } else {
+                            for (bytes i = 0; i < (bytes) acceptLen; i++) {
+                                if (val[i] != accept[i]) {
+                                    okHs = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!okHs) {
+                            WebSocket.fail(self, "handshake accept hash mismatch");
+                        }
+                    }
+                    deconstruct(val);
+                }
+                deconstruct(resp);
+            }
+        }
+
+        deconstruct(key);
+        deconstruct(accept);
+        return okHs;
+    }
+
+    /**
+     * Connects, performs the RFC 6455 handshake, and leaves the client open.
+     *
+     * Binds directly to host native `net_posix_tcp_connect`. Allocates temporary or
+     * backing storage in the active arena; not `#hotcode`-safe. Returns `false` without
+     * crashing when preconditions or bounds are not met.
+     *
+     * @param self            WebSocket instance
+     * @param url             ws:// or wss:// target URL
+     * @param timeoutMs       transport timeout in milliseconds (0 uses 5000)
+     * @param maxMessageBytes reassembly cap in bytes (0 uses 16 MiB)
+     * @return true if the connection is open and ready
+     */
+    bool open(self, string url, u32 timeoutMs, bytes maxMessageBytes) {
+        if (url == null) {
+            return false;
+        }
+        WebSocket.close(self);
+        if (self.tls == null) {
+            self.tls = Tls();
+        }
+        if (self.control.len == 0) {
+            self.control = u8[WebSocket.CONTROL_MAX_BYTES];
+        }
+        if (self.closeReason.len == 0) {
+            self.closeReason = utf8[WebSocket.TEXT_BYTES];
+        }
+        if (self.error.len == 0) {
+            self.error = utf8[WebSocket.TEXT_BYTES];
+        }
+        if (self.lastError.len == 0) {
+            self.lastError = utf8[WebSocket.TEXT_BYTES];
+        }
+
+        self.timeoutMs = (timeoutMs == 0) ? 5000 : timeoutMs;
+        self.maxMessageBytes = (maxMessageBytes == 0) ? WebSocket.MESSAGE_BYTES_DEFAULT : maxMessageBytes;
+        self.error[0] = (utf8) 0;
+        self.closeReason[0] = (utf8) 0;
+        self.closeReasonTruncated = false;
+        self.closeCode = 1005;
+        self.messageOpcode = 0;
+        self.messageLength = 0;
+        self.framesIn = 0;
+        self.framesOut = 0;
+        self.pongsSent = 0;
+        self.lastKind = MessageKind.none;
+        self.lastLength = 0;
+        self.lastCloseCode = 1005;
+        self.lastTruncated = false;
+        self.lastError[0] = (utf8) 0;
+
+        utf8[] host = utf8[WebSocket.HOST_BYTES];
+        utf8[] path = utf8[WebSocket.PATH_BYTES];
+        i32[] portOut = i32[1];
+        bool[] secureOut = bool[1];
+        bool urlOk = WebSocket.parseUrl(url, host, path, portOut, secureOut);
+        i32 port = portOut[0];
+        bool secure = secureOut[0];
+        deconstruct(portOut);
+        deconstruct(secureOut);
+
+        bool openOk = false;
+        if (!urlOk) {
+            WebSocket.fail(self, "unsupported URL");
+        } else {
+            bool connOk = false;
+            if (secure) {
+                Tls.setBudget(self.tls, self.timeoutMs);
+                if (Tls.connect(self.tls, (string) host.ptr, port)) {
+                    Tls.setBudget(self.tls, self.timeoutMs);
+                    self.useTls = true;
+                    connOk = true;
+                } else {
+                    WebSocket.fail(self, "TLS connect failed");
+                }
+            } else {
+                i32 cfd = net_posix_tcp_connect((string) host.ptr, port, self.timeoutMs);
+                if (cfd >= 0) {
+                    self.fd = cfd;
+                    connOk = true;
+                } else {
+                    WebSocket.fail(self, "connect failed");
+                }
+            }
+            if (connOk) {
+                self.message = u8[1024];
+                self.messageCap = 1024;
+                if (WebSocket.handshake(self, host, port, path)) {
+                    self.state = WsState.open;
+                    openOk = true;
+                } else {
+                    WebSocket.close(self);
+                }
+            }
+        }
+        deconstruct(host);
+        deconstruct(path);
+        return openOk;
+    }
+
+    /**
+     * Reads one frame header from the active transport.
+     *
+     * @param self   WebSocket instance
+     * @param finOut single-element bool slice receiving FIN bit
+     * @param opOut  single-element u8 slice receiving opcode
+     * @param mOut   single-element bool slice receiving MASK bit
+     * @param lenOut single-element u64 slice receiving payload length
+     * @return true if header was decoded
+     */
+    private bool readFrameHeader(self, bool[] finOut, u8[] opOut, bool[] mOut, u64[] lenOut) {
+        u8[] head = u8[2];
+        bool okRead = WebSocket.readExact(self, head, 2);
+        u8 h0 = head[0];
+        u8 h1 = head[1];
+        deconstruct(head);
+        if (!okRead) {
+            WebSocket.fail(self, "frame header read failed");
+            return false;
+        }
+        if ((h0 & 0x70) != 0) {
+            WebSocket.fail(self, "reserved frame bits must be zero");
+            return false;
+        }
+        finOut[0] = (h0 & 0x80) != 0;
+        opOut[0] = (u8) (h0 & 0x0F);
+        mOut[0] = (h1 & 0x80) != 0;
+        u64 val = (u64) (h1 & 0x7F);
+        if (val == 126) {
+            u8[] ext2 = u8[2];
+            bool okExt2 = WebSocket.readExact(self, ext2, 2);
+            u8 b0 = ext2[0];
+            u8 b1 = ext2[1];
+            deconstruct(ext2);
+            if (!okExt2) {
+                WebSocket.fail(self, "frame length read failed");
+                return false;
+            }
+            val = ((u64) b0 << 8) | (u64) b1;
+        } else if (val == 127) {
+            u8[] ext8 = u8[8];
+            bool okExt8 = WebSocket.readExact(self, ext8, 8);
+            bool badBit = (ext8[0] & 0x80) != 0;
+            u64 v64 = 0;
+            for (bytes i = 0; i < 8; i++) {
+                v64 = (v64 << 8) | (u64) ext8[i];
+            }
+            deconstruct(ext8);
+            if (!okExt8) {
+                WebSocket.fail(self, "frame length read failed");
+                return false;
+            }
+            if (badBit) {
+                WebSocket.fail(self, "64-bit frame length must clear its high bit");
+                return false;
+            }
+            val = v64;
+        }
+        lenOut[0] = val;
+        return true;
+    }
+
+    /**
+     * Reads and processes one frame; handles control frames inline.
+     *
+     * @param self WebSocket instance
+     * @return MessageKind produced
+     */
+    private MessageKind consumeFrame(self) {
+        self.lastKind = MessageKind.none;
+        self.lastLength = 0;
+        self.lastCloseCode = 1005;
+        self.lastTruncated = false;
+
+        bool[] finOut = bool[1];
+        u8[] opOut = u8[1];
+        bool[] mOut = bool[1];
+        u64[] lenOut = u64[1];
+        bool hdrOk = WebSocket.readFrameHeader(self, finOut, opOut, mOut, lenOut);
+        bool fin = finOut[0];
+        u8 opcode = opOut[0];
+        bool masked = mOut[0];
+        u64 length = lenOut[0];
+        deconstruct(finOut);
+        deconstruct(opOut);
+        deconstruct(mOut);
+        deconstruct(lenOut);
+
+        if (!hdrOk) {
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+        if (masked) {
+            WebSocket.fail(self, "server frames must not be masked");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+        if (length > (u64) self.maxMessageBytes) {
+            WebSocket.fail(self, "frame length exceeds the configured cap");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+
+        if ((opcode & 0x08) != 0) {
+            if (!fin || length > (u64) WebSocket.CONTROL_MAX_BYTES) {
+                WebSocket.fail(self, "control frames must be #final and within 125 bytes");
+                WebSocket.copyErrorToLast(self);
+                self.lastKind = MessageKind.error;
+                return MessageKind.error;
+            }
+            if (length > 0 && !WebSocket.readExact(self, self.control, (bytes) length)) {
+                WebSocket.fail(self, "control payload read failed");
+                WebSocket.copyErrorToLast(self);
+                self.lastKind = MessageKind.error;
+                return MessageKind.error;
+            }
+            self.framesIn = self.framesIn + 1;
+            if (opcode == (u8) Opcode.ping) {
+                if (!WebSocket.sendFrame(self, (u8) Opcode.pong, true, self.control, (bytes) length)) {
+                    WebSocket.fail(self, "pong reply failed");
+                    WebSocket.copyErrorToLast(self);
+                    self.lastKind = MessageKind.error;
+                    return MessageKind.error;
+                }
+                self.pongsSent = self.pongsSent + 1;
+                return MessageKind.none;
+            }
+            if (opcode == (u8) Opcode.pong) {
+                return MessageKind.none;
+            }
+            if (opcode == (u8) Opcode.close) {
+                u16 code = 1005;
+                if (length >= 2) {
+                    code = (u16) (((u16) self.control[0] << 8) | (u16) self.control[1]);
+                }
+                self.closeCode = code;
+                self.closeReason[0] = (utf8) 0;
+                self.closeReasonTruncated = false;
+                if (length > 2) {
+                    bytes textLen = (bytes) length - 2;
+                    bytes cap = self.closeReason.len - 1;
+                    bytes copy = (textLen < cap) ? textLen : cap;
+                    for (bytes i = 0; i < copy; i++) {
+                        self.closeReason[i] = (utf8) self.control[2 + i];
+                    }
+                    self.closeReason[copy] = (utf8) 0;
+                    self.closeReasonTruncated = (copy < textLen);
+                }
+                if (self.state == WsState.open) {
+                    WebSocket.sendFrame(self, (u8) Opcode.close, true, self.control, (bytes) length);
+                }
+                self.state = WsState.closed;
+                self.lastKind = MessageKind.close;
+                self.lastCloseCode = code;
+                self.lastTruncated = self.closeReasonTruncated;
+                return MessageKind.close;
+            }
+            WebSocket.fail(self, "unknown control opcode");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+
+        if (opcode == (u8) Opcode.continuation) {
+            if (self.messageOpcode == 0) {
+                WebSocket.fail(self, "continuation frame without a start frame");
+                WebSocket.copyErrorToLast(self);
+                self.lastKind = MessageKind.error;
+                return MessageKind.error;
+            }
+        } else if (opcode == (u8) Opcode.text || opcode == (u8) Opcode.binary) {
+            if (self.messageOpcode != 0) {
+                WebSocket.fail(self, "new data frame inside a fragmented message");
+                WebSocket.copyErrorToLast(self);
+                self.lastKind = MessageKind.error;
+                return MessageKind.error;
+            }
+            self.messageOpcode = (u32) opcode;
+            self.messageLength = 0;
+        } else {
+            WebSocket.fail(self, "unknown data opcode");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+
+        bytes remaining = (bytes) length;
+        u8[] chunk = u8[WebSocket.RX_BYTES_DEFAULT];
+        bool okPay = true;
+        while (remaining > 0) {
+            bytes take = (remaining < WebSocket.RX_BYTES_DEFAULT) ? remaining : WebSocket.RX_BYTES_DEFAULT;
+            if (!WebSocket.readExact(self, chunk, take) || !WebSocket.appendMessage(self, chunk, take)) {
+                if (self.state != WsState.failed) {
+                    WebSocket.fail(self, "message payload read failed");
+                }
+                okPay = false;
+                break;
+            }
+            remaining = remaining - take;
+        }
+        deconstruct(chunk);
+
+        if (!okPay) {
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+
+        self.framesIn = self.framesIn + 1;
+        if (!fin) {
+            return MessageKind.none;
+        }
+
+        if (self.messageOpcode == (u32) Opcode.text && !WebSocket.utf8Valid(self.message, self.messageLength)) {
+            WebSocket.fail(self, "text message is not valid UTF-8");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+        self.lastKind = (self.messageOpcode == (u32) Opcode.text) ? MessageKind.text : MessageKind.binary;
+        self.lastLength = self.messageLength;
+        self.messageOpcode = 0;
+        self.messageLength = 0;
+        return self.lastKind;
+    }
+
+    /**
+     * Polls for up to budgetMs milliseconds, handling control frames inline and
+     * returning the first complete data message, close, error, or none on timeout.
+     *
+     * Binds directly to host native `net_posix_poll_in`. Iterative scan over
+     * input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     WebSocket instance
+     * @param budgetMs poll budget in milliseconds
+     * @return MessageKind produced
+     */
+    MessageKind poll(self, u32 budgetMs) {
+        self.lastKind = MessageKind.none;
+        self.lastLength = 0;
+        self.lastCloseCode = 1005;
+        self.lastTruncated = false;
+
+        if (!WebSocket.isConnected(self)) {
+            WebSocket.fail(self, "connection is not open");
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+        if (self.state == WsState.failed) {
+            WebSocket.copyErrorToLast(self);
+            self.lastKind = MessageKind.error;
+            return MessageKind.error;
+        }
+        if (self.state == WsState.closed) {
+            self.lastKind = MessageKind.close;
+            self.lastCloseCode = self.closeCode;
+            return MessageKind.close;
+        }
+
+        u64 deadline = net_posix_now_ms() + (u64) budgetMs;
+        while (true) {
+            u64 now = net_posix_now_ms();
+            if (now >= deadline) {
+                return MessageKind.none;
+            }
+            u32 slice = (u32) (deadline - now);
+            if (slice > 100) {
+                slice = 100;
+            }
+            if (self.useTls) {
+                Tls.setBudget(self.tls, slice);
+                if (!Tls.readable(self.tls, slice)) {
+                    continue;
+                }
+            } else {
+                i32 ready = net_posix_poll_in(self.fd, (i32) slice);
+                if (ready == 0) {
+                    continue;
+                }
+                if (ready < 0) {
+                    WebSocket.fail(self, "poll failed");
+                    WebSocket.copyErrorToLast(self);
+                    self.lastKind = MessageKind.error;
+                    return MessageKind.error;
+                }
+            }
+            MessageKind mk = WebSocket.consumeFrame(self);
+            if (mk != MessageKind.none) {
+                return mk;
+            }
+        }
+    }
+
+    /**
+     * Validates UTF-8 and sends one final TEXT frame with fresh client masking.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self   WebSocket instance
+     * @param data   payload byte slice
+     * @param length payload byte length
+     * @return true on success
+     */
+    bool writeTextBytes(self, u8[] data, bytes length) {
+        if (!WebSocket.isConnected(self) || data.len < length) {
+            return false;
+        }
+        if (!WebSocket.utf8Valid(data, length)) {
+            return false;
+        }
+        if (!WebSocket.sendFrame(self, (u8) Opcode.text, true, data, length)) {
+            WebSocket.fail(self, "text frame write failed");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Validates UTF-8 and sends one final TEXT frame from a string.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self   WebSocket instance
+     * @param text   UTF-8 text string
+     * @param length byte length to send
+     * @return true on success
+     */
+    bool writeText(self, string text, bytes length) {
+        if (!WebSocket.isConnected(self) || text == null || text.len < length) {
+            return false;
+        }
+        u8[] buf = u8[length];
+        for (bytes i = 0; i < length; i++) {
+            buf[i] = (u8) text[i];
+        }
+        bool okSend = WebSocket.writeTextBytes(self, buf, length);
+        deconstruct(buf);
+        return okSend;
+    }
+
+    /**
+     * Sends one final BINARY frame with fresh client masking.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self   WebSocket instance
+     * @param data   payload byte slice
+     * @param length payload byte length
+     * @return true on success
+     */
+    bool writeBinary(self, u8[] data, bytes length) {
+        if (!WebSocket.isConnected(self) || data.len < length) {
+            return false;
+        }
+        if (!WebSocket.sendFrame(self, (u8) Opcode.binary, true, data, length)) {
+            WebSocket.fail(self, "binary frame write failed");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Sends a PING frame with optional payload (up to 125 bytes).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self    WebSocket instance
+     * @param payload ping payload slice
+     * @param length  payload length (<= 125)
+     * @return true on success
+     */
+    bool writePing(self, u8[] payload, bytes length) {
+        if (!WebSocket.isConnected(self) || length > (bytes) WebSocket.CONTROL_MAX_BYTES || payload.len < length) {
+            return false;
+        }
+        if (!WebSocket.sendFrame(self, (u8) Opcode.ping, true, payload, length)) {
+            WebSocket.fail(self, "ping frame write failed");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Sends a CLOSE frame and transitions state to closing.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self   WebSocket instance
+     * @param code   WebSocket close status code (0 sends empty close frame)
+     * @param reason optional UTF-8 close reason string
+     * @return true on success
+     */
+    bool writeClose(self, u16 code, string reason) {
+        if (!WebSocket.isConnected(self)) {
+            return false;
+        }
+        u8[] payload = u8[WebSocket.CONTROL_MAX_BYTES];
+        bytes plen = 0;
+        if (code != 0) {
+            payload[0] = (u8) (code >> 8);
+            payload[1] = (u8) (code & 0xFF);
+            plen = 2;
+            if (reason != null && reason.len > 0) {
+                bytes rlen = (reason.len < (bytes) WebSocket.CLOSE_REASON_BYTES) ? reason.len : (bytes) WebSocket.CLOSE_REASON_BYTES;
+                for (bytes i = 0; i < rlen; i++) {
+                    payload[2 + i] = (u8) reason[i];
+                }
+                plen = 2 + rlen;
+            }
+        }
+        bool sent = WebSocket.sendFrame(self, (u8) Opcode.close, true, payload, plen);
+        deconstruct(payload);
+        if (!sent) {
+            WebSocket.fail(self, "close frame write failed");
+            return false;
+        }
+        self.state = WsState.closing;
+        return true;
+    }
+
+    /**
+     * Returns the current WebSocket connection state.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return connection state
+     */
+    WsState getState(self) {
+        return self.state;
+    }
+
+    /**
+     * Returns true if the WebSocket handshake completed and the connection is open.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return true when open
+     */
+    bool isOpen(self) {
+        return self.state == WsState.open;
+    }
+
+    /**
+     * Returns the MessageKind produced by the last poll call.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return last MessageKind
+     */
+    MessageKind getLastKind(self) {
+        return self.lastKind;
+    }
+
+    /**
+     * Returns the numeric MessageKind code produced by the last poll call.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return 0=none, 1=text, 2=binary, 3=close, 4=error
+     */
+    i32 getLastKindCode(self) {
+        return (i32) self.lastKind;
+    }
+
+    /**
+     * Polls for up to budgetMs milliseconds and returns the numeric MessageKind code.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     WebSocket instance
+     * @param budgetMs poll budget in milliseconds
+     * @return 0=none, 1=text, 2=binary, 3=close, 4=error
+     */
+    i32 pollCode(self, u32 budgetMs) {
+        return (i32) WebSocket.poll(self, budgetMs);
+    }
+
+    /**
+     * Returns the byte length of the last delivered message payload.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return payload byte length
+     */
+    bytes getLastLength(self) {
+        return self.lastLength;
+    }
+
+    /**
+     * Copies the last delivered message payload into dest[0..cap).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @param dest destination byte slice
+     * @param cap  destination capacity in bytes
+     * @return bytes copied, or 0 if empty or too small
+     */
+    bytes copyLastPayload(self, u8[] dest, bytes cap) {
+        if (self.lastLength == 0 || self.message.len < self.lastLength || dest.len < cap || cap < self.lastLength) {
+            return 0;
+        }
+        for (bytes i = 0; i < self.lastLength; i++) {
+            dest[i] = self.message[i];
+        }
+        return self.lastLength;
+    }
+
+    /**
+     * Returns the close code from the last close frame (1005 when absent).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return close code
+     */
+    u16 getCloseCode(self) {
+        return self.closeCode;
+    }
+
+    /**
+     * Returns the total number of complete frames decoded.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return inbound frame count
+     */
+    u64 getFramesIn(self) {
+        return self.framesIn;
+    }
+
+    /**
+     * Returns the total number of complete frames encoded and sent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return outbound frame count
+     */
+    u64 getFramesOut(self) {
+        return self.framesOut;
+    }
+
+    /**
+     * Returns the total number of automatic pong replies sent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self WebSocket instance
+     * @return pongs sent count
+     */
+    u64 getPongsSent(self) {
+        return self.pongsSent;
+    }
+}

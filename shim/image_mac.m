@@ -90,7 +90,7 @@ u64 vex_sys_image_open_raw(u64 fileDataAddr, bytes fileSize)
     return (u64) (uintptr_t) handle;
 }
 
-u64 vex_sys_image_open(VexChars fileData)
+u64 vex_sys_image_open(VexSlice_utf8 fileData)
 {
     return vex_sys_image_open_raw((u64) (uintptr_t) fileData.ptr, fileData.len);
 }
