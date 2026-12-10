@@ -1,4 +1,4 @@
-# core Preferences & `.vex` v1.2 Style Rulings
+# core Preferences & `.vex` v0.1.2 Style Rulings
 
 1. **One class per file:** filename stem matches public class name case-sensitively; `#package core.<dir>` matches directory path.
 2. **Javadoc ceremony:** `/** ... */` strictly above declarations -- including every entry inside `annotation { ... }` -- with `@field`, `@param`, and `@return`. Zero `//` comments and zero in-body comments; ASCII-only (`--` instead of em-dash).

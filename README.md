@@ -1,13 +1,13 @@
 # vex-programming-language/core
 
-Native `.vex` v1.2 rewrite of the Vex core platform stack and standard library (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`, plus 21 platform modules backed by `core.re`, OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
+Native `.vex` v0.1.2 rewrite of the Vex core platform stack and standard library (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`, plus 21 platform modules backed by `core.re`, OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
 
 ## Repository Map
 
 | Repository | Role | Source Language |
 | :--- | :--- | :--- |
 | **[`vex-programming-language/vex`](https://github.com/vex-programming-language/vex)** | Compiler (`vexc`), C23 runtime, specs, corpus, editor bundle & LSP | C23, `.vex` fixtures, Python |
-| **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** (this repo) | Native `.vex` v1.2 stdlib + 21 platform modules (`26` package dirs) & thin OS shims in `shim/` | `.vex` + C23/ObjC shims |
+| **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** (this repo) | Native `.vex` v0.1.2 stdlib + 21 platform modules (`26` package dirs) & thin OS shims in `shim/` | `.vex` + C23/ObjC shims |
 | **[`vex-lib/vexspoke`](https://github.com/vex-lib/vexspoke)** | Preserved legacy C23 library snapshot (no `.vex` sources) | C23 |
 
 - **Retired directories:** `c23/` and `generic/` were retired during the `.vex` rewrite (replaced by native `.vex` generics, `Class.equals`, and `deconstruct(x)`).
