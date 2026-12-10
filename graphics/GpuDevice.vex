@@ -1,0 +1,274 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.graphics
+
+#import core.graphics.GraphicsBackend
+
+/**
+ * Vex-owned GPU device handle bridging Metal (`shim/metal.h`) and Vulkan (`shim/vulkan.h`).
+ *
+ * Use `GpuDevice()` to auto-select the best native GPU backend (Metal on Apple hosts,
+ * Vulkan where available) or `GpuDevice(GraphicsBackend.METAL)` to target a specific API.
+ * Pass the device to `GpuBuffer`, `GpuImage`, and `GpuCompute` constructors.
+ *
+ * Memory & `#hotcode`: `construct` allocates the device handle and native command queue
+ * (not `#hotcode`-safe). Call `close(self)` before `deconstruct(device)` after releasing
+ * all child buffers, images, and pipelines.
+ *
+ * Example:
+ * ```vex
+ * GpuDevice dev = GpuDevice();
+ * string gpuName = dev.name();
+ * dev.close();
+ * deconstruct(dev);
+ * ```
+ *
+ * @see core.graphics.GpuBuffer
+ * @see core.graphics.GpuImage
+ * @see core.graphics.GpuCompute
+ */
+class GpuDevice {
+    extern "shim/metal.h" {
+        bool metal_is_available();
+        u64 metal_device_create();
+        fn metal_device_destroy(u64 devHandle);
+        string metal_device_name(u64 devHandle);
+        u64 metal_device_max_buffer_bytes(u64 devHandle);
+        bool metal_device_has_unified_memory(u64 devHandle);
+        bool metal_device_wait_idle(u64 devHandle);
+    }
+
+    extern "shim/vulkan.h" {
+        bool vulkan_is_available();
+        u64 vulkan_device_create();
+        fn vulkan_device_destroy(u64 devHandle);
+        string vulkan_device_name(u64 devHandle);
+        u64 vulkan_device_max_buffer_bytes(u64 devHandle);
+        bool vulkan_device_has_unified_memory(u64 devHandle);
+        bool vulkan_device_wait_idle(u64 devHandle);
+    }
+
+    struct {
+        u64 handle,
+        enum backendKind
+    }
+
+    /**
+     * Reports whether Apple Metal is available on the current host.
+     *
+     * @return true when Metal is available
+     */
+    bool isMetalAvailable() {
+        return metal_is_available();
+    }
+
+    /**
+     * Reports whether a Vulkan runtime loader is available on the current host.
+     *
+     * @return true when Vulkan is available
+     */
+    bool isVulkanAvailable() {
+        return vulkan_is_available();
+    }
+
+    /**
+     * Constructs a GpuDevice by auto-selecting Metal first, then Vulkan.
+     *
+     * Allocates the Vex handle and native GPU device; not `#hotcode`-safe.
+     * Call `close(self)` and `deconstruct(...)` when finished.
+     */
+    construct() {
+        self.handle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (metal_is_available()) {
+            u64 mh = metal_device_create();
+            if (mh != (u64) 0) {
+                self.handle = mh;
+                self.backendKind = GraphicsBackend.METAL;
+                return;
+            }
+        }
+        if (vulkan_is_available()) {
+            u64 vh = vulkan_device_create();
+            if (vh != (u64) 0) {
+                self.handle = vh;
+                self.backendKind = GraphicsBackend.VULKAN;
+            }
+        }
+    }
+
+    /**
+     * Constructs a GpuDevice for a specific requested backend (METAL or VULKAN).
+     *
+     * Allocates the Vex handle and native GPU device; not `#hotcode`-safe.
+     *
+     * @param requested backend enum constant (`GraphicsBackend.METAL` or `GraphicsBackend.VULKAN`)
+     */
+    construct(enum requested) {
+        self.handle = (u64) 0;
+        self.backendKind = GraphicsBackend.NONE;
+        if (requested == GraphicsBackend.METAL) {
+            u64 mh = metal_device_create();
+            if (mh != (u64) 0) {
+                self.handle = mh;
+                self.backendKind = GraphicsBackend.METAL;
+            }
+        } else if (requested == GraphicsBackend.VULKAN) {
+            u64 vh = vulkan_device_create();
+            if (vh != (u64) 0) {
+                self.handle = vh;
+                self.backendKind = GraphicsBackend.VULKAN;
+            }
+        }
+    }
+
+    /**
+     * Returns true when this device holds an active native GPU handle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return true when open
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Returns the active backend enum (`GraphicsBackend.METAL`, `VULKAN`, or `NONE`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return active backend enum
+     */
+    #hotcode
+    enum backend(self) {
+        return self.backendKind;
+    }
+
+    /**
+     * Returns the opaque native backend device handle for sibling graphics classes.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self device instance
+     * @return opaque native handle, or 0 when closed
+     */
+    #hotcode
+    u64 nativeHandle(self) {
+        return self.handle;
+    }
+
+    /**
+     * Returns the hardware GPU name reported by the active backend.
+     *
+     * @param self device instance
+     * @return device name string, or "none" if closed
+     */
+    string name(self) {
+        if (self.handle == (u64) 0) {
+            return "none";
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_device_name(self.handle);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_device_name(self.handle);
+        }
+        return "none";
+    }
+
+    /**
+     * Returns the maximum single buffer allocation size in bytes.
+     *
+     * @param self device instance
+     * @return maximum buffer bytes, or 0 if closed
+     */
+    u64 maxBufferBytes(self) {
+        if (self.handle == (u64) 0) {
+            return (u64) 0;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_device_max_buffer_bytes(self.handle);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_device_max_buffer_bytes(self.handle);
+        }
+        return (u64) 0;
+    }
+
+    /**
+     * Returns true when the active GPU uses unified CPU/GPU memory.
+     *
+     * @param self device instance
+     * @return true when unified memory is active
+     */
+    bool hasUnifiedMemory(self) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_device_has_unified_memory(self.handle);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_device_has_unified_memory(self.handle);
+        }
+        return false;
+    }
+
+    /**
+     * Blocks until all submitted GPU work on this device completes.
+     *
+     * @param self device instance
+     * @return true on success
+     */
+    bool waitIdle(self) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        if (self.backendKind == GraphicsBackend.METAL) {
+            return metal_device_wait_idle(self.handle);
+        }
+        if (self.backendKind == GraphicsBackend.VULKAN) {
+            return vulkan_device_wait_idle(self.handle);
+        }
+        return false;
+    }
+
+    /**
+     * Releases the native GPU device handle idempotently.
+     *
+     * Call before `deconstruct(device)`.
+     *
+     * @param self device instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            if (self.backendKind == GraphicsBackend.METAL) {
+                metal_device_destroy(self.handle);
+            } else if (self.backendKind == GraphicsBackend.VULKAN) {
+                vulkan_device_destroy(self.handle);
+            }
+            self.handle = (u64) 0;
+        }
+        self.backendKind = GraphicsBackend.NONE;
+    }
+}
