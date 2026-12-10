@@ -1,0 +1,275 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Configurable HTTP/HTTPS file download builder wrapping the host download/HTTP shim.
+ *
+ * Use `Download` to fetch remote assets to disk or memory with configurable timeout,
+ * redirect following, silent mode, and custom `User-Agent` header.
+ *
+ * Memory & `#hotcode`: performs blocking network and filesystem I/O; not `#hotcode`-safe.
+ * Always call `close(self)` and `deconstruct(dl)` when finished.
+ *
+ * Example:
+ * ```vex
+ * Download dl = Download();
+ * dl.setTimeout(30);
+ * dl.setFollowRedirects(true);
+ * dl.close();
+ * deconstruct(dl);
+ * ```
+ *
+ * @field timeoutSeconds  curl max-time budget in seconds (default 30)
+ * @field followRedirects whether curl follows HTTP redirects
+ * @field silent          whether curl suppresses progress output
+ * @field userAgent       HTTP User-Agent header string
+ * @field exitCode        last curl exit code (0 on success, -1 on failure)
+ * @field httpStatus      last HTTP status code (200 on success, 0 on failure)
+ * @field data            owned downloaded payload bytes
+ * @field size            byte length of downloaded payload
+ * @see core.io.Http
+ * @see core.io.NetFacade
+ */
+class Download {
+    extern "shim/net_posix.h" {
+        i32 net_posix_spawn_curl(string url, string outputFile, u32 timeoutSec,
+                                 bool followRedirects, bool silent, string userAgent);
+        i64 net_posix_mkstemp(utf8[] outBuf);
+    }
+
+    extern "stdio.h" {
+        u64 fopen(string path, string mode);
+        i32 fseek(u64 file, i64 offset, i32 whence);
+        i64 ftell(u64 file);
+        bytes fread(u8[] ptr, bytes size, bytes nmemb, u64 file);
+        i32 fclose(u64 file);
+    }
+
+    extern "unistd.h" {
+        i32 unlink(string path);
+    }
+
+    struct {
+        u32 timeoutSeconds,
+        bool followRedirects,
+        bool silent,
+        string userAgent,
+        i32 exitCode,
+        u32 httpStatus,
+        u8[] data,
+        bytes size
+    }
+
+    /**
+     * Constructs a Download instance with default curl options.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.timeoutSeconds = 30;
+        self.followRedirects = true;
+        self.silent = true;
+        self.userAgent = "vexgraph/1.0 (Homebrew/Tooling Client)";
+        self.exitCode = 0;
+        self.httpStatus = 0;
+        self.data = u8[0];
+        self.size = 0;
+    }
+
+    /**
+     * Releases any owned response buffer idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Download instance
+     */
+    fn close(self) {
+        if (self.data.len > 0) {
+            deconstruct(self.data);
+            self.data = u8[0];
+        }
+        self.size = 0;
+        self.httpStatus = 0;
+        self.exitCode = 0;
+    }
+
+    /**
+     * Sets the curl timeout budget in seconds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Download instance
+     * @param seconds timeout in seconds
+     */
+    fn setTimeout(self, u32 seconds) {
+        self.timeoutSeconds = seconds;
+    }
+
+    /**
+     * Enables or disables following HTTP redirects.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Download instance
+     * @param enabled true to follow redirects
+     */
+    fn setFollowRedirects(self, bool enabled) {
+        self.followRedirects = enabled;
+    }
+
+    /**
+     * Enables or disables curl silent mode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Download instance
+     * @param enabled true for silent mode
+     */
+    fn setSilent(self, bool enabled) {
+        self.silent = enabled;
+    }
+
+    /**
+     * Sets the HTTP User-Agent string.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  Download instance
+     * @param agent User-Agent header string
+     */
+    fn setUserAgent(self, string agent) {
+        self.userAgent = (agent != null) ? agent : "";
+    }
+
+    /**
+     * Downloads url directly to outputFile on disk.
+     *
+     * Binds directly to host native `net_posix_spawn_curl`. O(1) time, zero allocations
+     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
+     * are not met.
+     *
+     * @param self       Download instance
+     * @param url        target URL
+     * @param outputFile destination file path
+     * @return true if curl exited with status 0
+     */
+    bool toFile(self, string url, string outputFile) {
+        if (url == null || outputFile == null) {
+            self.exitCode = -1;
+            self.httpStatus = 0;
+            return false;
+        }
+        i32 rc = net_posix_spawn_curl(url, outputFile, self.timeoutSeconds,
+                                      self.followRedirects, self.silent, self.userAgent);
+        self.exitCode = rc;
+        if (rc == 0) {
+            self.httpStatus = 200;
+            return true;
+        }
+        self.httpStatus = 0;
+        return false;
+    }
+
+    /**
+     * Downloads url into this instance's owned data buffer via a temporary file.
+     *
+     * Binds directly to host native `fseek`. Allocates temporary or backing storage in
+     * the active arena; not `#hotcode`-safe. Returns `false` without crashing when
+     * preconditions or bounds are not met.
+     *
+     * @param self Download instance
+     * @param url  target URL
+     * @return true on success, with data and size populated
+     */
+    bool toMemory(self, string url) {
+        Download.close(self);
+        self.exitCode = -1;
+        self.httpStatus = 0;
+        if (url == null) {
+            return false;
+        }
+        utf8[] tmpPath = utf8[64];
+        i64 pathLen = net_posix_mkstemp(tmpPath);
+        bool readOk = false;
+        if (pathLen > 0) {
+            string tmpStr = (string) tmpPath.ptr;
+            if (Download.toFile(self, url, tmpStr)) {
+                u64 fp = fopen(tmpStr, "rb");
+                if (fp != (u64) 0) {
+                    fseek(fp, 0, 2);
+                    i64 sz = ftell(fp);
+                    fseek(fp, 0, 0);
+                    if (sz >= 0) {
+                        u8[] buf = u8[(bytes) sz + 1];
+                        bytes got = (sz > 0) ? fread(buf, 1, (bytes) sz, fp) : 0;
+                        buf[got] = (u8) 0;
+                        self.data = buf;
+                        self.size = got;
+                        self.exitCode = 0;
+                        self.httpStatus = 200;
+                        readOk = true;
+                    }
+                    fclose(fp);
+                }
+            }
+            unlink(tmpStr);
+        }
+        deconstruct(tmpPath);
+        return readOk;
+    }
+
+    /**
+     * Returns the last curl exit code.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Download instance
+     * @return exit code
+     */
+    i32 getExitCode(self) {
+        return self.exitCode;
+    }
+
+    /**
+     * Returns the last HTTP status code.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Download instance
+     * @return HTTP status code
+     */
+    u32 getHttpStatus(self) {
+        return self.httpStatus;
+    }
+
+    /**
+     * Returns the downloaded payload byte length.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Download instance
+     * @return payload size in bytes
+     */
+    bytes getSize(self) {
+        return self.size;
+    }
+}

@@ -1,28 +1,159 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.lang
 
-#import core.annotation.Annotation
 
 /**
  * Host operating-system process boundary for vex lang.
  *
- * System owns hard process termination and fail-fast fault traps. Normal
- * termination delegates to the host libc exit() via hard-static extern FFI,
- * while System.crash(...) prints the exact .vex file, line, diagnostic
- * message, and recovery tip to stderr without heap allocation and triggers
- * an immediate abort() (SIGABRT) with zero undefined behavior.
+ * `System` provides process termination (`exit`, `crash`), host platform and CPU
+ * queries (`osName`, `arch`, `cpuCount`, `pageSize`, `pid`), environment variable
+ * lookup (`env`), and wall/monotonic clocks (`currentTimeMillis`, `nanoTime`).
+ *
+ * Example:
+ * ```vex
+ * i64 t0 = System.nanoTime();
+ * if (System.cpuCount() < 1) {
+ *     System.crash("unreachable cpu count");
+ * }
+ * Console.print(System.osName(), "/", System.arch(), " elapsed=", System.nanoTime() - t0);
+ * ```
+ *
+ * @see core.lang.Console
  */
-final class System {
-    extern "stdlib.h" {
-        fn exit(...);
-    }
+class System {
+    /**
+     * Platform-specific line separator (`"\n"` on POSIX, `"\r\n"` on Windows).
+     */
+    #final #intrinsic string lineSeparator;
 
     /**
-     * Logs the exact .vex source file, line number, and diagnostic message to
-     * stderr, flushes the stream, and triggers an immediate unrecoverable
-     * abort() (SIGABRT).
+     * Terminates the process cleanly with the given exit status code.
      *
-     * @param ... diagnostic message fragments describing the invariant failure
+     * Does not return. Use `0` for normal completion and non-zero (typically `1`)
+     * for error termination.
+     *
+     * @param code exit status code passed to the host OS
+     * @see System.crash
      */
-    #native
-    intrinsic fn crash(...);
+    #intrinsic
+    fn exit(i32 code);
+
+    /**
+     * Logs the exact `.vex` source file, line number, and diagnostic fragments to
+     * stderr, flushes stderr, and aborts immediately (`SIGABRT`).
+     *
+     * Does not return; the compiler recognizes `System.crash(...)` as a diverging
+     * control-flow exit in return-path and loop-exit analysis.
+     *
+     * @param ... diagnostic message fragments describing the broken invariant
+     * @see System.exit
+     * @see core.lang.Console.throw
+     */
+    #intrinsic
+    fn crash(any... args);
+
+    /**
+     * Returns the host operating system identifier: `"macos"`, `"linux"`,
+     * `"windows"`, `"freebsd"`, or `"unknown"`.
+     *
+     * Returns a static string literal (no allocation, `#hotcode`-safe).
+     *
+     * @return lowercase host OS name
+     * @see System.arch
+     */
+    #intrinsic
+    string osName();
+
+    /**
+     * Returns the host CPU architecture identifier: `"arm64"`, `"x86_64"`,
+     * `"riscv64"`, or `"unknown"`.
+     *
+     * Returns a static string literal (no allocation, `#hotcode`-safe).
+     *
+     * @return lowercase host architecture name
+     * @see System.osName
+     */
+    #intrinsic
+    string arch();
+
+    /**
+     * Returns the number of online logical CPU cores available to the process.
+     *
+     * Always returns at least `1`. Safe to call when sizing worker pools.
+     *
+     * @return online logical CPU core count (>= 1)
+     */
+    #intrinsic
+    u32 cpuCount();
+
+    /**
+     * Returns the host operating system virtual memory page size in bytes
+     * (typically 4096 on x86_64 or 16384 on Apple Silicon).
+     *
+     * @return OS virtual memory page size in bytes
+     */
+    #intrinsic
+    bytes pageSize();
+
+    /**
+     * Returns the current OS process identifier (PID).
+     *
+     * @return positive process identifier
+     */
+    #intrinsic
+    i64 pid();
+
+    /**
+     * Looks up a host environment variable by exact case-sensitive name.
+     *
+     * Returns `""` when `name` is null or unset in the process environment.
+     * The returned string is borrowed from the process environment (do not
+     * `deconstruct(...)` it).
+     *
+     * @param name environment variable name (for example `"PATH"` or `"HOME"`)
+     * @return environment variable value, or "" when unset
+     */
+    #intrinsic
+    string env(string name);
+
+    /**
+     * Returns current wall-clock Unix time in milliseconds since 1970-01-01T00:00:00Z.
+     *
+     * Wall clocks can jump backward or forward on NTP/DST adjustments; use
+     * `System.nanoTime()` for measuring elapsed durations.
+     *
+     * @return Unix epoch timestamp in milliseconds
+     * @see System.nanoTime
+     */
+    #intrinsic
+    i64 currentTimeMillis();
+
+    /**
+     * Returns a high-resolution monotonic timestamp in nanoseconds.
+     *
+     * The zero origin is unspecified; only differences `t1 - t0` between two calls
+     * in the same process are meaningful. Never moves backward.
+     *
+     * @return monotonic nanoseconds
+     * @see System.currentTimeMillis
+     */
+    #intrinsic
+    i64 nanoTime();
 }

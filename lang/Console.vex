@@ -1,35 +1,169 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.lang
 
-#import core.annotation.Annotation
 
 /**
- * Standard terminal stream interface for a vex lang process.
+ * Standard terminal stream interface (`stdin`, `stdout`, `stderr`) for a vex lang process.
  *
- * Console maps directly to the host process's standard terminal streams:
- * stdout (fd 1) for normal output via Console.print(...) and stderr (fd 2)
- * for loud, non-fatal diagnostics via Console.throw(...). Because both accept
- * heterogeneous variadic arguments (strings, integers, floats, SIMD vectors,
- * enums, and Class descriptors) without heap-allocated format buffers, their
- * lowering is provided natively by the compiler.
+ * Variadic output intrinsics (`print`, `write`, `error`, `warn`, `throw`) accept any mix
+ * of primitives, `string`, `utf8[]`, `enum`, SIMD vectors, and `Class` descriptors without
+ * format strings or heap formatting buffers.
+ *
+ * `#hotcode`: `Console.print` and `Console.throw` are forbidden inside `#hotcode` functions
+ * (compile-time `[HOT]` error) to keep hot loops free of synchronous I/O stalls.
+ *
+ * Example:
+ * ```vex
+ * Console.print("score=", 42, " ok=", true);
+ * Console.warn("retrying connection");
+ * string line = Console.readLine();
+ * ```
+ *
+ * @see core.lang.System
  */
-final class Console {
+class Console {
     /**
-     * Writes one or more values sequentially to stdout followed by a newline.
-     * Accepts any mix of primitives, strings, enums, SIMD vectors, and Class
-     * descriptors with zero intermediate string allocation.
+     * Writes one or more values sequentially to stdout followed by a newline (`\n`).
+     *
+     * Values are concatenated with no automatic spaces between arguments.
+     * Forbidden inside `#hotcode` functions (`[HOT]`).
      *
      * @param ... values to print in order
+     * @see Console.write
+     * @see Console.printf
      */
-    #native
-    intrinsic fn print(...);
+    #intrinsic
+    fn print(...);
 
     /**
-     * Writes a loud, source-tagged diagnostic message to stderr and continues
-     * execution. Use System.crash(...) instead when the process must halt
-     * immediately on an unrecoverable invariant failure.
+     * Writes one or more values sequentially to stdout without a trailing newline.
+     *
+     * Call `Console.flush()` when printing prompts before blocking on `readLine()`.
+     *
+     * @param ... values to write in order
+     * @see Console.print
+     * @see Console.flush
+     */
+    #intrinsic
+    fn write(...);
+
+    /**
+     * Writes formatted output to stdout using C `printf` format specifiers.
+     *
+     * Prefer `Console.print` for type-safe output; use `printf` when exact field
+     * widths, hex padding, or floating-point precision formatting are required.
+     *
+     * @param ... format string followed by matching format arguments
+     * @see Console.print
+     */
+    #intrinsic
+    fn printf(...);
+
+    /**
+     * Writes a source-tagged (`file:line`) diagnostic message to stderr and continues
+     * execution (does NOT abort the process).
+     *
+     * Use `System.crash(...)` instead when execution must halt immediately.
+     * Forbidden inside `#hotcode` functions (`[HOT]`).
      *
      * @param ... diagnostic fragments to write to stderr
+     * @see core.lang.System.crash
+     * @see Console.error
      */
-    #native
-    intrinsic fn throw(...);
+    #intrinsic
+    fn throw(...);
+
+    /**
+     * Writes one or more values sequentially to stderr followed by a newline,
+     * without source-location prefixes.
+     *
+     * @param ... error fragments to write to stderr
+     * @see Console.throw
+     * @see Console.warn
+     */
+    #intrinsic
+    fn error(...);
+
+    /**
+     * Writes a source-tagged warning message to stderr followed by a newline.
+     *
+     * @param ... warning fragments to write to stderr
+     * @see Console.error
+     */
+    #intrinsic
+    fn warn(...);
+
+    /**
+     * Flushes both stdout and stderr buffers immediately.
+     */
+    #intrinsic
+    fn flush();
+
+    /**
+     * Reads one line from stdin into the active arena with trailing `\r` and `\n`
+     * stripped.
+     *
+     * Returns `""` on EOF or empty input. Allocates the returned line in the active
+     * arena (not `#hotcode`-safe).
+     *
+     * @return line read from stdin, or "" on EOF
+     * @see Console.readChar
+     */
+    #intrinsic
+    string readLine();
+
+    /**
+     * Reads a single unsigned byte from stdin, blocking until input is available.
+     *
+     * @return byte value in [0, 255], or -1 on EOF
+     * @see Console.readLine
+     */
+    #intrinsic
+    i32 readChar();
+
+    /**
+     * Returns true when stdout is attached to an interactive terminal (TTY) rather
+     * than a pipe or redirected file.
+     *
+     * Use this to decide whether to emit ANSI colors or progress spinners.
+     *
+     * @return true when stdout is a TTY
+     */
+    #intrinsic
+    bool isTty();
+
+    /**
+     * Clears the terminal screen and moves the cursor to the top-left corner via
+     * ANSI escape codes.
+     *
+     * Check `Console.isTty()` first if output may be redirected to a file.
+     */
+    #intrinsic
+    fn clear();
+
+    /**
+     * Packs variadic string arguments into a `string[]` slice view.
+     *
+     * @param ... string arguments
+     * @return string[] slice referencing the passed arguments
+     */
+    #intrinsic
+    string[] arguments(...);
 }

@@ -1,0 +1,1011 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.Tls
+#import core.io.Url
+
+/**
+ * Mutable HTTP/1.1 request builder and synchronous client over `Tls` / host sockets.
+ *
+ * Use `Http` when you need full control over scheme, method, host, port, path, request
+ * headers, body, and status/response inspection. Use `core.io.NetFacade` for one-call
+ * GET/POST JSON helpers.
+ *
+ * Memory & `#hotcode`: allocates request/response buffers and performs blocking network
+ * I/O; not `#hotcode`-safe. Always call `close(self)` and `deconstruct(http)` when done.
+ *
+ * Example:
+ * ```vex
+ * Http req = Http();
+ * req.setScheme("https");
+ * req.setMethod("GET");
+ * req.setHost("example.com");
+ * req.close();
+ * deconstruct(req);
+ * ```
+ *
+ * @field scheme       URL scheme ("http" or "https")
+ * @field method       HTTP method ("GET", "POST", etc.)
+ * @field host         target hostname
+ * @field port         target TCP port (0 uses scheme default)
+ * @field path         request path (default "/")
+ * @field headerNames  custom request header names (up to 16)
+ * @field headerValues custom request header values (up to 16)
+ * @field headerCount  number of active custom headers
+ * @field reqBody      optional request body string
+ * @field reqBodyLen   byte length of reqBody
+ * @field timeoutMs    connect and IO timeout budget in milliseconds
+ * @field ok           transport-level success flag for the last request
+ * @field status       HTTP status code from the last response (-1 if none)
+ * @field contentType  response Content-Type header value
+ * @field respBodyLen  bytes written to the caller's response buffer
+ * @field listenFd     micro-server listening socket descriptor (-1 if closed)
+ * @field boundPort    bound loopback port of the micro-server
+ * @field exMethod     last accepted server request method
+ * @field exPath       last accepted server request path
+ * @field exBody       last accepted server request body buffer
+ * @field exBodyLen    byte length of last accepted server request body
+ * @see core.io.NetFacade
+ * @see core.io.Tls
+ * @see core.io.Url
+ */
+class Http {
+    extern "shim/net_posix.h" {
+        i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs);
+        fn net_posix_set_timeout(i32 fd, u32 timeoutMs);
+        bool net_posix_send_all(i32 fd, u8[] data, bytes offset, bytes len);
+        bool net_posix_send_str_all(i32 fd, string data, bytes len);
+        i64 net_posix_recv(i32 fd, u8[] dst, bytes offset, bytes cap);
+        fn net_posix_close(i32 fd);
+        i32 net_posix_tcp_listen(i32 port, i32[] portOut);
+        i32 net_posix_tcp_accept(i32 listenFd, u32 timeoutMs);
+    }
+
+    extern "strings.h" {
+        i32 strcasecmp(string a, string b);
+    }
+
+    #final bytes HEADER_BLOCK_CAP = 8192;
+    #final u32 RECV_TIMEOUT_DEFAULT_MS = 5000;
+    #final u32 MAX_HEADERS = 16;
+    #final bytes SERVER_BODY_CAP = 16384;
+
+    struct {
+        string scheme,
+        string method,
+        string host,
+        i32 port,
+        string path,
+        string[] headerNames,
+        string[] headerValues,
+        u32 headerCount,
+        string reqBody,
+        bytes reqBodyLen,
+        u32 timeoutMs,
+        bool ok,
+        i32 status,
+        utf8[] contentType,
+        bytes respBodyLen,
+        i32 listenFd,
+        i32 boundPort,
+        utf8[] exMethod,
+        utf8[] exPath,
+        u8[] exBody,
+        bytes exBodyLen
+    }
+
+    /**
+     * Constructs an Http client and micro-server handle with default settings.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.scheme = "http";
+        self.method = "GET";
+        self.host = "";
+        self.port = 0;
+        self.path = "/";
+        self.headerNames = string[Http.MAX_HEADERS];
+        self.headerValues = string[Http.MAX_HEADERS];
+        self.headerCount = 0;
+        self.reqBody = "";
+        self.reqBodyLen = 0;
+        self.timeoutMs = Http.RECV_TIMEOUT_DEFAULT_MS;
+        self.ok = false;
+        self.status = -1;
+        self.contentType = utf8[128];
+        self.contentType[0] = (utf8) 0;
+        self.respBodyLen = 0;
+        self.listenFd = -1;
+        self.boundPort = 0;
+        self.exMethod = utf8[16];
+        self.exMethod[0] = (utf8) 0;
+        self.exPath = utf8[1024];
+        self.exPath[0] = (utf8) 0;
+        self.exBody = u8[Http.SERVER_BODY_CAP];
+        self.exBodyLen = 0;
+    }
+
+    /**
+     * Closes any listening socket and releases internal buffers idempotently.
+     *
+     * Binds directly to host native `net_posix_close`. Idempotent cleanup: releases
+     * owned internal buffers/resources; safe to call before `deconstruct(self)`.
+     *
+     * @param self Http instance
+     */
+    fn close(self) {
+        if (self.listenFd >= 0) {
+            net_posix_close(self.listenFd);
+            self.listenFd = -1;
+        }
+        self.boundPort = 0;
+        if (self.headerNames.len > 0) {
+            deconstruct(self.headerNames);
+            self.headerNames = string[0];
+        }
+        if (self.headerValues.len > 0) {
+            deconstruct(self.headerValues);
+            self.headerValues = string[0];
+        }
+        if (self.contentType.len > 0) {
+            deconstruct(self.contentType);
+            self.contentType = utf8[0];
+        }
+        if (self.exMethod.len > 0) {
+            deconstruct(self.exMethod);
+            self.exMethod = utf8[0];
+        }
+        if (self.exPath.len > 0) {
+            deconstruct(self.exPath);
+            self.exPath = utf8[0];
+        }
+        if (self.exBody.len > 0) {
+            deconstruct(self.exBody);
+            self.exBody = u8[0];
+        }
+    }
+
+    /**
+     * Sets the request URL scheme ("http" or "https").
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   Http instance
+     * @param scheme URL scheme string
+     */
+    fn setScheme(self, string scheme) {
+        self.scheme = (scheme != null) ? scheme : "http";
+    }
+
+    /**
+     * Sets the HTTP request method (e.g. "GET", "POST").
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   Http instance
+     * @param method HTTP method string
+     */
+    fn setMethod(self, string method) {
+        self.method = (method != null) ? method : "GET";
+    }
+
+    /**
+     * Sets the target hostname.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @param host target hostname
+     */
+    fn setHost(self, string host) {
+        self.host = (host != null) ? host : "";
+    }
+
+    /**
+     * Sets the target TCP port (0 uses the scheme default).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @param port target port
+     */
+    fn setPort(self, i32 port) {
+        self.port = port;
+    }
+
+    /**
+     * Sets the request path (default "/").
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @param path request URI path
+     */
+    fn setPath(self, string path) {
+        self.path = (path != null) ? path : "/";
+    }
+
+    /**
+     * Clears all custom request headers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     */
+    fn clearHeaders(self) {
+        self.headerCount = 0;
+    }
+
+    /**
+     * Appends a custom request header if room remains (up to 16).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self  Http instance
+     * @param name  header name
+     * @param value header value
+     * @return true if added, false if full or null
+     */
+    bool addHeader(self, string name, string value) {
+        if (name == null || value == null || self.headerCount >= Http.MAX_HEADERS) {
+            return false;
+        }
+        self.headerNames[self.headerCount] = name;
+        self.headerValues[self.headerCount] = value;
+        self.headerCount = self.headerCount + 1;
+        return true;
+    }
+
+    /**
+     * Sets the request body string and byte length.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @param body request payload string
+     * @param len  payload byte length
+     */
+    fn setBody(self, string body, bytes len) {
+        self.reqBody = (body != null) ? body : "";
+        self.reqBodyLen = len;
+    }
+
+    /**
+     * Sets the connect and read timeout budget in milliseconds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      Http instance
+     * @param timeoutMs timeout in milliseconds
+     */
+    fn setTimeout(self, u32 timeoutMs) {
+        self.timeoutMs = (timeoutMs > 0) ? timeoutMs : Http.RECV_TIMEOUT_DEFAULT_MS;
+    }
+
+    /**
+     * Returns true if s contains CR or LF characters.
+     *
+     * @param s string to inspect
+     * @return true if CR or LF is present
+     */
+    private bool hasCRLF(string s) {
+        if (s == null) {
+            return false;
+        }
+        bytes n = s.len;
+        for (bytes i = 0; i < n; i++) {
+            utf8 c = s[i];
+            if (c == '\r' || c == '\n') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Appends ASCII string s into u8 slice buf at off, returning new offset or -1.
+     *
+     * @param buf destination byte slice
+     * @param cap buffer capacity
+     * @param off current write offset
+     * @param s   string to append
+     * @return updated offset, or -1 on overflow
+     */
+    private i64 putStr(u8[] buf, bytes cap, i64 off, string s) {
+        if (off < 0 || s == null) {
+            return -1;
+        }
+        bytes n = s.len;
+        if ((bytes) off + n > cap) {
+            return -1;
+        }
+        for (bytes i = 0; i < n; i++) {
+            buf[(bytes) off + i] = (u8) s[i];
+        }
+        return off + (i64) n;
+    }
+
+    /**
+     * Appends non-negative decimal integer into u8 slice buf at off.
+     *
+     * @param buf destination byte slice
+     * @param cap buffer capacity
+     * @param off current write offset
+     * @param val non-negative integer
+     * @return updated offset, or -1 on overflow
+     */
+    private i64 putUint(u8[] buf, bytes cap, i64 off, bytes val) {
+        if (off < 0) {
+            return -1;
+        }
+        if (val == 0) {
+            if ((bytes) off + 1 > cap) {
+                return -1;
+            }
+            buf[(bytes) off] = (u8) '0';
+            return off + 1;
+        }
+        u8[] digits = u8[24];
+        bytes dlen = 0;
+        bytes v = val;
+        while (v > 0) {
+            digits[dlen] = (u8) ('0' + (v % 10));
+            dlen = dlen + 1;
+            v = v / 10;
+        }
+        i64 res = -1;
+        if ((bytes) off + dlen <= cap) {
+            for (bytes i = 0; i < dlen; i++) {
+                buf[(bytes) off + i] = digits[dlen - 1 - i];
+            }
+            res = off + (i64) dlen;
+        }
+        deconstruct(digits);
+        return res;
+    }
+
+    /**
+     * Sends len bytes over either a POSIX socket or a Tls session.
+     *
+     * @param useTls true to send via tls, false to send via fd
+     * @param fd     socket descriptor
+     * @param tls    Tls instance
+     * @param buf    source byte slice
+     * @param len    number of bytes to send
+     * @return true if all bytes were sent
+     */
+    private bool transportSend(bool useTls, i32 fd, Tls tls, u8[] buf, bytes len) {
+        if (len == 0) {
+            return true;
+        }
+        if (useTls) {
+            return Tls.send(tls, buf, 0, len);
+        }
+        return net_posix_send_all(fd, buf, 0, len);
+    }
+
+    /**
+     * Receives up to cap bytes into dst[offset..offset+cap) over socket or Tls.
+     *
+     * @param useTls true to receive via tls, false via fd
+     * @param fd     socket descriptor
+     * @param tls    Tls instance
+     * @param dst    destination byte slice
+     * @param offset destination byte offset
+     * @param cap    maximum bytes to receive
+     * @return bytes received (> 0), or -1 on error/EOF
+     */
+    private i64 transportRecv(bool useTls, i32 fd, Tls tls, u8[] dst, bytes offset, bytes cap) {
+        if (useTls) {
+            return Tls.recv(tls, dst, offset, cap);
+        }
+        return net_posix_recv(fd, dst, offset, cap);
+    }
+
+    /**
+     * Reads one CRLF-terminated line (without CRLF) from socket or Tls.
+     *
+     * @param useTls true for Tls, false for fd
+     * @param fd     socket descriptor
+     * @param tls    Tls instance
+     * @param out    destination line buffer
+     * @param cap    buffer capacity including NUL
+     * @param lenOut single-element bytes slice receiving line length
+     * @return true if a complete line was read
+     */
+    private bool readLine(bool useTls, i32 fd, Tls tls, u8[] out, bytes cap, bytes[] lenOut) {
+        bytes n = 0;
+        u8[] one = u8[1];
+        bool okLine = false;
+        while (n + 1 < cap) {
+            i64 r = Http.transportRecv(useTls, fd, tls, one, 0, 1);
+            if (r <= 0) {
+                break;
+            }
+            u8 c = one[0];
+            if (c == (u8) '\n') {
+                if (n > 0 && out[n - 1] == (u8) '\r') {
+                    n = n - 1;
+                }
+                out[n] = (u8) 0;
+                lenOut[0] = n;
+                okLine = true;
+                break;
+            }
+            out[n] = c;
+            n = n + 1;
+        }
+        deconstruct(one);
+        return okLine;
+    }
+
+    /**
+     * Case-insensitive prefix match on a u8 line buffer.
+     *
+     * @param line   line byte slice
+     * @param len    line byte length
+     * @param prefix ASCII prefix string
+     * @return true if line starts with prefix ignoring ASCII case
+     */
+    private bool lineStartsWithCI(u8[] line, bytes len, string prefix) {
+        bytes plen = prefix.len;
+        if (len < plen) {
+            return false;
+        }
+        for (bytes i = 0; i < plen; i++) {
+            u8 a = line[i];
+            u8 b = (u8) prefix[i];
+            if (a >= (u8) 'A' && a <= (u8) 'Z') {
+                a = a + 32;
+            }
+            if (b >= (u8) 'A' && b <= (u8) 'Z') {
+                b = b + 32;
+            }
+            if (a != b) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Case-insensitive substring search in a u8 line buffer.
+     *
+     * @param line   line byte slice
+     * @param len    line byte length
+     * @param needle ASCII substring
+     * @return true if needle occurs in line
+     */
+    private bool lineContainsCI(u8[] line, bytes len, string needle) {
+        bytes nlen = needle.len;
+        if (nlen == 0) {
+            return true;
+        }
+        if (len < nlen) {
+            return false;
+        }
+        for (bytes i = 0; i <= len - nlen; i++) {
+            bool eq = true;
+            for (bytes j = 0; j < nlen; j++) {
+                u8 a = line[i + j];
+                u8 b = (u8) needle[j];
+                if (a >= (u8) 'A' && a <= (u8) 'Z') {
+                    a = a + 32;
+                }
+                if (b >= (u8) 'A' && b <= (u8) 'Z') {
+                    b = b + 32;
+                }
+                if (a != b) {
+                    eq = false;
+                    break;
+                }
+            }
+            if (eq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Parses a decimal integer from line starting at offset.
+     *
+     * @param line   line byte slice
+     * @param len    line byte length
+     * @param offset starting byte index
+     * @return parsed integer value (0 if no digits)
+     */
+    private bytes parseDecAt(u8[] line, bytes len, bytes offset) {
+        bytes i = offset;
+        while (i < len && (line[i] == (u8) ' ' || line[i] == (u8) '\t')) {
+            i = i + 1;
+        }
+        bytes val = 0;
+        while (i < len && line[i] >= (u8) '0' && line[i] <= (u8) '9') {
+            val = val * 10 + (bytes) (line[i] - (u8) '0');
+            i = i + 1;
+        }
+        return val;
+    }
+
+    /**
+     * Parses a hexadecimal integer from the start of line.
+     *
+     * @param line line byte slice
+     * @param len  line byte length
+     * @return parsed hexadecimal value
+     */
+    private bytes parseHex(u8[] line, bytes len) {
+        bytes i = 0;
+        while (i < len && (line[i] == (u8) ' ' || line[i] == (u8) '\t')) {
+            i = i + 1;
+        }
+        bytes val = 0;
+        while (i < len) {
+            u8 c = line[i];
+            if (c >= (u8) '0' && c <= (u8) '9') {
+                val = (val << 4) | (bytes) (c - (u8) '0');
+            } else if (c >= (u8) 'a' && c <= (u8) 'f') {
+                val = (val << 4) | (bytes) (c - (u8) 'a' + 10);
+            } else if (c >= (u8) 'A' && c <= (u8) 'F') {
+                val = (val << 4) | (bytes) (c - (u8) 'A' + 10);
+            } else {
+                break;
+            }
+            i = i + 1;
+        }
+        return val;
+    }
+
+    /**
+     * Executes the configured HTTP/1.1 request and writes the response body into bodyOut.
+     *
+     * Binds directly to host native `net_posix_send_str_all`. Allocates temporary or
+     * backing storage in the active arena; not `#hotcode`-safe. Returns `false` without
+     * crashing when preconditions or bounds are not met.
+     *
+     * @param self    Http instance
+     * @param bodyOut caller-owned receive byte slice
+     * @param bodyCap capacity of bodyOut in bytes
+     * @return true on transport-level success
+     */
+    bool perform(self, u8[] bodyOut, bytes bodyCap) {
+        self.ok = false;
+        self.status = -1;
+        if (self.contentType.len > 0) {
+            self.contentType[0] = (utf8) 0;
+        }
+        self.respBodyLen = 0;
+
+        if (self.host.len == 0 || bodyCap == 0 || bodyOut.len < bodyCap) {
+            return false;
+        }
+        bool isHttps = (strcasecmp(self.scheme, "https") == 0);
+        bool isHttp = (strcasecmp(self.scheme, "http") == 0);
+        if (!isHttp && !isHttps) {
+            return false;
+        }
+        if (Http.hasCRLF(self.method) || Http.hasCRLF(self.path) || Http.hasCRLF(self.host)) {
+            return false;
+        }
+        for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS; i++) {
+            if (Http.hasCRLF(self.headerNames[i]) || Http.hasCRLF(self.headerValues[i])) {
+                return false;
+            }
+        }
+
+        i32 targetPort = (self.port > 0) ? self.port : Url.defaultPort(self.scheme);
+        u32 budget = (self.timeoutMs > 0) ? self.timeoutMs : Http.RECV_TIMEOUT_DEFAULT_MS;
+
+        i32 fd = -1;
+        Tls tls = Tls();
+        bool connOk = false;
+        if (isHttps) {
+            Tls.setBudget(tls, budget);
+            if (Tls.connect(tls, self.host, targetPort)) {
+                Tls.setBudget(tls, budget);
+                connOk = true;
+            }
+        } else {
+            fd = net_posix_tcp_connect(self.host, targetPort, budget);
+            if (fd >= 0) {
+                connOk = true;
+            }
+        }
+
+        if (connOk) {
+            u8[] head = u8[Http.HEADER_BLOCK_CAP];
+            i64 h = 0;
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.method);
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, " ");
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.path);
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, " HTTP/1.1\r\nHost: ");
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.host);
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\nConnection: close\r\nContent-Length: ");
+            h = Http.putUint(head, Http.HEADER_BLOCK_CAP, h, self.reqBodyLen);
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
+            for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS; i++) {
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.headerNames[i]);
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, ": ");
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.headerValues[i]);
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
+            }
+            h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
+
+            bool sendOk = (h > 0) && Http.transportSend(isHttps, fd, tls, head, (bytes) h);
+            deconstruct(head);
+
+            if (sendOk && self.reqBodyLen > 0) {
+                if (isHttps) {
+                    u8[] bslice = u8[self.reqBodyLen];
+                    for (bytes i = 0; i < self.reqBodyLen; i++) {
+                        bslice[i] = (u8) self.reqBody[i];
+                    }
+                    sendOk = Tls.send(tls, bslice, 0, self.reqBodyLen);
+                    deconstruct(bslice);
+                } else {
+                    sendOk = net_posix_send_str_all(fd, self.reqBody, self.reqBodyLen);
+                }
+            }
+
+            u8[] line = u8[2048];
+            bytes[] lineLen = bytes[1];
+            lineLen[0] = 0;
+            bool recvOk = sendOk && Http.readLine(isHttps, fd, tls, line, 2048, lineLen);
+            if (recvOk && !Http.lineStartsWithCI(line, lineLen[0], "HTTP/")) {
+                recvOk = false;
+            }
+            if (recvOk && lineLen[0] > 9) {
+                self.status = (i32) Http.parseDecAt(line, lineLen[0], 9);
+            }
+
+            bool chunked = false;
+            while (recvOk && Http.readLine(isHttps, fd, tls, line, 2048, lineLen) && lineLen[0] > 0) {
+                bytes ll = lineLen[0];
+                if (Http.lineStartsWithCI(line, ll, "Content-Type:")) {
+                    bytes voff = 13;
+                    while (voff < ll && line[voff] == (u8) ' ') {
+                        voff = voff + 1;
+                    }
+                    bytes copyLen = ll - voff;
+                    if (copyLen >= self.contentType.len) {
+                        copyLen = self.contentType.len - 1;
+                    }
+                    for (bytes i = 0; i < copyLen; i++) {
+                        self.contentType[i] = (utf8) line[voff + i];
+                    }
+                    self.contentType[copyLen] = (utf8) 0;
+                } else if (Http.lineStartsWithCI(line, ll, "Transfer-Encoding:")) {
+                    if (Http.lineContainsCI(line, ll, "chunked")) {
+                        chunked = true;
+                    }
+                }
+            }
+
+            bytes total = 0;
+            if (recvOk) {
+                if (chunked) {
+                    u8[] crlf = u8[2];
+                    while (true) {
+                        if (!Http.readLine(isHttps, fd, tls, line, 2048, lineLen)) {
+                            recvOk = false;
+                            break;
+                        }
+                        bytes chunkLen = Http.parseHex(line, lineLen[0]);
+                        if (chunkLen == 0) {
+                            break;
+                        }
+                        if (total + chunkLen > bodyCap) {
+                            recvOk = false;
+                            break;
+                        }
+                        bytes got = 0;
+                        while (got < chunkLen) {
+                            i64 step = Http.transportRecv(isHttps, fd, tls, bodyOut, total + got, chunkLen - got);
+                            if (step <= 0) {
+                                recvOk = false;
+                                break;
+                            }
+                            got = got + (bytes) step;
+                        }
+                        if (!recvOk) {
+                            break;
+                        }
+                        total = total + got;
+                        i64 c1 = Http.transportRecv(isHttps, fd, tls, crlf, 0, 2);
+                        if (c1 == 1) {
+                            i64 c2 = Http.transportRecv(isHttps, fd, tls, crlf, 1, 1);
+                            if (c2 != 1) {
+                                recvOk = false;
+                                break;
+                            }
+                        } else if (c1 != 2) {
+                            recvOk = false;
+                            break;
+                        }
+                    }
+                    deconstruct(crlf);
+                } else {
+                    while (total < bodyCap) {
+                        i64 r = Http.transportRecv(isHttps, fd, tls, bodyOut, total, bodyCap - total);
+                        if (r <= 0) {
+                            break;
+                        }
+                        total = total + (bytes) r;
+                    }
+                }
+            }
+
+            deconstruct(line);
+            deconstruct(lineLen);
+            if (isHttps) {
+                Tls.close(tls);
+            } else {
+                net_posix_close(fd);
+            }
+
+            self.respBodyLen = total;
+            if (total < bodyCap) {
+                bodyOut[total] = (u8) 0;
+            }
+            self.ok = recvOk;
+        }
+        deconstruct(tls);
+        return self.ok;
+    }
+
+    /**
+     * Writes a complete HTTP/1.1 response on clientFd.
+     *
+     * Binds directly to host native `net_posix_send_all`. Allocates temporary or backing
+     * storage in the active arena; not `#hotcode`-safe.
+     *
+     * @param clientFd    connected client socket descriptor
+     * @param status      HTTP status code
+     * @param contentType MIME type string
+     * @param body        response body string
+     * @param bodyLen     response body byte length
+     */
+    fn respond(i32 clientFd, i32 status, string contentType, string body, bytes bodyLen) {
+        string reason = "Unknown";
+        if (status == 200) {
+            reason = "OK";
+        } else if (status == 201) {
+            reason = "Created";
+        } else if (status == 400) {
+            reason = "Bad Request";
+        } else if (status == 404) {
+            reason = "Not Found";
+        } else if (status == 405) {
+            reason = "Method Not Allowed";
+        } else if (status == 500) {
+            reason = "Internal Server Error";
+        }
+        string ct = (contentType != null) ? contentType : "text/plain";
+        u8[] head = u8[1024];
+        i64 h = 0;
+        h = Http.putStr(head, 1024, h, "HTTP/1.1 ");
+        h = Http.putUint(head, 1024, h, (bytes) ((status > 0) ? status : 0));
+        h = Http.putStr(head, 1024, h, " ");
+        h = Http.putStr(head, 1024, h, reason);
+        h = Http.putStr(head, 1024, h, "\r\nContent-Type: ");
+        h = Http.putStr(head, 1024, h, ct);
+        h = Http.putStr(head, 1024, h, "\r\nContent-Length: ");
+        h = Http.putUint(head, 1024, h, bodyLen);
+        h = Http.putStr(head, 1024, h, "\r\nConnection: close\r\n\r\n");
+
+        bool sentHead = (h > 0) && net_posix_send_all(clientFd, head, 0, (bytes) h);
+        deconstruct(head);
+        if (sentHead && body != null && bodyLen > 0) {
+            net_posix_send_str_all(clientFd, body, bodyLen);
+        }
+    }
+
+    /**
+     * Binds and listens on loopback IPv4 at port (0 for ephemeral).
+     *
+     * Binds directly to host native `net_posix_tcp_listen`. Allocates temporary or
+     * backing storage in the active arena; not `#hotcode`-safe. Returns `false` without
+     * crashing when preconditions or bounds are not met.
+     *
+     * @param self Http instance
+     * @param port port to bind (0 for ephemeral)
+     * @return true if listening succeeded
+     */
+    bool listen(self, i32 port) {
+        Http.stopServer(self);
+        i32[] portOut = i32[1];
+        portOut[0] = 0;
+        i32 lfd = net_posix_tcp_listen(port, portOut);
+        i32 bp = portOut[0];
+        deconstruct(portOut);
+        if (lfd < 0) {
+            return false;
+        }
+        self.listenFd = lfd;
+        self.boundPort = bp;
+        return true;
+    }
+
+    /**
+     * Accepts one client connection within timeoutMs and parses its HTTP request.
+     *
+     * Binds directly to host native `net_posix_tcp_accept`. Allocates temporary or
+     * backing storage in the active arena; not `#hotcode`-safe. Returns `-1` on invalid
+     * index, miss, or error instead of crashing.
+     *
+     * @param self      Http instance
+     * @param timeoutMs accept poll timeout in milliseconds
+     * @return connected clientFd (>= 0) for Http.respond + net_posix_close, or -1 on timeout/error
+     */
+    i32 acceptOne(self, u32 timeoutMs) {
+        if (self.listenFd < 0) {
+            return -1;
+        }
+        i32 clientFd = net_posix_tcp_accept(self.listenFd, timeoutMs);
+        if (clientFd < 0) {
+            return -1;
+        }
+        net_posix_set_timeout(clientFd, Http.RECV_TIMEOUT_DEFAULT_MS);
+        self.exMethod[0] = (utf8) 0;
+        self.exPath[0] = (utf8) 0;
+        self.exBodyLen = 0;
+
+        u8[] line = u8[2048];
+        bytes[] lineLen = bytes[1];
+        lineLen[0] = 0;
+        Tls dummyTls = Tls();
+        bool haveHead = false;
+        bytes contentLen = 0;
+
+        while (Http.readLine(false, clientFd, dummyTls, line, 2048, lineLen)) {
+            bytes ll = lineLen[0];
+            if (ll == 0) {
+                break;
+            }
+            if (!haveHead) {
+                bytes sp1 = 0;
+                while (sp1 < ll && line[sp1] != (u8) ' ') {
+                    if (sp1 + 1 < self.exMethod.len) {
+                        self.exMethod[sp1] = (utf8) line[sp1];
+                    }
+                    sp1 = sp1 + 1;
+                }
+                bytes mEnd = (sp1 < self.exMethod.len) ? sp1 : (self.exMethod.len - 1);
+                self.exMethod[mEnd] = (utf8) 0;
+
+                bytes pStart = sp1 + 1;
+                bytes pLen = 0;
+                while (pStart + pLen < ll && line[pStart + pLen] != (u8) ' ') {
+                    if (pLen + 1 < self.exPath.len) {
+                        self.exPath[pLen] = (utf8) line[pStart + pLen];
+                    }
+                    pLen = pLen + 1;
+                }
+                bytes pEnd = (pLen < self.exPath.len) ? pLen : (self.exPath.len - 1);
+                self.exPath[pEnd] = (utf8) 0;
+                haveHead = true;
+                continue;
+            }
+            if (Http.lineStartsWithCI(line, ll, "Content-Length:")) {
+                contentLen = Http.parseDecAt(line, ll, 15);
+            }
+        }
+        deconstruct(line);
+        deconstruct(lineLen);
+        deconstruct(dummyTls);
+
+        if (contentLen > Http.SERVER_BODY_CAP) {
+            Http.respond(clientFd, 400, "text/plain", "body too large", 14);
+            net_posix_close(clientFd);
+            return -1;
+        }
+        bytes total = 0;
+        while (total < contentLen) {
+            bytes want = contentLen - total;
+            i64 r = net_posix_recv(clientFd, self.exBody, total, want);
+            if (r <= 0) {
+                break;
+            }
+            total = total + (bytes) r;
+        }
+        self.exBodyLen = total;
+        return clientFd;
+    }
+
+    /**
+     * Closes the micro-server listening socket idempotently.
+     *
+     * Binds directly to host native `net_posix_close`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     */
+    fn stopServer(self) {
+        if (self.listenFd >= 0) {
+            net_posix_close(self.listenFd);
+            self.listenFd = -1;
+        }
+        self.boundPort = 0;
+    }
+
+    /**
+     * Returns true if the last perform call succeeded at the transport layer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @return transport ok flag
+     */
+    bool isOk(self) {
+        return self.ok;
+    }
+
+    /**
+     * Returns the HTTP status code from the last perform call (-1 if none).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @return HTTP status code
+     */
+    i32 getStatus(self) {
+        return self.status;
+    }
+
+    /**
+     * Returns the byte length of the last received response body.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @return response body length
+     */
+    bytes getBodyLen(self) {
+        return self.respBodyLen;
+    }
+
+    /**
+     * Returns the bound loopback port of the micro-server.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @return bound TCP port
+     */
+    i32 getBoundPort(self) {
+        return self.boundPort;
+    }
+
+    /**
+     * Returns the byte length of the last accepted server request body.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Http instance
+     * @return request body byte length
+     */
+    bytes getExBodyLen(self) {
+        return self.exBodyLen;
+    }
+}

@@ -1,0 +1,283 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+
+/**
+ * Stateless URL formatting, default-port lookup, Base64 encoding, and HTTP auth header helpers.
+ *
+ * Use `Url` to format URLs and `Authorization` headers (`basicAuth`, `bearerAuth`)
+ * into caller-provided `utf8[]` buffers with zero heap/arena allocations.
+ *
+ * Memory & `#hotcode`: stateless utility class; every method writes into caller-owned
+ * output buffers with zero arena allocations (`#hotcode`-safe).
+ *
+ * Example:
+ * ```vex
+ * i32 port = Url.defaultPort("https");
+ * utf8[] out = utf8[128];
+ * i64 n = Url.build("https", "example.com", 443, "/api", out, 128);
+ * deconstruct(out);
+ * ```
+ *
+ * @see core.io.Http
+ * @see core.io.WebSocket
+ */
+class Url {
+    extern "strings.h" {
+        i32 strcasecmp(string a, string b);
+    }
+
+    /**
+     * Returns the default TCP port for a URL scheme (443 for https, 80 otherwise).
+     *
+     * Binds directly to host native `strcasecmp`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param scheme URL scheme string (may be null)
+     * @return default port number
+     */
+    i32 defaultPort(string scheme) {
+        if (scheme != null && strcasecmp(scheme, "https") == 0) {
+            return 443;
+        }
+        return 80;
+    }
+
+    /**
+     * Appends an ASCII string into out at offset, returning new offset or -1 on overflow.
+     *
+     * @param out destination byte slice
+     * @param cap destination capacity including NUL
+     * @param off current write offset
+     * @param s   string to append
+     * @return updated offset, or -1 if out of room
+     */
+    private i64 appendStr(utf8[] out, bytes cap, i64 off, string s) {
+        if (off < 0) {
+            return -1;
+        }
+        bytes slen = s.len;
+        if ((bytes) off + slen >= cap) {
+            return -1;
+        }
+        for (bytes i = 0; i < slen; i++) {
+            out[(bytes) off + i] = s[i];
+        }
+        return off + (i64) slen;
+    }
+
+    /**
+     * Appends a positive integer in decimal into out at offset.
+     *
+     * @param out destination byte slice
+     * @param cap destination capacity including NUL
+     * @param off current write offset
+     * @param val positive integer value
+     * @return updated offset, or -1 if out of room
+     */
+    private i64 appendInt(utf8[] out, bytes cap, i64 off, i32 val) {
+        if (off < 0 || val <= 0) {
+            return -1;
+        }
+        utf8[] digits = utf8[16];
+        bytes dlen = 0;
+        i32 v = val;
+        while (v > 0) {
+            digits[dlen] = (utf8) ('0' + (v % 10));
+            dlen = dlen + 1;
+            v = v / 10;
+        }
+        i64 res = -1;
+        if ((bytes) off + dlen < cap) {
+            for (bytes i = 0; i < dlen; i++) {
+                out[(bytes) off + i] = digits[dlen - 1 - i];
+            }
+            res = off + (i64) dlen;
+        }
+        deconstruct(digits);
+        return res;
+    }
+
+    /**
+     * Builds "scheme://host[:port]/path" into out, NUL-terminated.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
+     * miss, or error instead of crashing.
+     *
+     * @param scheme URL scheme (defaults to "http" if null)
+     * @param host   target host (defaults to "" if null)
+     * @param port   TCP port (omitted when <= 0 or equal to default port)
+     * @param path   request path (defaults to "/" if null; leading slash added if missing)
+     * @param out    caller-owned destination slice
+     * @param cap    destination capacity in bytes
+     * @return bytes written excluding NUL, or -1 if out is too small
+     */
+    i64 build(string scheme, string host, i32 port, string path, utf8[] out, bytes cap) {
+        if (cap == 0 || out.len < cap) {
+            return -1;
+        }
+        string s = (scheme != null) ? scheme : "http";
+        string h = (host != null) ? host : "";
+        string pIn = (path != null) ? path : "/";
+
+        i64 off = 0;
+        off = Url.appendStr(out, cap, off, s);
+        off = Url.appendStr(out, cap, off, "://");
+        off = Url.appendStr(out, cap, off, h);
+        i32 defPort = Url.defaultPort(s);
+        if (port > 0 && port != defPort) {
+            off = Url.appendStr(out, cap, off, ":");
+            off = Url.appendInt(out, cap, off, port);
+        }
+        if (pIn.len == 0 || pIn[0] != '/') {
+            off = Url.appendStr(out, cap, off, "/");
+        }
+        off = Url.appendStr(out, cap, off, pIn);
+        if (off < 0 || (bytes) off >= cap) {
+            return -1;
+        }
+        out[(bytes) off] = (utf8) 0;
+        return off;
+    }
+
+    /**
+     * Encodes len bytes from input as RFC 4648 base64 into out (NUL-terminated).
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param input source byte slice
+     * @param len   number of bytes to encode
+     * @param out   destination UTF-8 slice (needs 4 * ceil(len / 3) + 1 bytes)
+     * @param cap   destination capacity in bytes
+     * @return encoded length excluding NUL, or -1 if out is too small
+     */
+    i64 base64(u8[] input, bytes len, utf8[] out, bytes cap) {
+        bytes needed = 4 * ((len + 2) / 3);
+        if (cap < needed + 1 || out.len < cap || input.len < len) {
+            return -1;
+        }
+        string b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        bytes o = 0;
+        bytes i = 0;
+        while (i + 3 <= len) {
+            u32 v = ((u32) input[i] << 16) | ((u32) input[i + 1] << 8) | (u32) input[i + 2];
+            out[o] = b64[(v >> 18) & 0x3F];
+            out[o + 1] = b64[(v >> 12) & 0x3F];
+            out[o + 2] = b64[(v >> 6) & 0x3F];
+            out[o + 3] = b64[v & 0x3F];
+            o = o + 4;
+            i = i + 3;
+        }
+        bytes rem = len - i;
+        if (rem == 1) {
+            u32 v = (u32) input[i] << 16;
+            out[o] = b64[(v >> 18) & 0x3F];
+            out[o + 1] = b64[(v >> 12) & 0x3F];
+            out[o + 2] = (utf8) '=';
+            out[o + 3] = (utf8) '=';
+            o = o + 4;
+        } else if (rem == 2) {
+            u32 v = ((u32) input[i] << 16) | ((u32) input[i + 1] << 8);
+            out[o] = b64[(v >> 18) & 0x3F];
+            out[o + 1] = b64[(v >> 12) & 0x3F];
+            out[o + 2] = b64[(v >> 6) & 0x3F];
+            out[o + 3] = (utf8) '=';
+            o = o + 4;
+        }
+        out[o] = (utf8) 0;
+        return (i64) o;
+    }
+
+    /**
+     * Formats an HTTP Basic authorization header value "Basic base64(user:pass)".
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `-1` on invalid index, miss, or error instead of crashing.
+     *
+     * @param user username string (may be null)
+     * @param pass password string (may be null)
+     * @param out  destination UTF-8 slice
+     * @param cap  destination capacity in bytes
+     * @return written length excluding NUL, or -1 if out or scratch is too small
+     */
+    i64 basicAuth(string user, string pass, utf8[] out, bytes cap) {
+        if (cap == 0 || out.len < cap) {
+            return -1;
+        }
+        string u = (user != null) ? user : "";
+        string p = (pass != null) ? pass : "";
+        bytes credLen = u.len + 1 + p.len;
+        if (credLen >= 512) {
+            return -1;
+        }
+        u8[] creds = u8[credLen];
+        for (bytes i = 0; i < u.len; i++) {
+            creds[i] = (u8) u[i];
+        }
+        creds[u.len] = (u8) ':';
+        for (bytes i = 0; i < p.len; i++) {
+            creds[u.len + 1 + i] = (u8) p[i];
+        }
+        utf8[] encoded = utf8[768];
+        i64 encLen = Url.base64(creds, credLen, encoded, 768);
+        deconstruct(creds);
+        i64 res = -1;
+        if (encLen >= 0) {
+            i64 off = Url.appendStr(out, cap, 0, "Basic ");
+            if (off >= 0 && (bytes) off + (bytes) encLen < cap) {
+                for (bytes i = 0; i < (bytes) encLen; i++) {
+                    out[(bytes) off + i] = encoded[i];
+                }
+                off = off + encLen;
+                out[(bytes) off] = (utf8) 0;
+                res = off;
+            }
+        }
+        deconstruct(encoded);
+        return res;
+    }
+
+    /**
+     * Formats an HTTP Bearer authorization header value "Bearer token".
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
+     * miss, or error instead of crashing.
+     *
+     * @param token bearer token string (may be null)
+     * @param out   destination UTF-8 slice
+     * @param cap   destination capacity in bytes
+     * @return written length excluding NUL, or -1 if out is too small
+     */
+    i64 bearerAuth(string token, utf8[] out, bytes cap) {
+        if (cap == 0 || out.len < cap) {
+            return -1;
+        }
+        string t = (token != null) ? token : "";
+        i64 off = 0;
+        off = Url.appendStr(out, cap, off, "Bearer ");
+        off = Url.appendStr(out, cap, off, t);
+        if (off < 0 || (bytes) off >= cap) {
+            return -1;
+        }
+        out[(bytes) off] = (utf8) 0;
+        return off;
+    }
+}

@@ -1,15 +1,53 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Growable FIFO ring queue backed by an arena-allocated slice.
+ * Growable circular FIFO queue with O(1) amortized enqueue and O(1) dequeue.
  *
- * @field buf   backing circular slice
- * @field head  index of the oldest element
- * @field tail  index one past the newest element
+ * Use `Queue<T>` for unbounded first-in, first-out work queues. Use `core.re.Ring<T>`
+ * when you need a fixed-capacity, non-allocating bounded queue, or `core.re.Deque<T>`
+ * when you also need front insertion or back removal.
+ *
+ * Memory & `#hotcode`: `construct` and `enqueue` (when `count == cap`) allocate a
+ * doubled arena slice. `dequeue`, `peek`, `len`, `isEmpty`, and `clear` never allocate
+ * (`#hotcode`-safe). Call `deconstruct(q)` when done.
+ *
+ * Example:
+ * ```vex
+ * Queue<i32> q = Queue(8);
+ * q.enqueue(1);
+ * q.enqueue(2);
+ * i32 first = q.dequeue();
+ * deconstruct(q);
+ * ```
+ *
+ * @field buf   backing circular arena slice
+ * @field head  0-based index of the next element to dequeue
+ * @field tail  0-based index where the next element will be written
  * @field count number of active elements
  * @field cap   allocated capacity in elements
+ * @see core.re.Deque
+ * @see core.re.Ring
+ * @see core.re.Stack
  */
 class Queue {
     struct<T> {
@@ -21,9 +59,11 @@ class Queue {
     }
 
     /**
-     * Constructs an empty Queue with the specified initial capacity.
+     * Constructs an empty Queue with `initialCap` slots (0 defaults to 16).
      *
-     * @param initialCap initial element capacity (defaults to 16 if zero)
+     * Allocates the backing slice in the active arena; not `#hotcode`-safe.
+     *
+     * @param initialCap requested initial capacity (0 defaults to 16)
      */
     construct(bytes initialCap) {
         bytes c = initialCap > 0 ? initialCap : 16;
@@ -35,10 +75,13 @@ class Queue {
     }
 
     /**
-     * Enqueues an element at the back of the queue, growing capacity if full.
+     * Appends `val` to the back of the queue in O(1) amortized time.
+     *
+     * Doubles capacity and linearizes elements when `count == cap`.
      *
      * @param self queue instance
      * @param val  element to enqueue
+     * @see Queue.dequeue
      */
     fn enqueue(self, T val) {
         if (self.count == self.cap) {
@@ -58,10 +101,14 @@ class Queue {
     }
 
     /**
-     * Removes and returns the front element of the queue.
+     * Removes and returns the front element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Queue.dequeue: empty queue")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self queue instance
-     * @return dequeued element
+     * @return removed front element
+     * @see Queue.peek
      */
     T dequeue(self) {
         if (self.count == 0) {
@@ -74,7 +121,10 @@ class Queue {
     }
 
     /**
-     * Returns the front element without removing it.
+     * Returns the front element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Queue.peek: empty queue")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self queue instance
      * @return front element
@@ -87,17 +137,21 @@ class Queue {
     }
 
     /**
-     * Returns the number of active elements in the queue.
+     * Returns the number of elements currently queued.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self queue instance
-     * @return active element count
+     * @return active element count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Returns true when the queue contains zero elements.
+     * Returns true when the queue contains zero elements (`len(self) == 0`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self queue instance
      * @return true if empty
@@ -107,7 +161,9 @@ class Queue {
     }
 
     /**
-     * Resets the queue to empty without releasing capacity.
+     * Resets `head`, `tail`, and `count` to 0 while keeping the allocated buffer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self queue instance
      */

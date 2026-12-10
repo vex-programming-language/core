@@ -1,0 +1,603 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Full-precision IEEE-754 single- (`f32`) and double-precision (`f64`, `*D` suffix) math library.
+ *
+ * Use `StrictMath` when exact libm accuracy is required across trigonometry, inverse
+ * trig, roots, powers, logarithms, rounding, clamping, and interpolation. Use
+ * `core.lang.FastMath` instead when approximate single-precision speed matters more
+ * than IEEE-754 accuracy.
+ *
+ * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
+ * and is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * f64 r = StrictMath.sqrtD(2.0);
+ * f32 a = StrictMath.atan2(1.0, 1.0);
+ * ```
+ *
+ * @see core.lang.FastMath
+ * @see core.lang.Math
+ * @see core.lang.VexMath
+ */
+class StrictMath {
+    #final f64 PI = 3.14159265358979323846;
+    #final f64 HALF_PI = 1.57079632679489661923;
+    #final f64 TWO_PI = 6.28318530717958647692;
+    #final f64 E = 2.71828182845904523536;
+    #final f64 TAU = 6.28318530717958647692;
+    #final f64 DEG_TO_RAD = 0.01745329251994329577;
+    #final f64 RAD_TO_DEG = 57.2957795130823208768;
+
+    extern "math.h" {
+        f32 sinf(...);
+        f32 cosf(...);
+        f32 tanf(...);
+        f32 asinf(...);
+        f32 acosf(...);
+        f32 atanf(...);
+        f32 atan2f(...);
+        f32 sqrtf(...);
+        f32 powf(...);
+        f32 expf(...);
+        f32 logf(...);
+        f32 fabsf(...);
+        f32 floorf(...);
+        f32 ceilf(...);
+        f32 roundf(...);
+        f64 sin(...);
+        f64 cos(...);
+        f64 tan(...);
+        f64 asin(...);
+        f64 acos(...);
+        f64 atan(...);
+        f64 atan2(...);
+        f64 sqrt(...);
+        f64 pow(...);
+        f64 exp(...);
+        f64 log(...);
+        f64 fabs(...);
+        f64 floor(...);
+        f64 ceil(...);
+        f64 round(...);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision sine.
+     *
+     * Binds directly to host native `sinf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return sin(x)
+     */
+    f32 sin(f32 x) {
+        return sinf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision cosine.
+     *
+     * Binds directly to host native `cos`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return cos(x)
+     */
+    f32 cos(f32 x) {
+        return cosf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision tangent.
+     *
+     * Binds directly to host native `tan`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return tan(x)
+     */
+    f32 tan(f32 x) {
+        return tanf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision arc sine.
+     *
+     * Binds directly to host native `asinf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x value in [-1, 1]
+     * @return asin(x) in radians
+     */
+    f32 asin(f32 x) {
+        return asinf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision arc cosine.
+     *
+     * Binds directly to host native `acosf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x value in [-1, 1]
+     * @return acos(x) in radians
+     */
+    f32 acos(f32 x) {
+        return acosf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision arc tangent.
+     *
+     * Binds directly to host native `atanf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return atan(x) in radians
+     */
+    f32 atan(f32 x) {
+        return atanf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision two-argument arc tangent.
+     *
+     * Binds directly to host native `atan2f`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return angle in [-PI, PI]
+     */
+    f32 atan2(f32 y, f32 x) {
+        return atan2f(y, x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision square root.
+     *
+     * Binds directly to host native `sqrt`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x non-negative input
+     * @return sqrt(x)
+     */
+    f32 sqrt(f32 x) {
+        return sqrtf(x);
+    }
+
+    /**
+     * Computes exact single-precision reciprocal square root. Returns 0.0 for
+     * non-positive inputs.
+     *
+     * Binds directly to host native `sqrtf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return 1 / sqrt(x), or 0.0 if x <= 0
+     */
+    f32 invSqrt(f32 x) {
+        if (x <= 0.0) {
+            return 0.0;
+        }
+        return 1.0 / sqrtf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision exponentiation.
+     *
+     * Binds directly to host native `pow`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return base raised to exp
+     */
+    f32 pow(f32 base, f32 exp) {
+        return powf(base, exp);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision natural exponential e^x.
+     *
+     * Binds directly to host native `expf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x exponent
+     * @return e^x
+     */
+    f32 exp(f32 x) {
+        return expf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision natural logarithm.
+     *
+     * Binds directly to host native `logf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x positive input
+     * @return ln(x)
+     */
+    f32 log(f32 x) {
+        return logf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision absolute value.
+     *
+     * Binds directly to host native `fabsf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return |x|
+     */
+    f32 abs(f32 x) {
+        return fabsf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision floor.
+     *
+     * Binds directly to host native `floor`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return largest integer <= x as f32
+     */
+    f32 floor(f32 x) {
+        return floorf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision ceiling.
+     *
+     * Binds directly to host native `ceil`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return smallest integer >= x as f32
+     */
+    f32 ceil(f32 x) {
+        return ceilf(x);
+    }
+
+    /**
+     * Computes IEEE 754 single-precision round to nearest integer.
+     *
+     * Binds directly to host native `roundf`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return rounded f32
+     */
+    f32 round(f32 x) {
+        return roundf(x);
+    }
+
+    /**
+     * Clamps a single-precision float into [min, max].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return clamped value
+     */
+    f32 clamp(f32 val, f32 min, f32 max) {
+        if (val < min) {
+            return min;
+        }
+        if (val > max) {
+            return max;
+        }
+        return val;
+    }
+
+    /**
+     * Linearly interpolates between two single-precision floats.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    f32 lerp(f32 a, f32 b, f32 t) {
+        return a + (t * (b - a));
+    }
+
+    /**
+     * Converts degrees to radians in single precision.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    f32 toRadians(f32 deg) {
+        return deg * (f32) DEG_TO_RAD;
+    }
+
+    /**
+     * Converts radians to degrees in single precision.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    f32 toDegrees(f32 rad) {
+        return rad * (f32) RAD_TO_DEG;
+    }
+
+    /**
+     * Computes IEEE 754 double-precision sine.
+     *
+     * Binds directly to host native `sin`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return sin(x)
+     */
+    f64 sinD(f64 x) {
+        return sin(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision cosine.
+     *
+     * Binds directly to host native `cos`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return cos(x)
+     */
+    f64 cosD(f64 x) {
+        return cos(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision tangent.
+     *
+     * Binds directly to host native `tan`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return tan(x)
+     */
+    f64 tanD(f64 x) {
+        return tan(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision arc sine.
+     *
+     * Binds directly to host native `asin`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x value in [-1, 1]
+     * @return asin(x) in radians
+     */
+    f64 asinD(f64 x) {
+        return asin(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision arc cosine.
+     *
+     * Binds directly to host native `acos`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x value in [-1, 1]
+     * @return acos(x) in radians
+     */
+    f64 acosD(f64 x) {
+        return acos(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision arc tangent.
+     *
+     * Binds directly to host native `atan`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return atan(x) in radians
+     */
+    f64 atanD(f64 x) {
+        return atan(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision two-argument arc tangent.
+     *
+     * Binds directly to host native `atan2`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return angle in [-PI, PI]
+     */
+    f64 atan2D(f64 y, f64 x) {
+        return atan2(y, x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision square root.
+     *
+     * Binds directly to host native `sqrt`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x non-negative input
+     * @return sqrt(x)
+     */
+    f64 sqrtD(f64 x) {
+        return sqrt(x);
+    }
+
+    /**
+     * Computes exact double-precision reciprocal square root. Returns 0.0 for
+     * non-positive inputs.
+     *
+     * Binds directly to host native `sqrt`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return 1 / sqrt(x), or 0.0 if x <= 0
+     */
+    f64 invSqrtD(f64 x) {
+        if (x <= 0.0) {
+            return 0.0;
+        }
+        return 1.0 / sqrt(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision exponentiation.
+     *
+     * Binds directly to host native `pow`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return base raised to exp
+     */
+    f64 powD(f64 base, f64 exp) {
+        return pow(base, exp);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision natural exponential e^x.
+     *
+     * Binds directly to host native `exp`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x exponent
+     * @return e^x
+     */
+    f64 expD(f64 x) {
+        return exp(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision natural logarithm.
+     *
+     * Binds directly to host native `log`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x positive input
+     * @return ln(x)
+     */
+    f64 logD(f64 x) {
+        return log(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision absolute value.
+     *
+     * Binds directly to host native `fabs`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return |x|
+     */
+    f64 absD(f64 x) {
+        return fabs(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision floor.
+     *
+     * Binds directly to host native `floor`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return largest integer <= x as f64
+     */
+    f64 floorD(f64 x) {
+        return floor(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision ceiling.
+     *
+     * Binds directly to host native `ceil`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return smallest integer >= x as f64
+     */
+    f64 ceilD(f64 x) {
+        return ceil(x);
+    }
+
+    /**
+     * Computes IEEE 754 double-precision round to nearest integer.
+     *
+     * Binds directly to host native `round`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return rounded f64
+     */
+    f64 roundD(f64 x) {
+        return round(x);
+    }
+
+    /**
+     * Clamps a double-precision float into [min, max].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return clamped value
+     */
+    f64 clampD(f64 val, f64 min, f64 max) {
+        if (val < min) {
+            return min;
+        }
+        if (val > max) {
+            return max;
+        }
+        return val;
+    }
+
+    /**
+     * Linearly interpolates between two double-precision floats.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    f64 lerpD(f64 a, f64 b, f64 t) {
+        return a + (t * (b - a));
+    }
+}

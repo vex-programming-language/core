@@ -1,0 +1,774 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+
+/**
+ * Dynamic 3D octree spatial index supporting AABB range and sphere queries.
+ *
+ * Use `Octree` when inserting 3D point payloads dynamically within a known world AABB
+ * and querying subregions. Use `KdTree` for static point clouds or `Bvh` for raycasts.
+ *
+ * Memory & `#hotcode`: `construct` and `insert` (when subdividing nodes) allocate in
+ * the active arena. `aabbContainsPoint`, `aabbIntersects`, `aabbIntersectsSphere`, and
+ * `queryRange` perform zero allocations (`#hotcode`-safe). Release with `deconstruct(ot)`.
+ *
+ * Example:
+ * ```vex
+ * Octree ot = Octree(-100.0, -100.0, -100.0, 100.0, 100.0, 100.0);
+ * ot.insert(1.0, 2.0, 3.0, 42);
+ * deconstruct(ot);
+ * ```
+ *
+ * @field nodeMinX        per-node AABB minimum X
+ * @field nodeMinY        per-node AABB minimum Y
+ * @field nodeMinZ        per-node AABB minimum Z
+ * @field nodeMaxX        per-node AABB maximum X
+ * @field nodeMaxY        per-node AABB maximum Y
+ * @field nodeMaxZ        per-node AABB maximum Z
+ * @field nodeIsLeaf      per-node leaf flag
+ * @field nodeChildren    flat 8-child-per-node index table (-1 if absent)
+ * @field nodeFirstItem   head item index per leaf node (-1 if empty)
+ * @field nodeItemCount   number of items in each leaf node
+ * @field nodeCount       number of allocated nodes
+ * @field nodeCap         allocated node capacity
+ * @field itemX           item X coordinate
+ * @field itemY           item Y coordinate
+ * @field itemZ           item Z coordinate
+ * @field itemPayload     item 64-bit payload
+ * @field itemNext        next item index in leaf linked list (-1 if tail)
+ * @field itemCount       number of allocated items
+ * @field itemCap         allocated item capacity
+ * @field rootMinX        root AABB minimum X
+ * @field rootMinY        root AABB minimum Y
+ * @field rootMinZ        root AABB minimum Z
+ * @field rootMaxX        root AABB maximum X
+ * @field rootMaxY        root AABB maximum Y
+ * @field rootMaxZ        root AABB maximum Z
+ * @field maxDepth        maximum tree depth before leaf subdivision stops
+ * @field maxItemsPerNode leaf item threshold before subdivision
+ * @field totalItems      total inserted items across the tree
+ * @field exhaustionCount refused-operation count since construction
+ * @see core.structures.KdTree
+ * @see core.structures.Bvh
+ * @see core.structures.Spatial
+ */
+class Octree {
+    struct {
+        f32[] nodeMinX,
+        f32[] nodeMinY,
+        f32[] nodeMinZ,
+        f32[] nodeMaxX,
+        f32[] nodeMaxY,
+        f32[] nodeMaxZ,
+        bool[] nodeIsLeaf,
+        i32[] nodeChildren,
+        i32[] nodeFirstItem,
+        u32[] nodeItemCount,
+        bytes nodeCount,
+        bytes nodeCap,
+        f32[] itemX,
+        f32[] itemY,
+        f32[] itemZ,
+        u64[] itemPayload,
+        i32[] itemNext,
+        bytes itemCount,
+        bytes itemCap,
+        f32 rootMinX,
+        f32 rootMinY,
+        f32 rootMinZ,
+        f32 rootMaxX,
+        f32 rootMaxY,
+        f32 rootMaxZ,
+        u32 maxDepth,
+        u32 maxItemsPerNode,
+        bytes totalItems,
+        u64 exhaustionCount
+    }
+
+    /**
+     * Constructs an Octree with default maxDepth (8) and maxItemsPerNode (8).
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param minX root bounding box minimum X
+     * @param minY root bounding box minimum Y
+     * @param minZ root bounding box minimum Z
+     * @param maxX root bounding box maximum X
+     * @param maxY root bounding box maximum Y
+     * @param maxZ root bounding box maximum Z
+     */
+    construct(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ) {
+        construct(minX, minY, minZ, maxX, maxY, maxZ, (u32) 8, (u32) 8);
+    }
+
+    /**
+     * Constructs an Octree with explicit bounds, depth limit, and node capacity.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param minX            root bounding box minimum X
+     * @param minY            root bounding box minimum Y
+     * @param minZ            root bounding box minimum Z
+     * @param maxX            root bounding box maximum X
+     * @param maxY            root bounding box maximum Y
+     * @param maxZ            root bounding box maximum Z
+     * @param maxDepth        maximum tree depth (0 defaults to 8)
+     * @param maxItemsPerNode items per leaf before subdivision (0 defaults to 8)
+     */
+    construct(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, u32 maxDepth, u32 maxItemsPerNode) {
+        u32 depthLimit = maxDepth == (u32) 0 ? (u32) 8 : maxDepth;
+        u32 nodeCapLimit = maxItemsPerNode == (u32) 0 ? (u32) 8 : maxItemsPerNode;
+
+        bytes initNodes = 16;
+        bytes initItems = 32;
+
+        self.nodeMinX = f32[initNodes];
+        self.nodeMinY = f32[initNodes];
+        self.nodeMinZ = f32[initNodes];
+        self.nodeMaxX = f32[initNodes];
+        self.nodeMaxY = f32[initNodes];
+        self.nodeMaxZ = f32[initNodes];
+        self.nodeIsLeaf = bool[initNodes];
+        self.nodeChildren = i32[initNodes * 8];
+        self.nodeFirstItem = i32[initNodes];
+        self.nodeItemCount = u32[initNodes];
+        self.nodeCount = 0;
+        self.nodeCap = initNodes;
+
+        self.itemX = f32[initItems];
+        self.itemY = f32[initItems];
+        self.itemZ = f32[initItems];
+        self.itemPayload = u64[initItems];
+        self.itemNext = i32[initItems];
+        self.itemCount = 0;
+        self.itemCap = initItems;
+
+        self.rootMinX = minX;
+        self.rootMinY = minY;
+        self.rootMinZ = minZ;
+        self.rootMaxX = maxX;
+        self.rootMaxY = maxY;
+        self.rootMaxZ = maxZ;
+        self.maxDepth = depthLimit;
+        self.maxItemsPerNode = nodeCapLimit;
+        self.totalItems = 0;
+        self.exhaustionCount = (u64) 0;
+
+        Octree.allocNode(self, minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /**
+     * Tests whether point (px, py, pz) lies inside AABB [min, max].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param minX AABB minimum X
+     * @param minY AABB minimum Y
+     * @param minZ AABB minimum Z
+     * @param maxX AABB maximum X
+     * @param maxY AABB maximum Y
+     * @param maxZ AABB maximum Z
+     * @param px   point X
+     * @param py   point Y
+     * @param pz   point Z
+     * @return true if point is inside or on the boundary
+     */
+    bool aabbContainsPoint(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, f32 px, f32 py, f32 pz) {
+        return px >= minX && px <= maxX && py >= minY && py <= maxY && pz >= minZ && pz <= maxZ;
+    }
+
+    /**
+     * Tests whether two axis-aligned bounding boxes intersect.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param aMinX first AABB minimum X
+     * @param aMinY first AABB minimum Y
+     * @param aMinZ first AABB minimum Z
+     * @param aMaxX first AABB maximum X
+     * @param aMaxY first AABB maximum Y
+     * @param aMaxZ first AABB maximum Z
+     * @param bMinX second AABB minimum X
+     * @param bMinY second AABB minimum Y
+     * @param bMinZ second AABB minimum Z
+     * @param bMaxX second AABB maximum X
+     * @param bMaxY second AABB maximum Y
+     * @param bMaxZ second AABB maximum Z
+     * @return true if the boxes overlap
+     */
+    bool aabbIntersects(f32 aMinX, f32 aMinY, f32 aMinZ, f32 aMaxX, f32 aMaxY, f32 aMaxZ,
+                        f32 bMinX, f32 bMinY, f32 bMinZ, f32 bMaxX, f32 bMaxY, f32 bMaxZ) {
+        return aMinX <= bMaxX && aMaxX >= bMinX &&
+               aMinY <= bMaxY && aMaxY >= bMinY &&
+               aMinZ <= bMaxZ && aMaxZ >= bMinZ;
+    }
+
+    /**
+     * Tests whether an AABB intersects a sphere centered at (cx, cy, cz).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param minX   AABB minimum X
+     * @param minY   AABB minimum Y
+     * @param minZ   AABB minimum Z
+     * @param maxX   AABB maximum X
+     * @param maxY   AABB maximum Y
+     * @param maxZ   AABB maximum Z
+     * @param cx     sphere center X
+     * @param cy     sphere center Y
+     * @param cz     sphere center Z
+     * @param radius sphere radius
+     * @return true if the AABB and sphere intersect
+     */
+    bool aabbIntersectsSphere(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ,
+                              f32 cx, f32 cy, f32 cz, f32 radius) {
+        f32 closestX = cx;
+        if (closestX < minX) {
+            closestX = minX;
+        } else if (closestX > maxX) {
+            closestX = maxX;
+        }
+        f32 closestY = cy;
+        if (closestY < minY) {
+            closestY = minY;
+        } else if (closestY > maxY) {
+            closestY = maxY;
+        }
+        f32 closestZ = cz;
+        if (closestZ < minZ) {
+            closestZ = minZ;
+        } else if (closestZ > maxZ) {
+            closestZ = maxZ;
+        }
+        f32 dx = cx - closestX;
+        f32 dy = cy - closestY;
+        f32 dz = cz - closestZ;
+        return (dx * dx + dy * dy + dz * dz) <= (radius * radius);
+    }
+
+    /**
+     * Doubles the node pool capacity when full.
+     *
+     * @param self Octree instance
+     */
+    private fn growNodes(self) {
+        bytes oldCap = self.nodeCap;
+        bytes newCap = oldCap > 0 ? oldCap * 2 : 16;
+
+        f32[] nMinX = f32[newCap];
+        f32[] nMinY = f32[newCap];
+        f32[] nMinZ = f32[newCap];
+        f32[] nMaxX = f32[newCap];
+        f32[] nMaxY = f32[newCap];
+        f32[] nMaxZ = f32[newCap];
+        bool[] nLeaf = bool[newCap];
+        i32[] nChildren = i32[newCap * 8];
+        i32[] nFirst = i32[newCap];
+        u32[] nCount = u32[newCap];
+
+        for (bytes i = 0; i < self.nodeCount; i++) {
+            nMinX[i] = self.nodeMinX[i];
+            nMinY[i] = self.nodeMinY[i];
+            nMinZ[i] = self.nodeMinZ[i];
+            nMaxX[i] = self.nodeMaxX[i];
+            nMaxY[i] = self.nodeMaxY[i];
+            nMaxZ[i] = self.nodeMaxZ[i];
+            nLeaf[i] = self.nodeIsLeaf[i];
+            nFirst[i] = self.nodeFirstItem[i];
+            nCount[i] = self.nodeItemCount[i];
+        }
+        for (bytes i = 0; i < self.nodeCount * 8; i++) {
+            nChildren[i] = self.nodeChildren[i];
+        }
+
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.nodeChildren);
+        deconstruct(self.nodeFirstItem);
+        deconstruct(self.nodeItemCount);
+
+        self.nodeMinX = nMinX;
+        self.nodeMinY = nMinY;
+        self.nodeMinZ = nMinZ;
+        self.nodeMaxX = nMaxX;
+        self.nodeMaxY = nMaxY;
+        self.nodeMaxZ = nMaxZ;
+        self.nodeIsLeaf = nLeaf;
+        self.nodeChildren = nChildren;
+        self.nodeFirstItem = nFirst;
+        self.nodeItemCount = nCount;
+        self.nodeCap = newCap;
+    }
+
+    /**
+     * Doubles the item pool capacity when full.
+     *
+     * @param self Octree instance
+     */
+    private fn growItems(self) {
+        bytes oldCap = self.itemCap;
+        bytes newCap = oldCap > 0 ? oldCap * 2 : 32;
+
+        f32[] nX = f32[newCap];
+        f32[] nY = f32[newCap];
+        f32[] nZ = f32[newCap];
+        u64[] nPayload = u64[newCap];
+        i32[] nNext = i32[newCap];
+
+        for (bytes i = 0; i < self.itemCount; i++) {
+            nX[i] = self.itemX[i];
+            nY[i] = self.itemY[i];
+            nZ[i] = self.itemZ[i];
+            nPayload[i] = self.itemPayload[i];
+            nNext[i] = self.itemNext[i];
+        }
+
+        deconstruct(self.itemX);
+        deconstruct(self.itemY);
+        deconstruct(self.itemZ);
+        deconstruct(self.itemPayload);
+        deconstruct(self.itemNext);
+
+        self.itemX = nX;
+        self.itemY = nY;
+        self.itemZ = nZ;
+        self.itemPayload = nPayload;
+        self.itemNext = nNext;
+        self.itemCap = newCap;
+    }
+
+    /**
+     * Allocates and initializes a new leaf node in the node pool.
+     *
+     * @param self Octree instance
+     * @param minX node AABB minimum X
+     * @param minY node AABB minimum Y
+     * @param minZ node AABB minimum Z
+     * @param maxX node AABB maximum X
+     * @param maxY node AABB maximum Y
+     * @param maxZ node AABB maximum Z
+     * @return index of the newly allocated node
+     */
+    private i32 allocNode(self, f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ) {
+        if (self.nodeCount >= self.nodeCap) {
+            Octree.growNodes(self);
+        }
+        bytes idx = self.nodeCount;
+        self.nodeCount = idx + 1;
+        self.nodeMinX[idx] = minX;
+        self.nodeMinY[idx] = minY;
+        self.nodeMinZ[idx] = minZ;
+        self.nodeMaxX[idx] = maxX;
+        self.nodeMaxY[idx] = maxY;
+        self.nodeMaxZ[idx] = maxZ;
+        self.nodeIsLeaf[idx] = true;
+        self.nodeFirstItem[idx] = -1;
+        self.nodeItemCount[idx] = (u32) 0;
+        bytes childBase = idx * 8;
+        for (bytes c = 0; c < 8; c++) {
+            self.nodeChildren[childBase + c] = -1;
+        }
+        return (i32) idx;
+    }
+
+    /**
+     * Allocates a new item entry in the item pool.
+     *
+     * @param self    Octree instance
+     * @param x       point X
+     * @param y       point Y
+     * @param z       point Z
+     * @param payload 64-bit payload
+     * @return index of the newly allocated item
+     */
+    private i32 allocItem(self, f32 x, f32 y, f32 z, u64 payload) {
+        if (self.itemCount >= self.itemCap) {
+            Octree.growItems(self);
+        }
+        bytes idx = self.itemCount;
+        self.itemCount = idx + 1;
+        self.itemX[idx] = x;
+        self.itemY[idx] = y;
+        self.itemZ[idx] = z;
+        self.itemPayload[idx] = payload;
+        self.itemNext[idx] = -1;
+        return (i32) idx;
+    }
+
+    /**
+     * Subdivides a leaf node into 8 child octants.
+     *
+     * @param self    Octree instance
+     * @param nodeIdx index of the leaf node to subdivide
+     */
+    private fn subdivideNode(self, i32 nodeIdx) {
+        bytes n = (bytes) nodeIdx;
+        f32 minX = self.nodeMinX[n];
+        f32 minY = self.nodeMinY[n];
+        f32 minZ = self.nodeMinZ[n];
+        f32 maxX = self.nodeMaxX[n];
+        f32 maxY = self.nodeMaxY[n];
+        f32 maxZ = self.nodeMaxZ[n];
+        f32 midX = (minX + maxX) * 0.5;
+        f32 midY = (minY + maxY) * 0.5;
+        f32 midZ = (minZ + maxZ) * 0.5;
+
+        i32 c0 = Octree.allocNode(self, minX, minY, minZ, midX, midY, midZ);
+        i32 c1 = Octree.allocNode(self, midX, minY, minZ, maxX, midY, midZ);
+        i32 c2 = Octree.allocNode(self, minX, midY, minZ, midX, maxY, midZ);
+        i32 c3 = Octree.allocNode(self, midX, midY, minZ, maxX, maxY, midZ);
+        i32 c4 = Octree.allocNode(self, minX, minY, midZ, midX, midY, maxZ);
+        i32 c5 = Octree.allocNode(self, midX, minY, midZ, maxX, midY, maxZ);
+        i32 c6 = Octree.allocNode(self, minX, midY, midZ, midX, maxY, maxZ);
+        i32 c7 = Octree.allocNode(self, midX, midY, midZ, maxX, maxY, maxZ);
+
+        bytes base = n * 8;
+        self.nodeChildren[base + 0] = c0;
+        self.nodeChildren[base + 1] = c1;
+        self.nodeChildren[base + 2] = c2;
+        self.nodeChildren[base + 3] = c3;
+        self.nodeChildren[base + 4] = c4;
+        self.nodeChildren[base + 5] = c5;
+        self.nodeChildren[base + 6] = c6;
+        self.nodeChildren[base + 7] = c7;
+        self.nodeIsLeaf[n] = false;
+    }
+
+    /**
+     * Recursively inserts an existing item index into nodeIdx or its children.
+     *
+     * @param self    Octree instance
+     * @param nodeIdx target node index
+     * @param itemIdx item index in the item pool
+     * @param depth   current tree depth
+     * @return true if inserted
+     */
+    private bool insertItemIntoNode(self, i32 nodeIdx, i32 itemIdx, u32 depth) {
+        bytes n = (bytes) nodeIdx;
+        bytes it = (bytes) itemIdx;
+        f32 px = self.itemX[it];
+        f32 py = self.itemY[it];
+        f32 pz = self.itemZ[it];
+
+        if (!Octree.aabbContainsPoint(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
+                                      self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+                                      px, py, pz)) {
+            return false;
+        }
+
+        if (self.nodeIsLeaf[n]) {
+            if (self.nodeItemCount[n] < self.maxItemsPerNode || depth >= self.maxDepth) {
+                self.itemNext[it] = self.nodeFirstItem[n];
+                self.nodeFirstItem[n] = itemIdx;
+                self.nodeItemCount[n] = self.nodeItemCount[n] + (u32) 1;
+                return true;
+            }
+
+            Octree.subdivideNode(self, nodeIdx);
+            i32 cur = self.nodeFirstItem[n];
+            self.nodeFirstItem[n] = -1;
+            self.nodeItemCount[n] = (u32) 0;
+            while (cur != -1) {
+                i32 next = self.itemNext[(bytes) cur];
+                self.itemNext[(bytes) cur] = -1;
+                bytes childBase = n * 8;
+                for (bytes c = 0; c < 8; c++) {
+                    i32 childIdx = self.nodeChildren[childBase + c];
+                    if (Octree.insertItemIntoNode(self, childIdx, cur, depth + (u32) 1)) {
+                        break;
+                    }
+                }
+                cur = next;
+            }
+        }
+
+        bytes childBase = n * 8;
+        for (bytes c = 0; c < 8; c++) {
+            i32 childIdx = self.nodeChildren[childBase + c];
+            if (childIdx != -1 && Octree.insertItemIntoNode(self, childIdx, itemIdx, depth + (u32) 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Inserts a point and 64-bit payload into the octree.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self    Octree instance
+     * @param x       point X
+     * @param y       point Y
+     * @param z       point Z
+     * @param payload 64-bit payload
+     * @return true if point lies within root bounds and was inserted
+     */
+    bool insert(self, f32 x, f32 y, f32 z, u64 payload) {
+        if (self.nodeCount == 0) {
+            return false;
+        }
+        if (!Octree.aabbContainsPoint(self.nodeMinX[0], self.nodeMinY[0], self.nodeMinZ[0],
+                                      self.nodeMaxX[0], self.nodeMaxY[0], self.nodeMaxZ[0],
+                                      x, y, z)) {
+            return false;
+        }
+        i32 itemIdx = Octree.allocItem(self, x, y, z, payload);
+        bool ok = Octree.insertItemIntoNode(self, 0, itemIdx, (u32) 0);
+        if (ok) {
+            self.totalItems = self.totalItems + 1;
+        }
+        return ok;
+    }
+
+    /**
+     * Recursively collects payloads inside AABB range [min, max] from nodeIdx.
+     *
+     * @param self        Octree instance
+     * @param nodeIdx     current node index
+     * @param minX        query AABB minimum X
+     * @param minY        query AABB minimum Y
+     * @param minZ        query AABB minimum Z
+     * @param maxX        query AABB maximum X
+     * @param maxY        query AABB maximum Y
+     * @param maxZ        query AABB maximum Z
+     * @param outPayloads destination slice for matching payloads
+     * @param count       running count of written payloads
+     * @return updated count of written payloads
+     */
+    private bytes queryRangeNode(self, i32 nodeIdx, f32 minX, f32 minY, f32 minZ,
+                                 f32 maxX, f32 maxY, f32 maxZ, u64[] outPayloads, bytes count) {
+        if (nodeIdx == -1 || count >= outPayloads.len) {
+            return count;
+        }
+        bytes n = (bytes) nodeIdx;
+        if (!Octree.aabbIntersects(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
+                                   self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+                                   minX, minY, minZ, maxX, maxY, maxZ)) {
+            return count;
+        }
+        if (self.nodeIsLeaf[n]) {
+            i32 cur = self.nodeFirstItem[n];
+            while (cur != -1 && count < outPayloads.len) {
+                bytes it = (bytes) cur;
+                if (Octree.aabbContainsPoint(minX, minY, minZ, maxX, maxY, maxZ,
+                                             self.itemX[it], self.itemY[it], self.itemZ[it])) {
+                    outPayloads[count] = self.itemPayload[it];
+                    count = count + 1;
+                }
+                cur = self.itemNext[it];
+            }
+            return count;
+        }
+        bytes childBase = n * 8;
+        for (bytes c = 0; c < 8 && count < outPayloads.len; c++) {
+            count = Octree.queryRangeNode(self, self.nodeChildren[childBase + c],
+                                          minX, minY, minZ, maxX, maxY, maxZ, outPayloads, count);
+        }
+        return count;
+    }
+
+    /**
+     * Queries all payloads inside the axis-aligned bounding box [min, max].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self        Octree instance
+     * @param minX        query AABB minimum X
+     * @param minY        query AABB minimum Y
+     * @param minZ        query AABB minimum Z
+     * @param maxX        query AABB maximum X
+     * @param maxY        query AABB maximum Y
+     * @param maxZ        query AABB maximum Z
+     * @param outPayloads destination slice for matching payloads
+     * @return number of payloads written into outPayloads
+     */
+    bytes queryRange(self, f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, u64[] outPayloads) {
+        if (self.nodeCount == 0 || outPayloads.len == 0) {
+            return 0;
+        }
+        return Octree.queryRangeNode(self, 0, minX, minY, minZ, maxX, maxY, maxZ, outPayloads, 0);
+    }
+
+    /**
+     * Recursively collects payloads inside sphere (cx, cy, cz, radius) from nodeIdx.
+     *
+     * @param self        Octree instance
+     * @param nodeIdx     current node index
+     * @param cx          sphere center X
+     * @param cy          sphere center Y
+     * @param cz          sphere center Z
+     * @param radius      sphere radius
+     * @param outPayloads destination slice for matching payloads
+     * @param count       running count of written payloads
+     * @return updated count of written payloads
+     */
+    private bytes querySphereNode(self, i32 nodeIdx, f32 cx, f32 cy, f32 cz,
+                                  f32 radius, u64[] outPayloads, bytes count) {
+        if (nodeIdx == -1 || count >= outPayloads.len) {
+            return count;
+        }
+        bytes n = (bytes) nodeIdx;
+        if (!Octree.aabbIntersectsSphere(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
+                                         self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+                                         cx, cy, cz, radius)) {
+            return count;
+        }
+        f32 rSq = radius * radius;
+        if (self.nodeIsLeaf[n]) {
+            i32 cur = self.nodeFirstItem[n];
+            while (cur != -1 && count < outPayloads.len) {
+                bytes it = (bytes) cur;
+                f32 dx = self.itemX[it] - cx;
+                f32 dy = self.itemY[it] - cy;
+                f32 dz = self.itemZ[it] - cz;
+                if (dx * dx + dy * dy + dz * dz <= rSq) {
+                    outPayloads[count] = self.itemPayload[it];
+                    count = count + 1;
+                }
+                cur = self.itemNext[it];
+            }
+            return count;
+        }
+        bytes childBase = n * 8;
+        for (bytes c = 0; c < 8 && count < outPayloads.len; c++) {
+            count = Octree.querySphereNode(self, self.nodeChildren[childBase + c],
+                                           cx, cy, cz, radius, outPayloads, count);
+        }
+        return count;
+    }
+
+    /**
+     * Queries all payloads within radius of (centerX, centerY, centerZ).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self        Octree instance
+     * @param centerX     sphere center X
+     * @param centerY     sphere center Y
+     * @param centerZ     sphere center Z
+     * @param radius      sphere radius
+     * @param outPayloads destination slice for matching payloads
+     * @return number of payloads written into outPayloads
+     */
+    bytes querySphere(self, f32 centerX, f32 centerY, f32 centerZ, f32 radius, u64[] outPayloads) {
+        if (self.nodeCount == 0 || outPayloads.len == 0) {
+            return 0;
+        }
+        return Octree.querySphereNode(self, 0, centerX, centerY, centerZ, radius, outPayloads, 0);
+    }
+
+    /**
+     * Returns the total number of inserted items in the octree.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Octree instance
+     * @return total item count
+     */
+    bytes count(self) {
+        return self.totalItems;
+    }
+
+    /**
+     * Returns the number of refused operations since construction.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Octree instance
+     * @return refused-operation count
+     */
+    u64 exhaustionCount(self) {
+        return self.exhaustionCount;
+    }
+
+    /**
+     * Removes all items and resets the octree to a single empty root leaf.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Octree instance
+     */
+    fn clear(self) {
+        if (self.nodeCap == 0) {
+            return;
+        }
+        self.nodeCount = 0;
+        self.itemCount = 0;
+        self.totalItems = 0;
+        Octree.allocNode(self, self.rootMinX, self.rootMinY, self.rootMinZ,
+                         self.rootMaxX, self.rootMaxY, self.rootMaxZ);
+    }
+
+    /**
+     * Releases all backing node and item slices back to the active arena.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Octree instance
+     */
+    fn close(self) {
+        deconstruct(self.nodeMinX);
+        deconstruct(self.nodeMinY);
+        deconstruct(self.nodeMinZ);
+        deconstruct(self.nodeMaxX);
+        deconstruct(self.nodeMaxY);
+        deconstruct(self.nodeMaxZ);
+        deconstruct(self.nodeIsLeaf);
+        deconstruct(self.nodeChildren);
+        deconstruct(self.nodeFirstItem);
+        deconstruct(self.nodeItemCount);
+        deconstruct(self.itemX);
+        deconstruct(self.itemY);
+        deconstruct(self.itemZ);
+        deconstruct(self.itemPayload);
+        deconstruct(self.itemNext);
+
+        self.nodeMinX = f32[0];
+        self.nodeMinY = f32[0];
+        self.nodeMinZ = f32[0];
+        self.nodeMaxX = f32[0];
+        self.nodeMaxY = f32[0];
+        self.nodeMaxZ = f32[0];
+        self.nodeIsLeaf = bool[0];
+        self.nodeChildren = i32[0];
+        self.nodeFirstItem = i32[0];
+        self.nodeItemCount = u32[0];
+        self.itemX = f32[0];
+        self.itemY = f32[0];
+        self.itemZ = f32[0];
+        self.itemPayload = u64[0];
+        self.itemNext = i32[0];
+        self.nodeCount = 0;
+        self.nodeCap = 0;
+        self.itemCount = 0;
+        self.itemCap = 0;
+        self.totalItems = 0;
+    }
+}

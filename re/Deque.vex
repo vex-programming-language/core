@@ -1,15 +1,55 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Circular growable double-ended queue backed by an arena-allocated slice.
+ * Growable circular double-ended queue supporting O(1) amortized push/pop at both ends.
  *
- * @field buf   backing circular slice
- * @field head  index of the front element
- * @field tail  index one past the back element
+ * Use `Deque<T>` when you need FIFO/LIFO or sliding-window access from both ends with
+ * contiguous cache-friendly storage. Use `core.re.Ring<T>` instead for fixed-capacity
+ * non-allocating bounded buffers, or `core.re.Queue<T>` for single-ended FIFO.
+ *
+ * Memory & `#hotcode`: `construct`, `grow`, `pushFront`, and `pushBack` (when full)
+ * allocate a doubled arena slice. `popFront`, `popBack`, `peekFront`, `peekBack`,
+ * `len`, `isEmpty`, and `clear` never allocate and are `#hotcode`-safe. Call
+ * `deconstruct(d)` when done.
+ *
+ * Example:
+ * ```vex
+ * Deque<i32> d = Deque(8);
+ * d.pushBack(1);
+ * d.pushFront(0);
+ * i32 a = d.popFront();
+ * i32 b = d.popBack();
+ * deconstruct(d);
+ * ```
+ *
+ * @field buf   backing circular arena slice
+ * @field head  0-based index of the front element
+ * @field tail  0-based index one past the back element
  * @field count number of active elements
  * @field cap   allocated capacity in elements
+ * @see core.re.Queue
+ * @see core.re.Ring
+ * @see core.re.Stack
  */
 class Deque {
     struct<T> {
@@ -21,9 +61,11 @@ class Deque {
     }
 
     /**
-     * Constructs an empty Deque with the specified initial capacity.
+     * Constructs an empty Deque with `initialCap` slots (defaulting to 16 if 0).
      *
-     * @param initialCap initial element capacity (defaults to 16 if zero)
+     * Allocates the backing circular slice in the active arena; not `#hotcode`-safe.
+     *
+     * @param initialCap requested initial capacity (0 defaults to 16)
      */
     construct(bytes initialCap) {
         bytes c = initialCap > 0 ? initialCap : 16;
@@ -35,7 +77,9 @@ class Deque {
     }
 
     /**
-     * Doubles the backing buffer capacity while preserving logical element order.
+     * Doubles the backing circular buffer and linearizes elements starting at index 0.
+     *
+     * Complexity: O(n) time and space. Allocates a new arena slice; not `#hotcode`-safe.
      *
      * @param self deque instance
      */
@@ -52,10 +96,13 @@ class Deque {
     }
 
     /**
-     * Inserts an element at the front of the deque.
+     * Inserts `val` at the front of the deque in O(1) amortized time.
+     *
+     * Calls `grow(self)` (doubling capacity) when `count == cap`.
      *
      * @param self deque instance
-     * @param val  element to push
+     * @param val  value to prepend
+     * @see Deque.popFront
      */
     fn pushFront(self, T val) {
         if (self.count == self.cap) {
@@ -67,10 +114,13 @@ class Deque {
     }
 
     /**
-     * Appends an element to the back of the deque.
+     * Inserts `val` at the back of the deque in O(1) amortized time.
+     *
+     * Calls `grow(self)` (doubling capacity) when `count == cap`.
      *
      * @param self deque instance
-     * @param val  element to push
+     * @param val  value to append
+     * @see Deque.popBack
      */
     fn pushBack(self, T val) {
         if (self.count == self.cap) {
@@ -82,10 +132,14 @@ class Deque {
     }
 
     /**
-     * Removes and returns the front element of the deque.
+     * Removes and returns the front element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Deque.popFront: empty deque")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      * @return removed front element
+     * @see Deque.peekFront
      */
     T popFront(self) {
         if (self.count == 0) {
@@ -98,10 +152,14 @@ class Deque {
     }
 
     /**
-     * Removes and returns the back element of the deque.
+     * Removes and returns the back element in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Deque.popBack: empty deque")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      * @return removed back element
+     * @see Deque.peekBack
      */
     T popBack(self) {
         if (self.count == 0) {
@@ -114,7 +172,10 @@ class Deque {
     }
 
     /**
-     * Returns the front element without removing it.
+     * Returns the front element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Deque.peekFront: empty deque")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      * @return front element
@@ -127,7 +188,10 @@ class Deque {
     }
 
     /**
-     * Returns the back element without removing it.
+     * Returns the back element without removing it in O(1) time.
+     *
+     * Precondition: `!isEmpty(self)`; otherwise aborts via
+     * `System.crash("Deque.peekBack: empty deque")`. Zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      * @return back element
@@ -141,17 +205,21 @@ class Deque {
     }
 
     /**
-     * Returns the number of active elements in the deque.
+     * Returns the number of elements currently in the deque.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
-     * @return active element count
+     * @return active element count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Returns true when the deque contains zero elements.
+     * Returns true when the deque contains zero elements (`len(self) == 0`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      * @return true if empty
@@ -161,7 +229,9 @@ class Deque {
     }
 
     /**
-     * Resets the deque to empty without releasing capacity.
+     * Resets `head`, `tail`, and `count` to 0 without releasing backing capacity.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self deque instance
      */

@@ -1,0 +1,433 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+/**
+ * Host OS file descriptor wrapper for blocking binary and UTF-8 file I/O.
+ *
+ * `File` cannot be constructed directly -- obtain a handle through `File.open`,
+ * `File.openRead`, `File.create`, `File.openReadWrite`, or `File.openAppend`.
+ * For directory creation, listing, and removal, use `core.io.Directory`.
+ * Platform path separators are exposed as `#final #intrinsic` constants
+ * `File.separator` (`/` on POSIX, `\` on Windows) and `File.pathSeparator`
+ * (`:` on POSIX, `;` on Windows).
+ *
+ * Memory & Lifecycle: `File` holds an OS file descriptor (`fd`; `-1` when closed or
+ * open failed). Always check `File.isOpen(f)` after opening, call `File.close(f)`
+ * to release the OS descriptor, and `deconstruct(f)` to release the handle. All
+ * methods perform synchronous OS syscalls and are not `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * File f = File.create("/tmp/hello.txt");
+ * if (File.isOpen(f)) {
+ *     File.writeString(f, "hello vex");
+ *     File.sync(f);
+ *     File.close(f);
+ * }
+ * deconstruct(f);
+ * ```
+ *
+ * @field fd   OS file descriptor (`>= 0` when open, `-1` when closed or failed)
+ * @field path path string passed when opening the file
+ * @see core.io.Directory
+ * @see core.io.VexHome
+ */
+class File {
+    extern "vex_os_shim.h" {
+        i32 vex_os_file_open(string path, i32 mode);
+        i64 vex_os_file_read(i32 fd, utf8[] buf, bytes maxBytes);
+        i64 vex_os_file_read_u8(i32 fd, u8[] buf, bytes maxBytes);
+        i64 vex_os_file_pread_u8(i32 fd, u8[] buf, bytes maxBytes, i64 offset);
+        i64 vex_os_file_write_str(i32 fd, string data, bytes len);
+        i64 vex_os_file_write_utf8(i32 fd, utf8[] data);
+        i64 vex_os_file_write_u8(i32 fd, u8[] data);
+        i64 vex_os_file_pwrite_u8(i32 fd, u8[] data, i64 offset);
+        u8[] vex_os_file_read_all_u8(string path);
+        bool vex_os_file_write_all_u8(string path, u8[] data);
+        i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence);
+        bool vex_os_file_sync(i32 fd);
+        bool vex_os_file_truncate(i32 fd, i64 size);
+        bool vex_os_file_lock(i32 fd, bool nonBlocking);
+        bool vex_os_file_unlock(i32 fd);
+        u64 vex_os_file_fd_inode(i32 fd);
+        i64 vex_os_file_size(string path);
+        bool vex_os_file_exists(string path);
+        bool vex_os_file_remove(string path);
+        bool vex_os_file_rename(string from, string to);
+        bool vex_os_file_copy(string from, string to);
+        u64 vex_os_file_inode(string path);
+        fn vex_os_file_close(i32 fd);
+    }
+
+    #final #intrinsic utf8[] separator;
+    #final #intrinsic utf8[] pathSeparator;
+
+    class OpenMode {
+        enum readOnly;
+        enum writeTruncate;
+        enum readWrite;
+        enum append;
+    }
+
+    struct {
+        i32 fd,
+        string path
+    }
+
+    /**
+     * Private constructor backing `File.open`, `File.create`, and mode helpers.
+     *
+     * @param fd   open OS file descriptor (or `-1` on failure)
+     * @param path filesystem path associated with this handle
+     */
+    private construct(i32 fd, string path) {
+        self.fd = fd;
+        self.path = path;
+    }
+
+    /**
+     * Opens `path` with the requested `File.OpenMode`.
+     *
+     * Does not crash if the OS refuses to open the file; instead returns a handle
+     * with `fd == -1`. Check `File.isOpen(f)` before reading or writing.
+     *
+     * @param path filesystem path to open
+     * @param mode open mode (`readOnly`, `writeTruncate`, `readWrite`, or `append`)
+     * @return opened `File` handle
+     * @see File.isOpen
+     * @see File.close
+     */
+    File open(string path, OpenMode mode) {
+        i32 m = 0;
+        switch (mode) {
+            case OpenMode.readOnly: { m = 0; }
+            case OpenMode.writeTruncate: { m = 1; }
+            case OpenMode.readWrite: { m = 2; }
+            case OpenMode.append: { m = 3; }
+        }
+        i32 rawFd = vex_os_file_open(path, m);
+        return File(rawFd, path);
+    }
+
+    /**
+     * Opens an existing file at `path` for read-only access.
+     *
+     * @param path filesystem path to open
+     * @return opened `File` handle (`isOpen == false` if absent or unreadable)
+     */
+    File openRead(string path) {
+        return File.open(path, OpenMode.readOnly);
+    }
+
+    /**
+     * Creates or truncates a file at `path` for writing.
+     *
+     * @param path filesystem path to create or truncate
+     * @return opened `File` handle
+     */
+    File create(string path) {
+        return File.open(path, OpenMode.writeTruncate);
+    }
+
+    /**
+     * Opens (or creates if absent) a file at `path` for reading and writing.
+     *
+     * @param path filesystem path to open
+     * @return opened `File` handle
+     */
+    File openReadWrite(string path) {
+        return File.open(path, OpenMode.readWrite);
+    }
+
+    /**
+     * Opens (or creates if absent) a file at `path` in append mode.
+     *
+     * @param path filesystem path to open
+     * @return opened `File` handle
+     */
+    File openAppend(string path) {
+        return File.open(path, OpenMode.append);
+    }
+
+    /**
+     * Returns true when this File holds a valid open OS descriptor (`fd >= 0`).
+     *
+     * O(1) time, zero allocations.
+     *
+     * @param self file instance
+     * @return true if open, false if open failed or `close` was called
+     */
+    bool isOpen(self) {
+        return self.fd >= 0;
+    }
+
+    /**
+     * Returns the path string associated with this file handle.
+     *
+     * @param self file instance
+     * @return file path string
+     */
+    string path(self) {
+        return self.path;
+    }
+
+    /**
+     * Reads up to `maxBytes` bytes from the current file offset into `buf`.
+     *
+     * @param self     open file instance
+     * @param buf      destination `utf8[]` buffer (must have length >= `maxBytes`)
+     * @param maxBytes maximum number of bytes to read
+     * @return bytes read (`>= 0`), 0 on EOF, or negative on error
+     */
+    i64 readInto(self, utf8[] buf, bytes maxBytes) {
+        return vex_os_file_read(self.fd, buf, maxBytes);
+    }
+
+    /**
+     * Reads up to `maxBytes` binary bytes from the current file offset into `buf`.
+     *
+     * @param self     open file instance
+     * @param buf      destination `u8[]` buffer (must have length >= `maxBytes`)
+     * @param maxBytes maximum number of bytes to read
+     * @return bytes read (`>= 0`), 0 on EOF, or negative on error
+     */
+    i64 readBytes(self, u8[] buf, bytes maxBytes) {
+        return vex_os_file_read_u8(self.fd, buf, maxBytes);
+    }
+
+    /**
+     * Reads up to `maxBytes` binary bytes at `offset` without moving the file cursor.
+     *
+     * @param self     open file instance
+     * @param buf      destination `u8[]` buffer
+     * @param maxBytes maximum number of bytes to read
+     * @param offset   non-negative byte offset from start of file
+     * @return bytes read (`>= 0`), 0 on EOF, or negative on error
+     */
+    i64 preadBytes(self, u8[] buf, bytes maxBytes, i64 offset) {
+        return vex_os_file_pread_u8(self.fd, buf, maxBytes, offset);
+    }
+
+    /**
+     * Writes all bytes of `data` at the current file offset.
+     *
+     * @param self open file instance
+     * @param data string payload to write
+     * @return bytes written (`>= 0`), or negative on error
+     */
+    i64 writeString(self, string data) {
+        return vex_os_file_write_str(self.fd, data, data.len);
+    }
+
+    /**
+     * Writes all bytes of the `utf8[]` slice `data` at the current file offset.
+     *
+     * @param self open file instance
+     * @param data UTF-8 byte slice to write
+     * @return bytes written (`>= 0`), or negative on error
+     */
+    i64 writeUtf8(self, utf8[] data) {
+        return vex_os_file_write_utf8(self.fd, data);
+    }
+
+    /**
+     * Writes all bytes of the `u8[]` slice `data` at the current file offset.
+     *
+     * @param self open file instance
+     * @param data binary byte slice to write
+     * @return bytes written (`>= 0`), or negative on error
+     */
+    i64 writeBytes(self, u8[] data) {
+        return vex_os_file_write_u8(self.fd, data);
+    }
+
+    /**
+     * Writes all bytes of `data` at `offset` without moving the file cursor.
+     *
+     * @param self   open file instance
+     * @param data   binary byte slice to write
+     * @param offset non-negative byte offset from start of file
+     * @return bytes written (`>= 0`), or negative on error
+     */
+    i64 pwriteBytes(self, u8[] data, i64 offset) {
+        return vex_os_file_pwrite_u8(self.fd, data, offset);
+    }
+
+    /**
+     * Repositions the file offset relative to `whence` (0 = start, 1 = current, 2 = end).
+     *
+     * @param self   open file instance
+     * @param offset signed byte offset
+     * @param whence POSIX origin (`0` SEEK_SET, `1` SEEK_CUR, `2` SEEK_END)
+     * @return new absolute byte offset from start of file, or negative on error
+     */
+    i64 seek(self, i64 offset, i32 whence) {
+        return vex_os_file_seek(self.fd, offset, whence);
+    }
+
+    /**
+     * Flushes dirty kernel buffers for this file descriptor to physical storage (`fsync`).
+     *
+     * @param self open file instance
+     * @return true if fsync succeeded, false on error
+     */
+    bool sync(self) {
+        return vex_os_file_sync(self.fd);
+    }
+
+    /**
+     * Truncates or extends this open file to exactly `size` bytes (`ftruncate`).
+     *
+     * @param self open file instance
+     * @param size non-negative target byte length
+     * @return true on success, false on error
+     */
+    bool truncate(self, i64 size) {
+        return vex_os_file_truncate(self.fd, size);
+    }
+
+    /**
+     * Acquires an exclusive advisory OS lock (`flock`) on this open file descriptor.
+     *
+     * @param self        open file instance
+     * @param nonBlocking true to fail immediately if already locked (`LOCK_NB`)
+     * @return true if the lock was acquired, false otherwise
+     */
+    bool lock(self, bool nonBlocking) {
+        return vex_os_file_lock(self.fd, nonBlocking);
+    }
+
+    /**
+     * Releases any advisory OS lock (`flock`) held on this open file descriptor.
+     *
+     * @param self open file instance
+     * @return true on success, false on error
+     */
+    bool unlock(self) {
+        return vex_os_file_unlock(self.fd);
+    }
+
+    /**
+     * Returns the OS inode number for this open file descriptor, or `0` on error.
+     *
+     * @param self open file instance
+     * @return inode number, or `0` if closed or stat failed
+     */
+    u64 fdInode(self) {
+        return vex_os_file_fd_inode(self.fd);
+    }
+
+    /**
+     * Closes the underlying OS file descriptor and resets `fd` to `-1`.
+     *
+     * Idempotent: calling `close` on an already closed or failed `File` is a safe no-op.
+     *
+     * @param self file instance
+     */
+    fn close(self) {
+        if (self.fd >= 0) {
+            vex_os_file_close(self.fd);
+            self.fd = -1;
+        }
+    }
+
+    /**
+     * Reads the entire file at `path` into an arena-allocated `u8[]` slice.
+     *
+     * @param path filesystem path to read
+     * @return byte slice containing the file contents
+     */
+    u8[] readAllBytes(string path) {
+        return vex_os_file_read_all_u8(path);
+    }
+
+    /**
+     * Writes all bytes of `data` to `path` (creating or truncating) and `fsync`s.
+     *
+     * @param path filesystem path to write
+     * @param data binary payload to write
+     * @return true if all bytes were written and synced
+     */
+    bool writeAllBytes(string path, u8[] data) {
+        return vex_os_file_write_all_u8(path, data);
+    }
+
+    /**
+     * Returns true if a filesystem entry exists at `path`.
+     *
+     * @param path filesystem path to probe
+     * @return true if `path` exists
+     */
+    bool exists(string path) {
+        return vex_os_file_exists(path);
+    }
+
+    /**
+     * Returns the byte size of the file at `path`, or `-1` if absent or unreadable.
+     *
+     * @param path filesystem path to stat
+     * @return file size in bytes (`>= 0`), or `-1` on error
+     */
+    i64 sizeOf(string path) {
+        return vex_os_file_size(path);
+    }
+
+    /**
+     * Unlinks (deletes) the file at `path` from the filesystem.
+     *
+     * @param path filesystem path to delete
+     * @return true if removed, false otherwise
+     */
+    bool remove(string path) {
+        return vex_os_file_remove(path);
+    }
+
+    /**
+     * Atomically renames or replaces `to` with `from` on the same filesystem.
+     *
+     * @param from source path
+     * @param to   destination path
+     * @return true on success, false on error
+     */
+    bool rename(string from, string to) {
+        return vex_os_file_rename(from, to);
+    }
+
+    /**
+     * Copies `from` to `to` in bounded chunks and `fsync`s the destination file.
+     *
+     * @param from source file path
+     * @param to   destination file path
+     * @return true on success, false on error
+     */
+    bool copy(string from, string to) {
+        return vex_os_file_copy(from, to);
+    }
+
+    /**
+     * Returns the OS inode number for `path`, or `0` if absent or unreadable.
+     *
+     * @param path filesystem path to stat
+     * @return inode number, or `0` on error
+     */
+    u64 inode(string path) {
+        return vex_os_file_inode(path);
+    }
+}

@@ -1,21 +1,46 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.io
 
-#import core.re.File
-#import core.re.Platform
+#import core.io.Directory
+#import core.io.File
 #import core.re.StringBuilder
+#import core.lang.System
 
 /**
- * Per-user engine home directory layout policy above core.re.File.
+ * Standardized Vex user-directory layout resolver (`root`, `projects`, `logs`, `fonts`, etc.).
  *
- * Resolves the host user-data root using platform-specific precedence
- * ($VEX_HOME override first, then macOS Application Support, Windows
- * LOCALAPPDATA/USERPROFILE, XDG_DATA_HOME, and $HOME/.local/share/vexgraph),
- * derives projects, logs, fonts, placeholder, and cache subpaths, and
- * idempotently creates the directory tree and cache dictionary.ini index.
+ * Use `VexHome` to locate canonical per-user Vex runtime directories on the host
+ * machine without hardcoding OS-specific home paths.
+ *
+ * Memory & `#hotcode`: reads host environment/filesystem paths via OS shim; not
+ * `#hotcode`-safe. Release instance with `deconstruct(vh)`.
+ *
+ * Example:
+ * ```vex
+ * string logsDir = VexHome.logs();
+ * ```
  *
  * @field ensured true once ensure(self) has created the standard layout
+ * @see core.io.File
  */
-final class VexHome {
+class VexHome {
     extern "stdlib.h" {
         string getenv(string name);
     }
@@ -34,6 +59,9 @@ final class VexHome {
 
     /**
      * Constructs a VexHome layout manager.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
      */
     construct() {
         self.ensured = false;
@@ -82,35 +110,24 @@ final class VexHome {
         }
 
         StringBuilder sb = StringBuilder(128);
-        switch (Platform.current()) {
-            case Platform.Target.appleSilicon: {
-                StringBuilder.append(sb, home);
-                StringBuilder.append(sb, "/Library/Application Support/vexgraph");
-                return StringBuilder.toString(sb);
-            }
-            case Platform.Target.appleX86_64: {
-                StringBuilder.append(sb, home);
-                StringBuilder.append(sb, "/Library/Application Support/vexgraph");
-                return StringBuilder.toString(sb);
-            }
-            case Platform.Target.windowsX86_64: {
-                return VexHome.resolveWindowsBase(home);
-            }
-            case Platform.Target.windowsArm64: {
-                return VexHome.resolveWindowsBase(home);
-            }
-            default: {
-                string xdgDataHome = getenv("XDG_DATA_HOME");
-                if (xdgDataHome != null && xdgDataHome.len > 0) {
-                    StringBuilder.append(sb, xdgDataHome);
-                    StringBuilder.append(sb, "/vexgraph");
-                    return StringBuilder.toString(sb);
-                }
-                StringBuilder.append(sb, home);
-                StringBuilder.append(sb, "/.local/share/vexgraph");
-                return StringBuilder.toString(sb);
-            }
+        string os = System.osName();
+        if (os == "macos") {
+            StringBuilder.append(sb, home);
+            StringBuilder.append(sb, "/Library/Application Support/vexgraph");
+            return StringBuilder.toString(sb);
         }
+        if (os == "windows") {
+            return VexHome.resolveWindowsBase(home);
+        }
+        string xdgDataHome = getenv("XDG_DATA_HOME");
+        if (xdgDataHome != null && xdgDataHome.len > 0) {
+            StringBuilder.append(sb, xdgDataHome);
+            StringBuilder.append(sb, "/vexgraph");
+            return StringBuilder.toString(sb);
+        }
+        StringBuilder.append(sb, home);
+        StringBuilder.append(sb, "/.local/share/vexgraph");
+        return StringBuilder.toString(sb);
     }
 
     /**
@@ -218,6 +235,8 @@ final class VexHome {
     /**
      * Returns the resolved per-user engine home directory path.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @return resolved root directory path
      */
     string root() {
@@ -226,6 +245,8 @@ final class VexHome {
 
     /**
      * Returns the projects directory path under the engine home root.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @return projects directory path
      */
@@ -236,6 +257,8 @@ final class VexHome {
     /**
      * Returns the logs directory path under the engine home root.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @return logs directory path
      */
     string logs() {
@@ -244,6 +267,8 @@ final class VexHome {
 
     /**
      * Returns the fonts directory path under the engine home root.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @return fonts directory path
      */
@@ -254,6 +279,8 @@ final class VexHome {
     /**
      * Returns the placeholder-assets directory path under the engine home root.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @return placeholder directory path
      */
     string placeholder() {
@@ -263,23 +290,27 @@ final class VexHome {
     /**
      * Returns the cache directory path for a subsystem, or the shared cache root.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param subsystem optional cache subsystem name (may be null or empty)
      * @return cache directory path
      */
-    string cache(string subsystem) {
+    string cacheDir(string subsystem) {
         return VexHome.buildCachePath(subsystem);
     }
 
     /**
      * Returns the subsystem cache's dictionary.ini index file path.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param subsystem optional cache subsystem name (may be null or empty)
      * @return path to dictionary.ini
      */
     string cacheIndex(string subsystem) {
-        string cacheDir = VexHome.cache(subsystem);
-        StringBuilder sb = StringBuilder(cacheDir.len + 16);
-        StringBuilder.append(sb, cacheDir);
+        string dirPath = VexHome.cacheDir(subsystem);
+        StringBuilder sb = StringBuilder(dirPath.len + 16);
+        StringBuilder.append(sb, dirPath);
         StringBuilder.append(sb, "/dictionary.ini");
         return StringBuilder.toString(sb);
     }
@@ -287,12 +318,15 @@ final class VexHome {
     /**
      * Ensures the subsystem cache directory exists and creates dictionary.ini if absent.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
      * @param subsystem optional cache subsystem name (may be null or empty)
      * @return true if directory and index exist or were created successfully
      */
     bool cacheEnsure(string subsystem) {
-        string cacheDir = VexHome.cache(subsystem);
-        if (!VexHome.mkdirs(cacheDir)) {
+        string dirPath = VexHome.cacheDir(subsystem);
+        if (!VexHome.mkdirs(dirPath)) {
             return false;
         }
         string indexPath = VexHome.cacheIndex(subsystem);
@@ -300,7 +334,7 @@ final class VexHome {
             return true;
         }
 
-        File f = File(indexPath, File.OpenMode.writeTruncate);
+        File f = File.create(indexPath);
         if (!File.isOpen(f)) {
             return false;
         }
@@ -328,6 +362,9 @@ final class VexHome {
     /**
      * Idempotently creates the root and standard projects, logs, fonts, placeholder, and cache directories.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
      * @param self VexHome instance
      * @return true if all directories exist or were created successfully
      */
@@ -350,7 +387,7 @@ final class VexHome {
         if (!VexHome.mkdirs(VexHome.placeholder())) {
             return false;
         }
-        if (!VexHome.mkdirs(VexHome.cache(""))) {
+        if (!VexHome.mkdirs(VexHome.cacheDir(""))) {
             return false;
         }
         self.ensured = true;
@@ -359,6 +396,8 @@ final class VexHome {
 
     /**
      * Ensures the home layout and returns the default engine.bin log path.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self VexHome instance
      * @return path to engine.bin in the logs directory

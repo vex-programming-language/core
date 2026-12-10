@@ -1,13 +1,51 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Growable byte buffer backed by an arena-allocated u8[] slice with little-endian I/O.
+ * Growable binary byte buffer with little-endian integer encoding and slice views.
  *
- * @field buf   backing byte slice
+ * Use `ByteBuffer` to assemble wire packets, file formats, or binary frames without
+ * manual length tracking. Backing storage doubles automatically on overflow. Use
+ * `core.re.StringBuilder` instead for UTF-8 text assembly.
+ *
+ * Memory & `#hotcode`: `construct` and any `write*` call that exceeds `cap` allocate
+ * a larger arena slice. `readU8`, `readU32LE`, `len`, `clear`, and `asSlice` never
+ * allocate and are `#hotcode`-safe. `asSlice` returns a borrowed view invalidated by
+ * subsequent growth. Call `deconstruct(bb)` when done.
+ *
+ * Example:
+ * ```vex
+ * ByteBuffer bb = ByteBuffer(64);
+ * bb.writeU32LE(0x12345678);
+ * u32 v = bb.readU32LE(0);
+ * u8[] view = bb.asSlice();
+ * deconstruct(bb);
+ * ```
+ *
+ * @field buf   backing arena byte slice
  * @field count number of valid bytes written
  * @field cap   allocated capacity in bytes
+ * @see core.re.StringBuilder
+ * @see core.lang.Array
  */
 class ByteBuffer {
     struct {
@@ -17,9 +55,12 @@ class ByteBuffer {
     }
 
     /**
-     * Constructs a ByteBuffer with at least initialCap bytes of capacity.
+     * Constructs an empty ByteBuffer with at least `initialCap` bytes of capacity.
      *
-     * @param initialCap initial buffer capacity in bytes (minimum 16)
+     * Clamps `initialCap` to a minimum of 16 bytes. Allocates in the active arena; not
+     * `#hotcode`-safe.
+     *
+     * @param initialCap requested initial capacity in bytes (clamped to >= 16)
      */
     construct(bytes initialCap) {
         bytes c = (initialCap < 16) ? 16 : initialCap;
@@ -29,7 +70,9 @@ class ByteBuffer {
     }
 
     /**
-     * Constructs a ByteBuffer with a default capacity of 64 bytes.
+     * Constructs an empty ByteBuffer with a default capacity of 64 bytes.
+     *
+     * Allocates in the active arena; not `#hotcode`-safe.
      */
     construct() {
         self.buf = u8[64];
@@ -61,10 +104,12 @@ class ByteBuffer {
     }
 
     /**
-     * Appends a single unsigned 8-bit integer to the buffer.
+     * Appends a single unsigned 8-bit integer to the end of the buffer.
+     *
+     * Complexity: O(1) amortized; doubles backing capacity if `count + 1 > cap`.
      *
      * @param self buffer instance
-     * @param v    byte value to write
+     * @param v    byte value to append
      */
     fn writeU8(self, u8 v) {
         ByteBuffer.ensureCap(self, 1);
@@ -73,10 +118,12 @@ class ByteBuffer {
     }
 
     /**
-     * Appends an unsigned 16-bit integer in little-endian byte order.
+     * Appends an unsigned 16-bit integer in little-endian (LSB-first) byte order.
+     *
+     * Complexity: O(1) amortized; doubles backing capacity if `count + 2 > cap`.
      *
      * @param self buffer instance
-     * @param v    16-bit value to write
+     * @param v    16-bit unsigned value to encode
      */
     fn writeU16LE(self, u16 v) {
         ByteBuffer.ensureCap(self, 2);
@@ -86,10 +133,12 @@ class ByteBuffer {
     }
 
     /**
-     * Appends an unsigned 32-bit integer in little-endian byte order.
+     * Appends an unsigned 32-bit integer in little-endian (LSB-first) byte order.
+     *
+     * Complexity: O(1) amortized; doubles backing capacity if `count + 4 > cap`.
      *
      * @param self buffer instance
-     * @param v    32-bit value to write
+     * @param v    32-bit unsigned value to encode
      */
     fn writeU32LE(self, u32 v) {
         ByteBuffer.ensureCap(self, 4);
@@ -101,10 +150,12 @@ class ByteBuffer {
     }
 
     /**
-     * Appends an unsigned 64-bit integer in little-endian byte order.
+     * Appends an unsigned 64-bit integer in little-endian (LSB-first) byte order.
+     *
+     * Complexity: O(1) amortized; doubles backing capacity if `count + 8 > cap`.
      *
      * @param self buffer instance
-     * @param v    64-bit value to write
+     * @param v    64-bit unsigned value to encode
      */
     fn writeU64LE(self, u64 v) {
         ByteBuffer.ensureCap(self, 8);
@@ -115,10 +166,13 @@ class ByteBuffer {
     }
 
     /**
-     * Appends all bytes from src to the buffer.
+     * Appends every byte from `src` to the end of the buffer.
+     *
+     * No-op when `src.len == 0`. Complexity: O(src.len) amortized; grows backing slice
+     * by doubling until `cap >= count + src.len`.
      *
      * @param self buffer instance
-     * @param src  source byte slice
+     * @param src  source byte slice to copy
      */
     fn writeBytes(self, u8[] src) {
         bytes n = src.len;
@@ -133,11 +187,14 @@ class ByteBuffer {
     }
 
     /**
-     * Reads a single byte at the given byte offset.
+     * Reads a single byte at 0-based `offset`.
+     *
+     * Precondition: `offset < len(self)`; otherwise aborts via
+     * `System.crash("ByteBuffer.readU8: offset out of bounds")`. O(1) time, `#hotcode`-safe.
      *
      * @param self   buffer instance
-     * @param offset zero-based byte offset
-     * @return byte at offset
+     * @param offset 0-based byte offset
+     * @return byte value at `offset`
      */
     u8 readU8(self, bytes offset) {
         if (offset >= self.count) {
@@ -147,10 +204,13 @@ class ByteBuffer {
     }
 
     /**
-     * Reads a little-endian unsigned 32-bit integer starting at offset.
+     * Decodes a little-endian unsigned 32-bit integer starting at 0-based `offset`.
+     *
+     * Precondition: `offset + 4 <= len(self)`; otherwise aborts via
+     * `System.crash("ByteBuffer.readU32LE: offset out of bounds")`. O(1) time, `#hotcode`-safe.
      *
      * @param self   buffer instance
-     * @param offset zero-based byte offset
+     * @param offset 0-based byte offset of the least-significant byte
      * @return decoded 32-bit unsigned integer
      */
     u32 readU32LE(self, bytes offset) {
@@ -167,15 +227,19 @@ class ByteBuffer {
     /**
      * Returns the number of bytes currently written to the buffer.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self buffer instance
-     * @return written byte count
+     * @return written byte count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Resets the written byte count to zero while retaining allocated capacity.
+     * Resets the written byte count to 0 while keeping the allocated backing slice.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Does not zero previous bytes.
      *
      * @param self buffer instance
      */
@@ -184,10 +248,14 @@ class ByteBuffer {
     }
 
     /**
-     * Returns a bounded slice view over the written bytes [0..len).
+     * Returns a borrowed slice view over the written bytes `[0 .. len(self))`.
+     *
+     * Zero-copy, O(1) time, `#hotcode`-safe. The returned view aliases `self.buf` and
+     * must not be `deconstruct`ed independently; it becomes stale if subsequent writes
+     * reallocate the buffer.
      *
      * @param self buffer instance
-     * @return slice view of written bytes
+     * @return borrowed slice view of written bytes
      */
     u8[] asSlice(self) {
         return self.buf[0, self.count];

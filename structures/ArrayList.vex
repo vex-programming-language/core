@@ -1,0 +1,220 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+#import core.structures.List
+
+/**
+ * Growable contiguous dynamic list (`ArrayList<T>`) backed by the active arena.
+ *
+ * Use `ArrayList<T>` when the number of elements is not known up front and grows
+ * dynamically via `add`. Use a plain slice `T[n]` + `core.lang.Array` instead when
+ * the capacity is fixed or when running inside `#hotcode` paths.
+ *
+ * Ownership & lifecycle: `ArrayList` owns its internal `T[]` backing slice. Call
+ * `ArrayList.close(list)` (or `deconstruct(list)`, which invokes `close` first)
+ * when done; `close` is idempotent.
+ *
+ * Example:
+ * ```vex
+ * ArrayList<i32> nums = ArrayList(4);
+ * ArrayList.add(nums, 10);
+ * ArrayList.add(nums, 20);
+ * i32 second = ArrayList.get(nums, 1);
+ * ArrayList.close(nums);
+ * deconstruct(nums);
+ * ```
+ *
+ * @field data  backing contiguous element slice
+ * @field count active element count (`<= cap`)
+ * @field cap   allocated capacity in elements
+ * @see core.structures.List
+ * @see core.lang.Array
+ */
+class ArrayList : List {
+    struct<T> {
+        T[] data,
+        bytes count,
+        bytes cap
+    }
+
+    /**
+     * Constructs an empty `ArrayList<T>` with a default initial capacity of 8 elements.
+     *
+     * Allocates the backing `T[]` slice in the active arena (not `#hotcode`-safe).
+     */
+    construct() {
+        construct(8);
+    }
+
+    /**
+     * Constructs an empty `ArrayList<T>` with initial capacity `cap` (clamped to
+     * at least 4 elements).
+     *
+     * Allocates the backing `T[]` slice in the active arena (not `#hotcode`-safe).
+     *
+     * @param cap requested initial element capacity (values < 4 clamp to 4)
+     */
+    construct(bytes cap) {
+        bytes c = cap < 4 ? 4 : cap;
+        self.data = T[c];
+        self.count = 0;
+        self.cap = c;
+    }
+
+    /**
+     * Returns the number of elements currently stored in the list.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     * @return active element count
+     */
+    #override
+    bytes count(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the list contains zero elements.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     * @return true when `count(self) == 0`
+     */
+    #override
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Alias for `count(self)`: returns the number of stored elements.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     * @return active element count
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Appends `value` to the end of the list, doubling capacity and reallocating
+     * the backing slice when `count == cap`.
+     *
+     * Amortized O(1) time; O(n) on growth. May allocate in the active arena (not
+     * `#hotcode`-safe).
+     *
+     * @param self  list handle
+     * @param value element to append
+     */
+    #override
+    fn add(self, T value) {
+        if (self.count == self.cap) {
+            bytes nextCap = self.cap * 2;
+            T[] grown = T[nextCap];
+            for (bytes i = 0; i < self.count; ++i) {
+                grown[i] = self.data[i];
+            }
+            deconstruct(self.data);
+            self.data = grown;
+            self.cap = nextCap;
+        }
+        self.data[self.count] = value;
+        self.count = self.count + 1;
+    }
+
+    /**
+     * Returns the element at 0-based index `idx`.
+     *
+     * Precondition: `idx < count(self)` (out-of-bounds indexing traps with a
+     * fail-fast bounds fault). O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     * @param idx  0-based element index
+     * @return element at `idx`
+     */
+    #override
+    T get(self, bytes idx) {
+        return self.data[idx];
+    }
+
+    /**
+     * Replaces the element at 0-based index `idx` with `value`.
+     *
+     * Precondition: `idx < count(self)` (out-of-bounds indexing traps with a
+     * fail-fast bounds fault). O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  list handle
+     * @param idx   0-based element index
+     * @param value replacement element value
+     */
+    #override
+    fn set(self, bytes idx, T value) {
+        self.data[idx] = value;
+    }
+
+    /**
+     * Removes and returns the last element in the list.
+     *
+     * Precondition: list must be non-empty (`count(self) > 0`). O(1) time, zero
+     * allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     * @return removed last element
+     */
+    #override
+    T pop(self) {
+        self.count = self.count - 1;
+        return self.data[self.count];
+    }
+
+    /**
+     * Resets the element count to zero while preserving allocated capacity for
+     * reuse.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list handle
+     */
+    #override
+    fn clear(self) {
+        self.count = 0;
+    }
+
+    /**
+     * Releases the backing slice idempotently and resets count and capacity to 0.
+     *
+     * Automatically invoked when `deconstruct(list)` runs; safe to call explicitly
+     * beforehand.
+     *
+     * @param self list handle
+     */
+    #override
+    fn close(self) {
+        if (self.data.len > 0) {
+            deconstruct(self.data);
+            self.data = {};
+            self.count = 0;
+            self.cap = 0;
+        }
+    }
+}

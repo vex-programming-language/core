@@ -1,0 +1,1791 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.terminal
+
+#import core.terminal.KeyHandler
+#import core.lang.Nanotime
+
+/**
+ * Keyboard state tracker, modifier queries, and per-window `KeyHandler` listener hub.
+ *
+ * Use `Key` to track pressed keys, dispatch key down/up/repeat/char events, and attach
+ * global or window-scoped `KeyHandler` listeners.
+ *
+ * Memory & `#hotcode`: `construct` and listener registration allocate backing slices;
+ * key-state queries and dispatch perform zero arena allocations (`#hotcode`-safe). Call
+ * `close(self)` and `deconstruct(k)` when done.
+ *
+ * Example:
+ * ```vex
+ * Key k = Key();
+ * k.close();
+ * deconstruct(k);
+ * ```
+ *
+ * @field pressTimes           per-key press timestamp in nanoseconds (0 when up)
+ * @field lastReleaseTimes     per-key release timestamp in nanoseconds
+ * @field pendingUntils        per-key tap-window close timestamp in nanoseconds
+ * @field lastHoldDurations    per-key completed hold duration in nanoseconds
+ * @field taps                 per-key multi-tap counter
+ * @field lastTapMods          per-key 4-bit modifier mask at last press
+ * @field longPressFired       per-key one-shot LONG_PRESS latch
+ * @field queuePacked          packed 64-bit ring payload slots
+ * @field queueWindowIds       target window ID per queued event (0 = broadcast)
+ * @field queueHead            ring consumer index
+ * @field queueTail            ring producer index
+ * @field queueCount           number of queued events
+ * @field listeners            global KeyHandler listener array
+ * @field listenerCount        number of active global listeners
+ * @field listenerCap          allocated global listener capacity
+ * @field winListenerWindowIds window ID per window-scoped listener entry
+ * @field winListeners         window-scoped KeyHandler listener array
+ * @field winListenerCount     number of active window-scoped listeners
+ * @field winListenerCap       allocated window-scoped listener capacity
+ * @field eventHoldThresholdNs hold duration threshold for KEY_EVENT_HOLD
+ * @field eventHeldCount       number of discrete-watched keys currently held
+ * @field eventWatchKeys       keyCode per discrete-event watcher (KEY_ANY = -1)
+ * @field eventWatchCbs        callback per discrete-event watcher
+ * @field eventWatchCount      number of active discrete-event watchers
+ * @field eventWatchCap        allocated discrete-event watcher capacity
+ * @field eventSlotDown        per-key active press flag for discrete events
+ * @field eventSlotHoldFired   per-key hold-fired flag for discrete events
+ * @field eventSlotWindowIds   per-key active press window ID
+ * @field eventSlotModifiers   per-key active press modifier mask
+ * @field eventSlotClickCounts per-key active press click count
+ * @field eventSlotPressTimes  per-key active press timestamp
+ * @field rawHidActive         true when raw kernel HID input is active
+ * @field liveWatchKeys        keyCode per live-event watcher
+ * @field liveWatchCbs         callback per live-event watcher
+ * @field liveWatchCount       number of active live-event watchers
+ * @field liveWatchCap         allocated live-event watcher capacity
+ * @field liveDown             per-key live pressed state
+ * @field liveFromRawHid       per-key live raw-HID flag
+ * @field livePressCounts      per-key monotonic physical press counter
+ * @field livePressTimes       per-key live press timestamp
+ * @field liveReleaseTimes     per-key live release timestamp
+ * @field liveLastHoldDurations per-key live completed hold duration
+ * @field liveLastLatencies    per-key live queue latency
+ * @field liveReleaseGaps      per-key live gap from previous release to press
+ * @field liveLastRawHidTimes  per-key most recent raw HID event timestamp
+ * @field ready                true while state arrays and ring are initialized
+ * @see core.terminal.KeyHandler
+ * @see core.terminal.KeyMap
+ * @see core.terminal.Focus
+ */
+class Key {
+    #final i32 KEY_SPACE = 32;
+    #final i32 KEY_APOSTROPHE = 39;
+    #final i32 KEY_COMMA = 44;
+    #final i32 KEY_MINUS = 45;
+    #final i32 KEY_PERIOD = 46;
+    #final i32 KEY_SLASH = 47;
+    #final i32 KEY_NUM_0 = 48;
+    #final i32 KEY_NUM_1 = 49;
+    #final i32 KEY_NUM_2 = 50;
+    #final i32 KEY_NUM_3 = 51;
+    #final i32 KEY_NUM_4 = 52;
+    #final i32 KEY_NUM_5 = 53;
+    #final i32 KEY_NUM_6 = 54;
+    #final i32 KEY_NUM_7 = 55;
+    #final i32 KEY_NUM_8 = 56;
+    #final i32 KEY_NUM_9 = 57;
+    #final i32 KEY_SEMICOLON = 59;
+    #final i32 KEY_EQUAL = 61;
+    #final i32 KEY_A = 65;
+    #final i32 KEY_B = 66;
+    #final i32 KEY_C = 67;
+    #final i32 KEY_D = 68;
+    #final i32 KEY_E = 69;
+    #final i32 KEY_F = 70;
+    #final i32 KEY_G = 71;
+    #final i32 KEY_H = 72;
+    #final i32 KEY_I = 73;
+    #final i32 KEY_J = 74;
+    #final i32 KEY_K = 75;
+    #final i32 KEY_L = 76;
+    #final i32 KEY_M = 77;
+    #final i32 KEY_N = 78;
+    #final i32 KEY_O = 79;
+    #final i32 KEY_P = 80;
+    #final i32 KEY_Q = 81;
+    #final i32 KEY_R = 82;
+    #final i32 KEY_S = 83;
+    #final i32 KEY_T = 84;
+    #final i32 KEY_U = 85;
+    #final i32 KEY_V = 86;
+    #final i32 KEY_W = 87;
+    #final i32 KEY_X = 88;
+    #final i32 KEY_Y = 89;
+    #final i32 KEY_Z = 90;
+    #final i32 KEY_LEFT_BRACKET = 91;
+    #final i32 KEY_BACKSLASH = 92;
+    #final i32 KEY_RIGHT_BRACKET = 93;
+    #final i32 KEY_GRAVE_ACCENT = 96;
+
+    #final i32 KEY_ESCAPE = 256;
+    #final i32 KEY_ENTER = 257;
+    #final i32 KEY_TAB = 258;
+    #final i32 KEY_BACKSPACE = 259;
+    #final i32 KEY_INSERT = 260;
+    #final i32 KEY_DELETE = 261;
+    #final i32 KEY_RIGHT = 262;
+    #final i32 KEY_LEFT = 263;
+    #final i32 KEY_DOWN = 264;
+    #final i32 KEY_UP = 265;
+    #final i32 KEY_PAGE_UP = 266;
+    #final i32 KEY_PAGE_DOWN = 267;
+    #final i32 KEY_HOME = 268;
+    #final i32 KEY_END = 269;
+    #final i32 KEY_CAPS_LOCK = 280;
+    #final i32 KEY_SCROLL_LOCK = 281;
+    #final i32 KEY_NUM_LOCK = 282;
+    #final i32 KEY_PRINT_SCREEN = 283;
+    #final i32 KEY_PAUSE = 284;
+
+    #final i32 KEY_F1 = 290;
+    #final i32 KEY_F2 = 291;
+    #final i32 KEY_F3 = 292;
+    #final i32 KEY_F4 = 293;
+    #final i32 KEY_F5 = 294;
+    #final i32 KEY_F6 = 295;
+    #final i32 KEY_F7 = 296;
+    #final i32 KEY_F8 = 297;
+    #final i32 KEY_F9 = 298;
+    #final i32 KEY_F10 = 299;
+    #final i32 KEY_F11 = 300;
+    #final i32 KEY_F12 = 301;
+    #final i32 KEY_F13 = 302;
+    #final i32 KEY_F14 = 303;
+    #final i32 KEY_F15 = 304;
+    #final i32 KEY_F16 = 305;
+    #final i32 KEY_F17 = 306;
+    #final i32 KEY_F18 = 307;
+    #final i32 KEY_F19 = 308;
+    #final i32 KEY_F20 = 309;
+    #final i32 KEY_F21 = 311;
+    #final i32 KEY_F22 = 312;
+    #final i32 KEY_F23 = 313;
+    #final i32 KEY_F24 = 314;
+    #final i32 KEY_F25 = 315;
+
+    #final i32 KEY_LEFT_SHIFT = 340;
+    #final i32 KEY_LEFT_CONTROL = 341;
+    #final i32 KEY_LEFT_ALT = 342;
+    #final i32 KEY_LEFT_SUPER = 343;
+    #final i32 KEY_RIGHT_SHIFT = 344;
+    #final i32 KEY_RIGHT_CONTROL = 345;
+    #final i32 KEY_RIGHT_ALT = 346;
+    #final i32 KEY_RIGHT_SUPER = 347;
+    #final i32 KEY_MENU = 348;
+    #final i32 KEY_FN = 349;
+
+    #final i32 KEY_MAC_COMMAND = 343;
+    #final i32 KEY_MAC_OPTION = 342;
+    #final i32 KEY_MAC_CONTROL = 341;
+    #final i32 KEY_MAC_FN = 349;
+    #final i32 KEY_ANY = -1;
+
+    #final i32 KEY_MOD_SHIFT = 0x01000000;
+    #final i32 KEY_MOD_CONTROL = 0x02000000;
+    #final i32 KEY_MOD_OPTION = 0x04000000;
+    #final i32 KEY_MOD_COMMAND = 0x08000000;
+    #final i32 KEY_MASK_CODE = 0x0000FFFF;
+
+    #final i32 KEY_ACTION_UP = 0;
+    #final i32 KEY_ACTION_DOWN = 1;
+    #final i32 KEY_ACTION_REPEAT = 2;
+
+    #final i32 KEY_TAP_NONE = 0;
+    #final i32 KEY_TAP_PENDING = 1;
+    #final i32 KEY_TAP_SINGLE = 2;
+    #final i32 KEY_TAP_DOUBLE = 3;
+    #final i32 KEY_TAP_TRIPLE = 4;
+
+    #final i32 KEY_EVENT_PRESS = 1;
+    #final i32 KEY_EVENT_DOUBLE_CLICK = 2;
+    #final i32 KEY_EVENT_TRIPLE_CLICK = 3;
+    #final i32 KEY_EVENT_HOLD = 4;
+    #final i32 KEY_EVENT_RELEASE = 5;
+
+    #final i32 KEY_COUNT = 512;
+    #final i32 QUEUE_CAPACITY = 1024;
+    #final u32 FOCUS_BROADCAST = 0;
+    #final u64 DEFAULT_HOLD_NS = 400000000;
+
+    struct {
+        u64[] pressTimes,
+        u64[] lastReleaseTimes,
+        u64[] pendingUntils,
+        u64[] lastHoldDurations,
+        i32[] taps,
+        u8[] lastTapMods,
+        bool[] longPressFired,
+        u64[] queuePacked,
+        u32[] queueWindowIds,
+        i32 queueHead,
+        i32 queueTail,
+        i32 queueCount,
+        KeyHandler[] listeners,
+        i32 listenerCount,
+        i32 listenerCap,
+        u32[] winListenerWindowIds,
+        KeyHandler[] winListeners,
+        i32 winListenerCount,
+        i32 winListenerCap,
+        u64 eventHoldThresholdNs,
+        u32 eventHeldCount,
+        i32[] eventWatchKeys,
+        Key[] eventWatchSlots,
+        i32 eventWatchCount,
+        i32 eventWatchCap,
+        bool[] eventSlotDown,
+        bool[] eventSlotHoldFired,
+        u32[] eventSlotWindowIds,
+        u32[] eventSlotModifiers,
+        u32[] eventSlotClickCounts,
+        u64[] eventSlotPressTimes,
+        bool rawHidActive,
+        i32[] liveWatchKeys,
+        Key[] liveWatchSlots,
+        i32 liveWatchCount,
+        i32 liveWatchCap,
+        fn(i32, i32, u32, u32, u32, u64, u64) slotEventCb,
+        fn(i32, bool, bool, u32, u32, u64, u64, u64, u64, u64, u64) slotLiveCb,
+        bool[] liveDown,
+        bool[] liveFromRawHid,
+        u32[] livePressCounts,
+        u64[] livePressTimes,
+        u64[] liveReleaseTimes,
+        u64[] liveLastHoldDurations,
+        u64[] liveLastLatencies,
+        u64[] liveReleaseGaps,
+        u64[] liveLastRawHidTimes,
+        bool ready
+    }
+
+    /**
+     * Constructs a Key state tracker with 512 key slots and a 1024-entry event ring.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        Nanotime.init();
+        self.pressTimes = u64[Key.KEY_COUNT];
+        self.lastReleaseTimes = u64[Key.KEY_COUNT];
+        self.pendingUntils = u64[Key.KEY_COUNT];
+        self.lastHoldDurations = u64[Key.KEY_COUNT];
+        self.taps = i32[Key.KEY_COUNT];
+        self.lastTapMods = u8[Key.KEY_COUNT];
+        self.longPressFired = bool[Key.KEY_COUNT];
+        self.queuePacked = u64[Key.QUEUE_CAPACITY];
+        self.queueWindowIds = u32[Key.QUEUE_CAPACITY];
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listeners = KeyHandler[0];
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerWindowIds = u32[0];
+        self.winListeners = KeyHandler[0];
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.eventHoldThresholdNs = Key.DEFAULT_HOLD_NS;
+        self.eventHeldCount = 0;
+        self.eventWatchKeys = i32[0];
+        self.eventWatchSlots = Key[0];
+        self.eventWatchCount = 0;
+        self.eventWatchCap = 0;
+        self.eventSlotDown = bool[Key.KEY_COUNT];
+        self.eventSlotHoldFired = bool[Key.KEY_COUNT];
+        self.eventSlotWindowIds = u32[Key.KEY_COUNT];
+        self.eventSlotModifiers = u32[Key.KEY_COUNT];
+        self.eventSlotClickCounts = u32[Key.KEY_COUNT];
+        self.eventSlotPressTimes = u64[Key.KEY_COUNT];
+        self.rawHidActive = false;
+        self.liveWatchKeys = i32[0];
+        self.liveWatchSlots = Key[0];
+        self.liveWatchCount = 0;
+        self.liveWatchCap = 0;
+        self.slotEventCb = null;
+        self.slotLiveCb = null;
+        self.liveDown = bool[Key.KEY_COUNT];
+        self.liveFromRawHid = bool[Key.KEY_COUNT];
+        self.livePressCounts = u32[Key.KEY_COUNT];
+        self.livePressTimes = u64[Key.KEY_COUNT];
+        self.liveReleaseTimes = u64[Key.KEY_COUNT];
+        self.liveLastHoldDurations = u64[Key.KEY_COUNT];
+        self.liveLastLatencies = u64[Key.KEY_COUNT];
+        self.liveReleaseGaps = u64[Key.KEY_COUNT];
+        self.liveLastRawHidTimes = u64[Key.KEY_COUNT];
+        self.ready = true;
+    }
+
+    /**
+     * Constructs a lightweight callback-slot Key entry without allocating state tables.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     *
+     * @param isSlot placeholder flag for lightweight watcher slot
+     */
+    construct(bool isSlot) {
+        self.pressTimes = u64[0];
+        self.lastReleaseTimes = u64[0];
+        self.pendingUntils = u64[0];
+        self.lastHoldDurations = u64[0];
+        self.taps = i32[0];
+        self.lastTapMods = u8[0];
+        self.longPressFired = bool[0];
+        self.queuePacked = u64[0];
+        self.queueWindowIds = u32[0];
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listeners = KeyHandler[0];
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerWindowIds = u32[0];
+        self.winListeners = KeyHandler[0];
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.eventHoldThresholdNs = Key.DEFAULT_HOLD_NS;
+        self.eventHeldCount = 0;
+        self.eventWatchKeys = i32[0];
+        self.eventWatchSlots = Key[0];
+        self.eventWatchCount = 0;
+        self.eventWatchCap = 0;
+        self.eventSlotDown = bool[0];
+        self.eventSlotHoldFired = bool[0];
+        self.eventSlotWindowIds = u32[0];
+        self.eventSlotModifiers = u32[0];
+        self.eventSlotClickCounts = u32[0];
+        self.eventSlotPressTimes = u64[0];
+        self.rawHidActive = false;
+        self.liveWatchKeys = i32[0];
+        self.liveWatchSlots = Key[0];
+        self.liveWatchCount = 0;
+        self.liveWatchCap = 0;
+        self.slotEventCb = null;
+        self.slotLiveCb = null;
+        self.ready = false;
+    }
+
+    /**
+     * Releases all backing slot, ring, listener, and watcher arrays idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self Key instance
+     */
+    fn close(self) {
+        if (!self.ready && self.pressTimes.len == 0 && self.listeners.len == 0) {
+            return;
+        }
+        if (self.pressTimes.len > 0) {
+            deconstruct(self.pressTimes);
+        }
+        if (self.lastReleaseTimes.len > 0) {
+            deconstruct(self.lastReleaseTimes);
+        }
+        if (self.pendingUntils.len > 0) {
+            deconstruct(self.pendingUntils);
+        }
+        if (self.lastHoldDurations.len > 0) {
+            deconstruct(self.lastHoldDurations);
+        }
+        if (self.taps.len > 0) {
+            deconstruct(self.taps);
+        }
+        if (self.lastTapMods.len > 0) {
+            deconstruct(self.lastTapMods);
+        }
+        if (self.longPressFired.len > 0) {
+            deconstruct(self.longPressFired);
+        }
+        if (self.queuePacked.len > 0) {
+            deconstruct(self.queuePacked);
+        }
+        if (self.queueWindowIds.len > 0) {
+            deconstruct(self.queueWindowIds);
+        }
+        if (self.listeners.len > 0) {
+            deconstruct(self.listeners);
+        }
+        if (self.winListenerWindowIds.len > 0) {
+            deconstruct(self.winListenerWindowIds);
+        }
+        if (self.winListeners.len > 0) {
+            deconstruct(self.winListeners);
+        }
+        if (self.eventWatchKeys.len > 0) {
+            deconstruct(self.eventWatchKeys);
+        }
+        if (self.eventWatchSlots.len > 0) {
+            for (i32 i = 0; i < self.eventWatchCount; i++) {
+                Key entry = self.eventWatchSlots[i];
+                if (entry != null) {
+                    self.eventWatchSlots[i] = null;
+                    deconstruct(entry);
+                }
+            }
+            deconstruct(self.eventWatchSlots);
+        }
+        if (self.eventSlotDown.len > 0) {
+            deconstruct(self.eventSlotDown);
+        }
+        if (self.eventSlotHoldFired.len > 0) {
+            deconstruct(self.eventSlotHoldFired);
+        }
+        if (self.eventSlotWindowIds.len > 0) {
+            deconstruct(self.eventSlotWindowIds);
+        }
+        if (self.eventSlotModifiers.len > 0) {
+            deconstruct(self.eventSlotModifiers);
+        }
+        if (self.eventSlotClickCounts.len > 0) {
+            deconstruct(self.eventSlotClickCounts);
+        }
+        if (self.eventSlotPressTimes.len > 0) {
+            deconstruct(self.eventSlotPressTimes);
+        }
+        if (self.liveWatchKeys.len > 0) {
+            deconstruct(self.liveWatchKeys);
+        }
+        if (self.liveWatchSlots.len > 0) {
+            for (i32 i = 0; i < self.liveWatchCount; i++) {
+                Key entry = self.liveWatchSlots[i];
+                if (entry != null) {
+                    self.liveWatchSlots[i] = null;
+                    deconstruct(entry);
+                }
+            }
+            deconstruct(self.liveWatchSlots);
+        }
+        if (self.liveDown.len > 0) {
+            deconstruct(self.liveDown);
+        }
+        if (self.liveFromRawHid.len > 0) {
+            deconstruct(self.liveFromRawHid);
+        }
+        if (self.livePressCounts.len > 0) {
+            deconstruct(self.livePressCounts);
+        }
+        if (self.livePressTimes.len > 0) {
+            deconstruct(self.livePressTimes);
+        }
+        if (self.liveReleaseTimes.len > 0) {
+            deconstruct(self.liveReleaseTimes);
+        }
+        if (self.liveLastHoldDurations.len > 0) {
+            deconstruct(self.liveLastHoldDurations);
+        }
+        if (self.liveLastLatencies.len > 0) {
+            deconstruct(self.liveLastLatencies);
+        }
+        if (self.liveReleaseGaps.len > 0) {
+            deconstruct(self.liveReleaseGaps);
+        }
+        if (self.liveLastRawHidTimes.len > 0) {
+            deconstruct(self.liveLastRawHidTimes);
+        }
+        self.queueHead = 0;
+        self.queueTail = 0;
+        self.queueCount = 0;
+        self.listenerCount = 0;
+        self.listenerCap = 0;
+        self.winListenerCount = 0;
+        self.winListenerCap = 0;
+        self.eventWatchCount = 0;
+        self.eventWatchCap = 0;
+        self.eventHeldCount = 0;
+        self.liveWatchCount = 0;
+        self.liveWatchCap = 0;
+        self.ready = false;
+    }
+
+    /**
+     * Registers a global KeyHandler listener, growing storage exponentially.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Key instance
+     * @param listener KeyHandler instance to register
+     */
+    fn addListener(self, KeyHandler listener) {
+        if (listener == null) {
+            return;
+        }
+        if (self.listenerCount >= self.listenerCap) {
+            i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
+            KeyHandler[] nb = KeyHandler[newCap];
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                nb[i] = self.listeners[i];
+            }
+            if (self.listeners.len > 0) {
+                deconstruct(self.listeners);
+            }
+            self.listeners = nb;
+            self.listenerCap = newCap;
+        }
+        self.listeners[self.listenerCount] = listener;
+        self.listenerCount = self.listenerCount + 1;
+    }
+
+    /**
+     * Removes a previously registered global KeyHandler listener.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     Key instance
+     * @param listener KeyHandler instance to remove
+     * @return true if found and removed
+     */
+    bool removeListener(self, KeyHandler listener) {
+        for (i32 i = 0; i < self.listenerCount; i++) {
+            if (Class.equals(self.listeners[i], listener)) {
+                self.listenerCount = self.listenerCount - 1;
+                self.listeners[i] = self.listeners[self.listenerCount];
+                self.listeners[self.listenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Registers a window-scoped KeyHandler listener for a nonzero window ID.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     *
+     * @param self     Key instance
+     * @param windowId target OS window ID (0 is ignored)
+     * @param listener KeyHandler instance to attach
+     */
+    fn attachWindow(self, u32 windowId, KeyHandler listener) {
+        if (listener == null || windowId == 0) {
+            return;
+        }
+        if (self.winListenerCount >= self.winListenerCap) {
+            i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
+            u32[] nIds = u32[newCap];
+            KeyHandler[] nHandlers = KeyHandler[newCap];
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                nIds[i] = self.winListenerWindowIds[i];
+                nHandlers[i] = self.winListeners[i];
+            }
+            if (self.winListenerWindowIds.len > 0) {
+                deconstruct(self.winListenerWindowIds);
+            }
+            if (self.winListeners.len > 0) {
+                deconstruct(self.winListeners);
+            }
+            self.winListenerWindowIds = nIds;
+            self.winListeners = nHandlers;
+            self.winListenerCap = newCap;
+        }
+        self.winListenerWindowIds[self.winListenerCount] = windowId;
+        self.winListeners[self.winListenerCount] = listener;
+        self.winListenerCount = self.winListenerCount + 1;
+    }
+
+    /**
+     * Detaches a window-scoped KeyHandler listener from windowId.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self     Key instance
+     * @param windowId target OS window ID
+     * @param listener KeyHandler instance to detach
+     * @return true if found and detached
+     */
+    bool detachWindow(self, u32 windowId, KeyHandler listener) {
+        if (listener == null || windowId == 0) {
+            return false;
+        }
+        for (i32 i = 0; i < self.winListenerCount; i++) {
+            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Detaches all window-scoped listeners associated with windowId.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Key instance
+     * @param windowId target OS window ID
+     */
+    fn detachWindowAll(self, u32 windowId) {
+        if (windowId == 0) {
+            return;
+        }
+        i32 i = 0;
+        while (i < self.winListenerCount) {
+            if (self.winListenerWindowIds[i] == windowId) {
+                self.winListenerCount = self.winListenerCount - 1;
+                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
+                self.winListeners[i] = self.winListeners[self.winListenerCount];
+                self.winListeners[self.winListenerCount] = null;
+            } else {
+                i = i + 1;
+            }
+        }
+    }
+
+    /**
+     * Computes the 4-bit wire modifier mask from currently held modifier keys.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Key instance
+     * @return 4-bit modifier mask (1=shift, 2=ctrl, 4=alt, 8=super)
+     */
+    i32 modifierMask(self) {
+        i32 mods = 0;
+        if (Key.isDown(self, Key.KEY_LEFT_SHIFT) || Key.isDown(self, Key.KEY_RIGHT_SHIFT)) {
+            mods = mods | 1;
+        }
+        if (Key.isDown(self, Key.KEY_LEFT_CONTROL) || Key.isDown(self, Key.KEY_RIGHT_CONTROL)) {
+            mods = mods | 2;
+        }
+        if (Key.isDown(self, Key.KEY_LEFT_ALT) || Key.isDown(self, Key.KEY_RIGHT_ALT)) {
+            mods = mods | 4;
+        }
+        if (Key.isDown(self, Key.KEY_LEFT_SUPER) || Key.isDown(self, Key.KEY_RIGHT_SUPER)) {
+            mods = mods | 8;
+        }
+        return mods;
+    }
+
+    /**
+     * Converts a 4-bit wire modifier mask into KEY_MOD_* event flags.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rawMods 4-bit wire modifier mask
+     * @return combined KEY_MOD_* flags
+     */
+    i32 mapWireModifiers(i32 rawMods) {
+        i32 mapped = 0;
+        if ((rawMods & 1) != 0) {
+            mapped = mapped | Key.KEY_MOD_SHIFT;
+        }
+        if ((rawMods & 2) != 0) {
+            mapped = mapped | Key.KEY_MOD_CONTROL;
+        }
+        if ((rawMods & 4) != 0) {
+            mapped = mapped | Key.KEY_MOD_OPTION;
+        }
+        if ((rawMods & 8) != 0) {
+            mapped = mapped | Key.KEY_MOD_COMMAND;
+        }
+        return mapped;
+    }
+
+    /**
+     * Pushes a packed key event onto the ring if capacity remains.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Key instance
+     * @param windowId receiving OS window ID
+     * @param packed   64-bit packed wire payload
+     */
+    fn enqueue(self, u32 windowId, u64 packed) {
+        if (self.queueCount >= Key.QUEUE_CAPACITY) {
+            return;
+        }
+        self.queuePacked[self.queueTail] = packed;
+        self.queueWindowIds[self.queueTail] = windowId;
+        self.queueTail = (self.queueTail + 1) % Key.QUEUE_CAPACITY;
+        self.queueCount = self.queueCount + 1;
+    }
+
+    /**
+     * Fires matching discrete key-event watchers for a key transition.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      Key instance
+     * @param keyCode   KEY_* code
+     * @param kind      KEY_EVENT_* kind
+     * @param windowId  target OS window ID
+     * @param modifiers KEY_MOD_* bitmask
+     * @param clicks    tap count
+     * @param nowNs     event timestamp in nanoseconds
+     * @param holdNs    elapsed hold duration in nanoseconds
+     */
+    fn fireDiscreteWatchers(
+        self,
+        i32 keyCode,
+        i32 kind,
+        u32 windowId,
+        u32 modifiers,
+        u32 clicks,
+        u64 nowNs,
+        u64 holdNs
+    ) {
+        for (i32 i = 0; i < self.eventWatchCount; i++) {
+            i32 wk = self.eventWatchKeys[i];
+            if (wk == keyCode || wk == Key.KEY_ANY) {
+                Key slot = self.eventWatchSlots[i];
+                if (slot != null && slot.slotEventCb != null) {
+                    slot.slotEventCb(keyCode, kind, windowId, modifiers, clicks, nowNs, holdNs);
+                }
+            }
+        }
+    }
+
+    /**
+     * Evaluates and dispatches discrete key-gesture events on key transitions.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      Key instance
+     * @param windowId  target OS window ID
+     * @param keyCode   KEY_* code
+     * @param action    KEY_ACTION_UP, KEY_ACTION_DOWN, or KEY_ACTION_REPEAT
+     * @param modifiers KEY_MOD_* bitmask
+     * @param taps      tap count for this press
+     * @param nowNs     event timestamp in nanoseconds
+     */
+    fn dispatchDiscreteKeyEvent(
+        self,
+        u32 windowId,
+        i32 keyCode,
+        i32 action,
+        u32 modifiers,
+        i32 taps,
+        u64 nowNs
+    ) {
+        if (keyCode < 0 || keyCode >= Key.KEY_COUNT || self.eventWatchCount == 0) {
+            return;
+        }
+        bool hasWatcher = false;
+        for (i32 i = 0; i < self.eventWatchCount; i++) {
+            i32 wk = self.eventWatchKeys[i];
+            if (wk == keyCode || wk == Key.KEY_ANY) {
+                hasWatcher = true;
+                break;
+            }
+        }
+        if (!hasWatcher) {
+            return;
+        }
+
+        if (action == Key.KEY_ACTION_DOWN) {
+            u32 clicks = (taps > 0) ? (u32) taps : 1;
+            if (!self.eventSlotDown[keyCode]) {
+                self.eventHeldCount = self.eventHeldCount + 1;
+            }
+            self.eventSlotDown[keyCode] = true;
+            self.eventSlotHoldFired[keyCode] = false;
+            self.eventSlotWindowIds[keyCode] = windowId;
+            self.eventSlotModifiers[keyCode] = modifiers;
+            self.eventSlotClickCounts[keyCode] = clicks;
+            self.eventSlotPressTimes[keyCode] = nowNs;
+
+            i32 kind = Key.KEY_EVENT_PRESS;
+            if (clicks >= 3) {
+                kind = Key.KEY_EVENT_TRIPLE_CLICK;
+            } else if (clicks == 2) {
+                kind = Key.KEY_EVENT_DOUBLE_CLICK;
+            }
+            Key.fireDiscreteWatchers(self, keyCode, kind, windowId, modifiers, clicks, nowNs, 0);
+        } else if (action == Key.KEY_ACTION_REPEAT) {
+            if (self.eventSlotDown[keyCode] && !self.eventSlotHoldFired[keyCode]) {
+                u64 pTime = self.eventSlotPressTimes[keyCode];
+                u64 held = (nowNs >= pTime) ? (nowNs - pTime) : 0;
+                if (held >= self.eventHoldThresholdNs) {
+                    self.eventSlotHoldFired[keyCode] = true;
+                    Key.fireDiscreteWatchers(
+                        self,
+                        keyCode,
+                        Key.KEY_EVENT_HOLD,
+                        windowId,
+                        modifiers,
+                        self.eventSlotClickCounts[keyCode],
+                        nowNs,
+                        held
+                    );
+                }
+            }
+        } else if (action == Key.KEY_ACTION_UP) {
+            if (self.eventSlotDown[keyCode]) {
+                u64 pTime = self.eventSlotPressTimes[keyCode];
+                u64 held = (nowNs >= pTime) ? (nowNs - pTime) : 0;
+                u32 clicks = self.eventSlotClickCounts[keyCode];
+                bool alreadyHeld = self.eventSlotHoldFired[keyCode];
+
+                self.eventSlotDown[keyCode] = false;
+                self.eventSlotHoldFired[keyCode] = false;
+                self.eventSlotWindowIds[keyCode] = 0;
+                self.eventSlotModifiers[keyCode] = 0;
+                self.eventSlotClickCounts[keyCode] = 0;
+                self.eventSlotPressTimes[keyCode] = 0;
+                if (self.eventHeldCount > 0) {
+                    self.eventHeldCount = self.eventHeldCount - 1;
+                }
+
+                if (!alreadyHeld && held >= self.eventHoldThresholdNs) {
+                    Key.fireDiscreteWatchers(self, keyCode, Key.KEY_EVENT_HOLD, windowId, modifiers, clicks, nowNs, held);
+                }
+                Key.fireDiscreteWatchers(self, keyCode, Key.KEY_EVENT_RELEASE, windowId, modifiers, clicks, nowNs, held);
+            }
+        }
+    }
+
+    /**
+     * Emits a high-precision live event for watched keys.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self           Key instance
+     * @param windowId       focused window ID
+     * @param keyCode        KEY_* code
+     * @param down           true on press, false on release
+     * @param hardwareTimeNs kernel hardware timestamp in nanoseconds
+     * @param fromRawHid     true if delivered by raw kernel HID
+     */
+    fn emitLiveEvent(
+        self,
+        u32 windowId,
+        i32 keyCode,
+        bool down,
+        u64 hardwareTimeNs,
+        bool fromRawHid
+    ) {
+        if (!Key.isLiveWatched(self, keyCode)) {
+            return;
+        }
+        u64 recvNs = Nanotime.now();
+        u64 hwNs = (hardwareTimeNs > 0 && hardwareTimeNs <= recvNs) ? hardwareTimeNs : recvNs;
+        u64 queueLat = (recvNs >= hwNs) ? (recvNs - hwNs) : 0;
+
+        if (!fromRawHid && self.rawHidActive) {
+            u64 lastRaw = self.liveLastRawHidTimes[keyCode];
+            if (self.liveDown[keyCode] == down || (lastRaw > 0 && recvNs >= lastRaw && (recvNs - lastRaw) < 40000000)) {
+                return;
+            }
+        }
+        if (self.liveDown[keyCode] == down) {
+            return;
+        }
+
+        u64 holdDur = 0;
+        u64 relGap = self.liveReleaseGaps[keyCode];
+        if (down) {
+            if (self.liveReleaseTimes[keyCode] > 0 && hwNs >= self.liveReleaseTimes[keyCode]) {
+                relGap = hwNs - self.liveReleaseTimes[keyCode];
+            } else {
+                relGap = 0;
+            }
+            self.liveDown[keyCode] = true;
+            self.livePressCounts[keyCode] = self.livePressCounts[keyCode] + 1;
+            self.livePressTimes[keyCode] = hwNs;
+            self.liveReleaseGaps[keyCode] = relGap;
+        } else {
+            if (self.livePressTimes[keyCode] > 0 && hwNs >= self.livePressTimes[keyCode]) {
+                holdDur = hwNs - self.livePressTimes[keyCode];
+            }
+            self.liveDown[keyCode] = false;
+            self.liveReleaseTimes[keyCode] = hwNs;
+            self.liveLastHoldDurations[keyCode] = holdDur;
+        }
+        self.liveFromRawHid[keyCode] = fromRawHid;
+        self.liveLastLatencies[keyCode] = queueLat;
+        if (fromRawHid) {
+            self.liveLastRawHidTimes[keyCode] = recvNs;
+        }
+
+        u32 pressCount = self.livePressCounts[keyCode];
+        u64 pressTimeNs = self.livePressTimes[keyCode];
+        u64 releaseTimeNs = down ? (u64) 0 : hwNs;
+
+        for (i32 i = 0; i < self.liveWatchCount; i++) {
+            if (self.liveWatchKeys[i] == keyCode) {
+                Key slot = self.liveWatchSlots[i];
+                if (slot != null && slot.slotLiveCb != null) {
+                    slot.slotLiveCb(
+                        keyCode,
+                        down,
+                        fromRawHid,
+                        windowId,
+                        pressCount,
+                        hwNs,
+                        recvNs,
+                        queueLat,
+                        pressTimeNs,
+                        releaseTimeNs,
+                        holdDur
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Updates key state and enqueues a packed event with an explicit hardware timestamp.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self           Key instance
+     * @param windowId       receiving OS window ID (0 = FOCUS_BROADCAST)
+     * @param keyCode        cross-platform KEY_* code
+     * @param action         KEY_ACTION_UP, KEY_ACTION_DOWN, or KEY_ACTION_REPEAT
+     * @param tapWindowNanos multi-tap settlement window in nanoseconds
+     * @param hardwareTimeNs physical press/release time in nanoseconds (0 = now)
+     */
+    fn pushEventAt(
+        self,
+        u32 windowId,
+        i32 keyCode,
+        i32 action,
+        u64 tapWindowNanos,
+        u64 hardwareTimeNs
+    ) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return;
+        }
+        u64 now = (hardwareTimeNs > 0) ? hardwareTimeNs : Nanotime.now();
+        u64 startNs = Nanotime.startNanos();
+        u64 elapsed = (now >= startNs) ? (now - startNs) : 0;
+        u64 carrierMicros = (elapsed / 1000) & 0x3FFFFFFFFFFF;
+        i32 rawMods = Key.modifierMask(self) & 0xF;
+        u32 keyMods = (u32) Key.mapWireModifiers(rawMods);
+
+        if (action == Key.KEY_ACTION_DOWN) {
+            if (self.pressTimes[keyCode] != 0) {
+                u64 repPacked = (carrierMicros << 18)
+                    | (((u64) rawMods & 0xF) << 14)
+                    | (((u64) keyCode & 0xFFF) << 2)
+                    | (u64) Key.KEY_ACTION_REPEAT;
+                Key.enqueue(self, windowId, repPacked);
+                Key.dispatchDiscreteKeyEvent(
+                    self,
+                    windowId,
+                    keyCode,
+                    Key.KEY_ACTION_REPEAT,
+                    keyMods,
+                    self.taps[keyCode],
+                    now
+                );
+                return;
+            }
+            u64 lastRelease = self.lastReleaseTimes[keyCode];
+            u8 modsNow = (u8) rawMods;
+            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && self.lastTapMods[keyCode] == modsNow) {
+                self.taps[keyCode] = self.taps[keyCode] + 1;
+            } else {
+                self.taps[keyCode] = 1;
+            }
+            self.lastTapMods[keyCode] = modsNow;
+            self.pendingUntils[keyCode] = now + tapWindowNanos;
+            self.pressTimes[keyCode] = now;
+        } else if (action == Key.KEY_ACTION_UP) {
+            u64 prevPress = self.pressTimes[keyCode];
+            if (prevPress != 0 && now >= prevPress) {
+                self.lastHoldDurations[keyCode] = now - prevPress;
+            }
+            self.lastReleaseTimes[keyCode] = now;
+            self.pressTimes[keyCode] = 0;
+            self.longPressFired[keyCode] = false;
+        }
+
+        u64 packed = (carrierMicros << 18)
+            | (((u64) rawMods & 0xF) << 14)
+            | (((u64) keyCode & 0xFFF) << 2)
+            | ((u64) action & 0x3);
+        Key.enqueue(self, windowId, packed);
+        Key.dispatchDiscreteKeyEvent(self, windowId, keyCode, action, keyMods, self.taps[keyCode], now);
+
+        if (action == Key.KEY_ACTION_DOWN || action == Key.KEY_ACTION_UP) {
+            Key.emitLiveEvent(self, windowId, keyCode, action == Key.KEY_ACTION_DOWN, now, false);
+        }
+    }
+
+    /**
+     * Updates key state and enqueues a packed event at the current monotonic time.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self           Key instance
+     * @param windowId       receiving OS window ID (0 = FOCUS_BROADCAST)
+     * @param keyCode        cross-platform KEY_* code
+     * @param action         KEY_ACTION_UP, KEY_ACTION_DOWN, or KEY_ACTION_REPEAT
+     * @param tapWindowNanos multi-tap settlement window in nanoseconds
+     */
+    fn pushEvent(self, u32 windowId, i32 keyCode, i32 action, u64 tapWindowNanos) {
+        Key.pushEventAt(self, windowId, keyCode, action, tapWindowNanos, Nanotime.now());
+    }
+
+    /**
+     * Enqueues a translated character-typed event.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     Key instance
+     * @param windowId receiving OS window ID (0 = FOCUS_BROADCAST)
+     * @param c        UTF-16 / Unicode codepoint
+     */
+    fn pushCharEvent(self, u32 windowId, u32 c) {
+        if (!self.ready) {
+            return;
+        }
+        u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
+        u64 packed = (micros << 18) | (((u64) c & 0xFFFF) << 2) | 3;
+        Key.enqueue(self, windowId, packed);
+    }
+
+    /**
+     * Invokes one KeyHandler for a key action event.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param l          KeyHandler target
+     * @param action     KEY_ACTION_DOWN, KEY_ACTION_UP, or KEY_ACTION_REPEAT
+     * @param keyEvent   packed keyCode and KEY_MOD_* flags
+     * @param exactNanos reconstructed monotonic timestamp
+     */
+    fn deliverKeyOne(KeyHandler l, i32 action, i32 keyEvent, u64 exactNanos) {
+        if (action == Key.KEY_ACTION_DOWN) {
+            KeyHandler.dispatchKeyDown(l, keyEvent, exactNanos);
+        } else if (action == Key.KEY_ACTION_UP) {
+            KeyHandler.dispatchKeyUp(l, keyEvent, exactNanos);
+        } else if (action == Key.KEY_ACTION_REPEAT) {
+            KeyHandler.dispatchKeyRepeat(l, keyEvent, exactNanos);
+        }
+    }
+
+    /**
+     * Drains queued key and character events into global and window-scoped listeners.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Key instance
+     */
+    fn dispatchEvents(self) {
+        if (!self.ready) {
+            return;
+        }
+        while (self.queueCount > 0) {
+            u64 packed = self.queuePacked[self.queueHead];
+            u32 windowId = self.queueWindowIds[self.queueHead];
+            self.queueHead = (self.queueHead + 1) % Key.QUEUE_CAPACITY;
+            self.queueCount = self.queueCount - 1;
+
+            i32 action = (i32) (packed & 0x3);
+            u64 exactNanos = Nanotime.startNanos() + (((packed >> 18) & 0x3FFFFFFFFFFF) * 1000);
+
+            if (action == 3) {
+                u32 c = (u32) ((packed >> 2) & 0xFFFF);
+                for (i32 i = 0; i < self.listenerCount; i++) {
+                    KeyHandler.dispatchCharTyped(self.listeners[i], c);
+                }
+                for (i32 i = 0; i < self.winListenerCount; i++) {
+                    if (windowId == Key.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                        KeyHandler.dispatchCharTyped(self.winListeners[i], c);
+                    }
+                }
+                continue;
+            }
+
+            i32 keyCode = (i32) ((packed >> 2) & 0xFFF);
+            i32 modifiers = (i32) ((packed >> 14) & 0xF);
+            i32 keyEvent = keyCode | Key.mapWireModifiers(modifiers);
+
+            for (i32 i = 0; i < self.listenerCount; i++) {
+                Key.deliverKeyOne(self.listeners[i], action, keyEvent, exactNanos);
+            }
+            for (i32 i = 0; i < self.winListenerCount; i++) {
+                if (windowId == Key.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
+                    Key.deliverKeyOne(self.winListeners[i], action, keyEvent, exactNanos);
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns true if keyCode is currently pressed down.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return true when down
+     */
+    bool isDown(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return false;
+        }
+        return self.pressTimes[keyCode] != 0;
+    }
+
+    /**
+     * Returns the press timestamp in nanoseconds for keyCode, or 0 if up.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return press timestamp in nanoseconds
+     */
+    u64 pressTime(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return 0;
+        }
+        return self.pressTimes[keyCode];
+    }
+
+    /**
+     * Returns the most recent release timestamp in nanoseconds for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return release timestamp in nanoseconds
+     */
+    u64 lastReleaseTime(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return 0;
+        }
+        return self.lastReleaseTimes[keyCode];
+    }
+
+    /**
+     * Returns the most recent completed hold duration in nanoseconds for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return last hold duration in nanoseconds
+     */
+    u64 lastHoldDurationNanos(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return 0;
+        }
+        return self.lastHoldDurations[keyCode];
+    }
+
+    /**
+     * Returns the elapsed hold duration in nanoseconds if keyCode is currently down.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return current hold duration in nanoseconds, or 0 when up
+     */
+    u64 currentHoldDurationNanos(self, i32 keyCode) {
+        u64 p = Key.pressTime(self, keyCode);
+        if (p == 0) {
+            return 0;
+        }
+        return Nanotime.now() - p;
+    }
+
+    /**
+     * Returns current hold duration if keyCode is held, else last completed hold duration.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return hold duration in nanoseconds
+     */
+    u64 holdDurationNanos(self, i32 keyCode) {
+        u64 p = Key.pressTime(self, keyCode);
+        if (p != 0) {
+            return Nanotime.now() - p;
+        }
+        return Key.lastHoldDurationNanos(self, keyCode);
+    }
+
+    /**
+     * Returns nanoseconds elapsed since keyCode was last released, or 0 if never released.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return duration since release in nanoseconds
+     */
+    u64 durationSinceReleaseNanos(self, i32 keyCode) {
+        u64 r = Key.lastReleaseTime(self, keyCode);
+        if (r == 0) {
+            return 0;
+        }
+        return Nanotime.now() - r;
+    }
+
+    /**
+     * Returns the current multi-tap counter for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return tap count
+     */
+    i32 taps(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return 0;
+        }
+        return self.taps[keyCode];
+    }
+
+    /**
+     * Resets the multi-tap counter for keyCode to 0.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     */
+    fn resetTaps(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return;
+        }
+        self.taps[keyCode] = 0;
+    }
+
+    /**
+     * Returns the windowed tap-settlement phase for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return KEY_TAP_NONE, KEY_TAP_PENDING, KEY_TAP_SINGLE, KEY_TAP_DOUBLE, or KEY_TAP_TRIPLE
+     */
+    i32 tapPhase(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return Key.KEY_TAP_NONE;
+        }
+        i32 count = self.taps[keyCode];
+        if (count == 0) {
+            return Key.KEY_TAP_NONE;
+        }
+        if (Nanotime.now() < self.pendingUntils[keyCode]) {
+            return Key.KEY_TAP_PENDING;
+        }
+        if (count >= 3) {
+            return Key.KEY_TAP_TRIPLE;
+        }
+        if (count == 2) {
+            return Key.KEY_TAP_DOUBLE;
+        }
+        return Key.KEY_TAP_SINGLE;
+    }
+
+    /**
+     * Returns true if the one-shot LONG_PRESS latch is set for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return true when long-press has fired
+     */
+    bool isLongPressFired(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return false;
+        }
+        return self.longPressFired[keyCode];
+    }
+
+    /**
+     * Sets or clears the one-shot LONG_PRESS latch for keyCode.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @param fired   new latch state
+     */
+    fn setLongPressFired(self, i32 keyCode, bool fired) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return;
+        }
+        self.longPressFired[keyCode] = fired;
+    }
+
+    /**
+     * Extracts the key code from a packed keyEvent integer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param keyEvent packed keyEvent value
+     * @return key code
+     */
+    i32 code(i32 keyEvent) {
+        return keyEvent & Key.KEY_MASK_CODE;
+    }
+
+    /**
+     * Returns true if the shift modifier bit is set in keyEvent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param keyEvent packed keyEvent value
+     * @return true when shift is set
+     */
+    bool hasShift(i32 keyEvent) {
+        return (keyEvent & Key.KEY_MOD_SHIFT) != 0;
+    }
+
+    /**
+     * Returns true if the control modifier bit is set in keyEvent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param keyEvent packed keyEvent value
+     * @return true when control is set
+     */
+    bool hasControl(i32 keyEvent) {
+        return (keyEvent & Key.KEY_MOD_CONTROL) != 0;
+    }
+
+    /**
+     * Returns true if the option/alt modifier bit is set in keyEvent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param keyEvent packed keyEvent value
+     * @return true when option/alt is set
+     */
+    bool hasOption(i32 keyEvent) {
+        return (keyEvent & Key.KEY_MOD_OPTION) != 0;
+    }
+
+    /**
+     * Returns true if the command/super modifier bit is set in keyEvent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param keyEvent packed keyEvent value
+     * @return true when command/super is set
+     */
+    bool hasCommand(i32 keyEvent) {
+        return (keyEvent & Key.KEY_MOD_COMMAND) != 0;
+    }
+
+    /**
+     * Registers a discrete event-driven key watcher for press, clicks, hold, and release.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code (0..511) or KEY_ANY (-1)
+     * @param cb      callback taking (keyCode, kind, windowId, modifiers, clickCount, timestampNs, holdDurationNs)
+     * @return true when registered
+     */
+    bool addEvent(self, i32 keyCode, fn(i32, i32, u32, u32, u32, u64, u64) cb) {
+        if (!self.ready || cb == null) {
+            return false;
+        }
+        if (keyCode != Key.KEY_ANY && (keyCode < 0 || keyCode >= Key.KEY_COUNT)) {
+            return false;
+        }
+        for (i32 i = 0; i < self.eventWatchCount; i++) {
+            Key slot = self.eventWatchSlots[i];
+            if (self.eventWatchKeys[i] == keyCode && slot != null && slot.slotEventCb == cb) {
+                return true;
+            }
+        }
+        if (self.eventWatchCount >= self.eventWatchCap) {
+            i32 newCap = (self.eventWatchCap == 0) ? 16 : self.eventWatchCap * 2;
+            i32[] nKeys = i32[newCap];
+            Key[] nSlots = Key[newCap];
+            for (i32 i = 0; i < self.eventWatchCount; i++) {
+                nKeys[i] = self.eventWatchKeys[i];
+                nSlots[i] = self.eventWatchSlots[i];
+            }
+            if (self.eventWatchKeys.len > 0) {
+                deconstruct(self.eventWatchKeys);
+            }
+            if (self.eventWatchSlots.len > 0) {
+                deconstruct(self.eventWatchSlots);
+            }
+            self.eventWatchKeys = nKeys;
+            self.eventWatchSlots = nSlots;
+            self.eventWatchCap = newCap;
+        }
+        Key entry = Key(true);
+        entry.slotEventCb = cb;
+        self.eventWatchKeys[self.eventWatchCount] = keyCode;
+        self.eventWatchSlots[self.eventWatchCount] = entry;
+        self.eventWatchCount = self.eventWatchCount + 1;
+        return true;
+    }
+
+    /**
+     * Removes a previously registered discrete key-event watcher.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code or KEY_ANY (-1)
+     * @param cb      callback passed to addEvent
+     * @return true when found and removed
+     */
+    bool removeEvent(self, i32 keyCode, fn(i32, i32, u32, u32, u32, u64, u64) cb) {
+        if (!self.ready || cb == null) {
+            return false;
+        }
+        for (i32 i = 0; i < self.eventWatchCount; i++) {
+            Key entry = self.eventWatchSlots[i];
+            if (self.eventWatchKeys[i] == keyCode && entry != null && entry.slotEventCb == cb) {
+                self.eventWatchCount = self.eventWatchCount - 1;
+                self.eventWatchKeys[i] = self.eventWatchKeys[self.eventWatchCount];
+                self.eventWatchSlots[i] = self.eventWatchSlots[self.eventWatchCount];
+                self.eventWatchSlots[self.eventWatchCount] = null;
+                deconstruct(entry);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sets the hold duration threshold for KEY_EVENT_HOLD (0 resets to 400 ms).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self            Key instance
+     * @param holdThresholdNs threshold in nanoseconds
+     */
+    fn setEventHoldThreshold(self, u64 holdThresholdNs) {
+        self.eventHoldThresholdNs = (holdThresholdNs > 0) ? holdThresholdNs : Key.DEFAULT_HOLD_NS;
+    }
+
+    /**
+     * Returns the number of discrete-watched keys currently held down.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Key instance
+     * @return active held count
+     */
+    u32 eventHeldCount(self) {
+        return self.eventHeldCount;
+    }
+
+    /**
+     * Evaluates hold thresholds for currently held discrete-watched keys.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  Key instance
+     * @param nowNs current monotonic time in nanoseconds (0 = now)
+     */
+    fn pollEventHolds(self, u64 nowNs) {
+        if (!self.ready || self.eventHeldCount == 0) {
+            return;
+        }
+        u64 now = (nowNs > 0) ? nowNs : Nanotime.now();
+        for (i32 k = 0; k < Key.KEY_COUNT; k++) {
+            if (self.eventSlotDown[k] && !self.eventSlotHoldFired[k]) {
+                u64 pTime = self.eventSlotPressTimes[k];
+                u64 held = (now >= pTime) ? (now - pTime) : 0;
+                if (held >= self.eventHoldThresholdNs) {
+                    self.eventSlotHoldFired[k] = true;
+                    Key.fireDiscreteWatchers(
+                        self,
+                        k,
+                        Key.KEY_EVENT_HOLD,
+                        self.eventSlotWindowIds[k],
+                        self.eventSlotModifiers[k],
+                        self.eventSlotClickCounts[k],
+                        now,
+                        held
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Sets whether raw kernel HID input is active.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   Key instance
+     * @param active true if raw HID is active
+     */
+    fn setRawHidActive(self, bool active) {
+        self.rawHidActive = active;
+    }
+
+    /**
+     * Returns true if raw kernel HID input is active.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Key instance
+     * @return true when raw HID is active
+     */
+    bool isRawHidActive(self) {
+        return self.rawHidActive;
+    }
+
+    /**
+     * Returns true if keyCode has at least one live-event watcher.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code
+     * @return true when live-watched
+     */
+    bool isLiveWatched(self, i32 keyCode) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
+            return false;
+        }
+        for (i32 i = 0; i < self.liveWatchCount; i++) {
+            if (self.liveWatchKeys[i] == keyCode) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns total number of active live-event watchers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self Key instance
+     * @return live watcher count
+     */
+    u32 liveWatchCount(self) {
+        return (u32) self.liveWatchCount;
+    }
+
+    /**
+     * Registers a high-precision live watcher for keyCode.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code (0..511)
+     * @param cb      callback invoked on physical press and release
+     * @return true when registered
+     */
+    bool addLiveEvent(self, i32 keyCode, fn(i32, bool, bool, u32, u32, u64, u64, u64, u64, u64, u64) cb) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT || cb == null) {
+            return false;
+        }
+        for (i32 i = 0; i < self.liveWatchCount; i++) {
+            Key slot = self.liveWatchSlots[i];
+            if (self.liveWatchKeys[i] == keyCode && slot != null && slot.slotLiveCb == cb) {
+                return true;
+            }
+        }
+        if (self.liveWatchCount >= self.liveWatchCap) {
+            i32 newCap = (self.liveWatchCap == 0) ? 16 : self.liveWatchCap * 2;
+            i32[] nKeys = i32[newCap];
+            Key[] nSlots = Key[newCap];
+            for (i32 i = 0; i < self.liveWatchCount; i++) {
+                nKeys[i] = self.liveWatchKeys[i];
+                nSlots[i] = self.liveWatchSlots[i];
+            }
+            if (self.liveWatchKeys.len > 0) {
+                deconstruct(self.liveWatchKeys);
+            }
+            if (self.liveWatchSlots.len > 0) {
+                deconstruct(self.liveWatchSlots);
+            }
+            self.liveWatchKeys = nKeys;
+            self.liveWatchSlots = nSlots;
+            self.liveWatchCap = newCap;
+        }
+        Key entry = Key(true);
+        entry.slotLiveCb = cb;
+        self.liveWatchKeys[self.liveWatchCount] = keyCode;
+        self.liveWatchSlots[self.liveWatchCount] = entry;
+        self.liveWatchCount = self.liveWatchCount + 1;
+        return true;
+    }
+
+    /**
+     * Removes a previously registered live watcher for keyCode.
+     *
+     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
+     * `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self    Key instance
+     * @param keyCode KEY_* code (0..511)
+     * @param cb      callback passed to addLiveEvent
+     * @return true when found and removed
+     */
+    bool removeLiveEvent(self, i32 keyCode, fn(i32, bool, bool, u32, u32, u64, u64, u64, u64, u64, u64) cb) {
+        if (!self.ready || cb == null) {
+            return false;
+        }
+        for (i32 i = 0; i < self.liveWatchCount; i++) {
+            Key entry = self.liveWatchSlots[i];
+            if (self.liveWatchKeys[i] == keyCode && entry != null && entry.slotLiveCb == cb) {
+                self.liveWatchCount = self.liveWatchCount - 1;
+                self.liveWatchKeys[i] = self.liveWatchKeys[self.liveWatchCount];
+                self.liveWatchSlots[i] = self.liveWatchSlots[self.liveWatchCount];
+                self.liveWatchSlots[self.liveWatchCount] = null;
+                deconstruct(entry);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the human-readable name for a KEY_* code, or "" if unknown.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `""` when out of bounds or
+     * absent.
+     *
+     * @param keyCode KEY_* code
+     * @return key name string
+     */
+    string name(i32 keyCode) {
+        switch (keyCode) {
+            case Key.KEY_SPACE: { return "Space"; }
+            case Key.KEY_APOSTROPHE: { return "Apostrophe"; }
+            case Key.KEY_COMMA: { return "Comma"; }
+            case Key.KEY_MINUS: { return "Minus"; }
+            case Key.KEY_PERIOD: { return "Period"; }
+            case Key.KEY_SLASH: { return "Slash"; }
+            case Key.KEY_NUM_0: { return "0"; }
+            case Key.KEY_NUM_1: { return "1"; }
+            case Key.KEY_NUM_2: { return "2"; }
+            case Key.KEY_NUM_3: { return "3"; }
+            case Key.KEY_NUM_4: { return "4"; }
+            case Key.KEY_NUM_5: { return "5"; }
+            case Key.KEY_NUM_6: { return "6"; }
+            case Key.KEY_NUM_7: { return "7"; }
+            case Key.KEY_NUM_8: { return "8"; }
+            case Key.KEY_NUM_9: { return "9"; }
+            case Key.KEY_SEMICOLON: { return "Semicolon"; }
+            case Key.KEY_EQUAL: { return "Equal"; }
+            case Key.KEY_A: { return "A"; }
+            case Key.KEY_B: { return "B"; }
+            case Key.KEY_C: { return "C"; }
+            case Key.KEY_D: { return "D"; }
+            case Key.KEY_E: { return "E"; }
+            case Key.KEY_F: { return "F"; }
+            case Key.KEY_G: { return "G"; }
+            case Key.KEY_H: { return "H"; }
+            case Key.KEY_I: { return "I"; }
+            case Key.KEY_J: { return "J"; }
+            case Key.KEY_K: { return "K"; }
+            case Key.KEY_L: { return "L"; }
+            case Key.KEY_M: { return "M"; }
+            case Key.KEY_N: { return "N"; }
+            case Key.KEY_O: { return "O"; }
+            case Key.KEY_P: { return "P"; }
+            case Key.KEY_Q: { return "Q"; }
+            case Key.KEY_R: { return "R"; }
+            case Key.KEY_S: { return "S"; }
+            case Key.KEY_T: { return "T"; }
+            case Key.KEY_U: { return "U"; }
+            case Key.KEY_V: { return "V"; }
+            case Key.KEY_W: { return "W"; }
+            case Key.KEY_X: { return "X"; }
+            case Key.KEY_Y: { return "Y"; }
+            case Key.KEY_Z: { return "Z"; }
+            case Key.KEY_LEFT_BRACKET: { return "Left Bracket"; }
+            case Key.KEY_BACKSLASH: { return "Backslash"; }
+            case Key.KEY_RIGHT_BRACKET: { return "Right Bracket"; }
+            case Key.KEY_GRAVE_ACCENT: { return "Grave Accent"; }
+            case Key.KEY_ESCAPE: { return "Escape"; }
+            case Key.KEY_ENTER: { return "Enter"; }
+            case Key.KEY_TAB: { return "Tab"; }
+            case Key.KEY_BACKSPACE: { return "Backspace"; }
+            case Key.KEY_INSERT: { return "Insert"; }
+            case Key.KEY_DELETE: { return "Delete"; }
+            case Key.KEY_RIGHT: { return "Right"; }
+            case Key.KEY_LEFT: { return "Left"; }
+            case Key.KEY_DOWN: { return "Down"; }
+            case Key.KEY_UP: { return "Up"; }
+            case Key.KEY_PAGE_UP: { return "Page Up"; }
+            case Key.KEY_PAGE_DOWN: { return "Page Down"; }
+            case Key.KEY_HOME: { return "Home"; }
+            case Key.KEY_END: { return "End"; }
+            case Key.KEY_CAPS_LOCK: { return "Caps Lock"; }
+            case Key.KEY_SCROLL_LOCK: { return "Scroll Lock"; }
+            case Key.KEY_NUM_LOCK: { return "Num Lock"; }
+            case Key.KEY_PRINT_SCREEN: { return "Print Screen"; }
+            case Key.KEY_PAUSE: { return "Pause"; }
+            case Key.KEY_F1: { return "F1"; }
+            case Key.KEY_F2: { return "F2"; }
+            case Key.KEY_F3: { return "F3"; }
+            case Key.KEY_F4: { return "F4"; }
+            case Key.KEY_F5: { return "F5"; }
+            case Key.KEY_F6: { return "F6"; }
+            case Key.KEY_F7: { return "F7"; }
+            case Key.KEY_F8: { return "F8"; }
+            case Key.KEY_F9: { return "F9"; }
+            case Key.KEY_F10: { return "F10"; }
+            case Key.KEY_F11: { return "F11"; }
+            case Key.KEY_F12: { return "F12"; }
+            case Key.KEY_F13: { return "F13"; }
+            case Key.KEY_F14: { return "F14"; }
+            case Key.KEY_F15: { return "F15"; }
+            case Key.KEY_F16: { return "F16"; }
+            case Key.KEY_F17: { return "F17"; }
+            case Key.KEY_F18: { return "F18"; }
+            case Key.KEY_F19: { return "F19"; }
+            case Key.KEY_F20: { return "F20"; }
+            case Key.KEY_F21: { return "F21"; }
+            case Key.KEY_F22: { return "F22"; }
+            case Key.KEY_F23: { return "F23"; }
+            case Key.KEY_F24: { return "F24"; }
+            case Key.KEY_F25: { return "F25"; }
+            case Key.KEY_LEFT_SHIFT: { return "Left Shift"; }
+            case Key.KEY_LEFT_CONTROL: { return "Left Control"; }
+            case Key.KEY_LEFT_ALT: { return "Left Option"; }
+            case Key.KEY_LEFT_SUPER: { return "Left Command"; }
+            case Key.KEY_RIGHT_SHIFT: { return "Right Shift"; }
+            case Key.KEY_RIGHT_CONTROL: { return "Right Control"; }
+            case Key.KEY_RIGHT_ALT: { return "Right Option"; }
+            case Key.KEY_RIGHT_SUPER: { return "Right Command"; }
+            case Key.KEY_MENU: { return "Menu"; }
+            case Key.KEY_FN: { return "Fn"; }
+            default: { return ""; }
+        }
+    }
+}

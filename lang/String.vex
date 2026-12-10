@@ -1,0 +1,487 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.UTF8
+
+/**
+ * Utility library for immutable, NUL-terminated UTF-8 `string` values.
+ *
+ * In Vex, string literals (`"hello"`) have type `string` (immutable) and never
+ * convert implicitly to `utf8[]`. Use `String` for common immutable operations
+ * (`concatenate`, `join`, `split`, `trim`, `contains`, `toUpper`, `toLower`,
+ * `sub`), `String.toUtf8(s)` / `String.asCharArray(s)` when you need a mutable
+ * `utf8[]` buffer, and `core.re.StringBuilder` for incremental loop building.
+ *
+ * Memory & `#hotcode`: query methods (`isEmpty`, `equals`, `equalsIgnoreCase`,
+ * `startsWith`, `endsWith`, `indexOf`, `contains`) never allocate and are
+ * `#hotcode`-safe. Methods returning a new `string`, `string[]`, or `utf8[]`
+ * allocate in the active arena (`split`, `toUtf8`, and `asCharArray` return
+ * caller-owned slices that should be passed to `deconstruct(...)`).
+ *
+ * Example:
+ * ```vex
+ * string joined = String.join(", ", "a", "b", "c");
+ * string[] parts = String.split(joined, (utf8) ',');
+ * utf8[] raw = String.toUtf8("vex");
+ * deconstruct(raw);
+ * deconstruct(parts);
+ * ```
+ *
+ * @see core.lang.UTF8
+ * @see core.re.StringBuilder
+ */
+class String {
+    /**
+     * Concatenates zero or more strings into one arena-backed immutable string.
+     *
+     * @param parts variadic string arguments
+     * @return concatenated string
+     */
+    string concatenate(string... parts) {
+        bytes total = 0;
+        for (bytes i = 0; i < parts.len; i++) {
+            string p = parts[i];
+            if (p != null) {
+                total = total + p.len;
+            }
+        }
+        if (total == 0) {
+            return "";
+        }
+        utf8[] out = utf8[total];
+        bytes pos = 0;
+        for (bytes i = 0; i < parts.len; i++) {
+            string p = parts[i];
+            if (p != null) {
+                for (bytes j = 0; j < p.len; j++) {
+                    out[pos] = p[j];
+                    pos = pos + 1;
+                }
+            }
+        }
+        return UTF8.toString(out);
+    }
+
+    /**
+     * Joins variadic string parts with separator sep between adjacent parts.
+     *
+     * @param sep   separator string
+     * @param parts variadic string arguments
+     * @return joined string
+     */
+    string join(string sep, string... parts) {
+        if (parts.len == 0) {
+            return "";
+        }
+        bytes sepLen = (sep != null) ? sep.len : 0;
+        bytes total = 0;
+        for (bytes i = 0; i < parts.len; i++) {
+            if (i > 0) {
+                total = total + sepLen;
+            }
+            string p = parts[i];
+            if (p != null) {
+                total = total + p.len;
+            }
+        }
+        if (total == 0) {
+            return "";
+        }
+        utf8[] out = utf8[total];
+        bytes pos = 0;
+        for (bytes i = 0; i < parts.len; i++) {
+            if (i > 0 && sep != null) {
+                for (bytes s = 0; s < sepLen; s++) {
+                    out[pos] = sep[s];
+                    pos = pos + 1;
+                }
+            }
+            string p = parts[i];
+            if (p != null) {
+                for (bytes j = 0; j < p.len; j++) {
+                    out[pos] = p[j];
+                    pos = pos + 1;
+                }
+            }
+        }
+        return UTF8.toString(out);
+    }
+
+    /**
+     * Splits text on every occurrence of single-byte delimiter delim.
+     *
+     * @param text  source string
+     * @param delim delimiter byte
+     * @return string[] slice of segments
+     */
+    string[] split(string text, utf8 delim) {
+        if (text == null) {
+            return string[0];
+        }
+        bytes n = text.len;
+        bytes count = 1;
+        for (bytes i = 0; i < n; i++) {
+            if (text[i] == delim) {
+                count = count + 1;
+            }
+        }
+        string[] out = string[count];
+        bytes segIdx = 0;
+        bytes start = 0;
+        for (bytes i = 0; i <= n; i++) {
+            if (i == n || text[i] == delim) {
+                bytes segLen = i - start;
+                if (segLen == 0) {
+                    out[segIdx] = "";
+                } else {
+                    out[segIdx] = text[start, i];
+                }
+                segIdx = segIdx + 1;
+                start = i + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Splits text into lines on '\n' boundaries, stripping any trailing '\r'
+     * from CRLF ("\r\n") line endings.
+     *
+     * Returns an empty slice when text is null or empty. Caller owns the
+     * returned slice and should pass it to `deconstruct(...)` when done.
+     *
+     * @param text source string
+     * @return string[] slice of lines
+     */
+    string[] splitLine(string text) {
+        if (text == null || text.len == 0) {
+            return string[0];
+        }
+        bytes n = text.len;
+        bytes count = 1;
+        for (bytes i = 0; i < n; i++) {
+            if (text[i] == '\n') {
+                count = count + 1;
+            }
+        }
+        string[] out = string[count];
+        bytes lineIdx = 0;
+        bytes start = 0;
+        for (bytes i = 0; i <= n; i++) {
+            if (i == n || text[i] == '\n') {
+                bytes end = i;
+                if (end > start && text[end - 1] == '\r') {
+                    end = end - 1;
+                }
+                if (end <= start) {
+                    out[lineIdx] = "";
+                } else {
+                    out[lineIdx] = text[start, end];
+                }
+                lineIdx = lineIdx + 1;
+                start = i + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Returns true if text is null or has zero bytes.
+     *
+     * @param text candidate string
+     * @return true when empty
+     */
+    bool isEmpty(string text) {
+        return text == null || text.len == 0;
+    }
+
+    /**
+     * Returns true if a and b have identical byte contents.
+     *
+     * @param a first string
+     * @param b second string
+     * @return true when equal
+     */
+    bool equals(string a, string b) {
+        return a == b;
+    }
+
+    /**
+     * Returns true if a and b match ignoring ASCII letter case.
+     *
+     * @param a first string
+     * @param b second string
+     * @return true when equal ignoring ASCII case
+     */
+    bool equalsIgnoreCase(string a, string b) {
+        if (a == null && b == null) {
+            return true;
+        }
+        if (a == null || b == null || a.len != b.len) {
+            return false;
+        }
+        for (bytes i = 0; i < a.len; i++) {
+            u8 ca = (u8) a[i];
+            u8 cb = (u8) b[i];
+            if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
+                ca = ca + 32;
+            }
+            if (cb >= (u8) 'A' && cb <= (u8) 'Z') {
+                cb = cb + 32;
+            }
+            if (ca != cb) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if text begins with prefix.
+     *
+     * @param text   source string
+     * @param prefix prefix string
+     * @return true when text starts with prefix
+     */
+    bool startsWith(string text, string prefix) {
+        if (text == null || prefix == null || prefix.len > text.len) {
+            return false;
+        }
+        for (bytes i = 0; i < prefix.len; i++) {
+            if (text[i] != prefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if text ends with suffix.
+     *
+     * @param text   source string
+     * @param suffix suffix string
+     * @return true when text ends with suffix
+     */
+    bool endsWith(string text, string suffix) {
+        if (text == null || suffix == null || suffix.len > text.len) {
+            return false;
+        }
+        bytes off = text.len - suffix.len;
+        for (bytes i = 0; i < suffix.len; i++) {
+            if (text[off + i] != suffix[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns the first byte offset of needle inside text, or -1 if absent.
+     *
+     * @param text   haystack string
+     * @param needle substring to locate
+     * @return 0-based byte offset or -1
+     */
+    i64 indexOf(string text, string needle) {
+        if (text == null || needle == null || needle.len > text.len) {
+            return -1;
+        }
+        if (needle.len == 0) {
+            return 0;
+        }
+        bytes limit = text.len - needle.len;
+        for (bytes i = 0; i <= limit; i++) {
+            bool match = true;
+            for (bytes j = 0; j < needle.len; j++) {
+                if (text[i + j] != needle[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                return (i64) i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Returns true if needle occurs anywhere inside text.
+     *
+     * @param text   haystack string
+     * @param needle substring to search for
+     * @return true when found
+     */
+    bool contains(string text, string needle) {
+        return indexOf(text, needle) >= 0;
+    }
+
+    /**
+     * Trims leading and trailing ASCII whitespace (' ', '\t', '\r', '\n').
+     *
+     * @param text source string
+     * @return trimmed string
+     */
+    string trim(string text) {
+        if (text == null || text.len == 0) {
+            return "";
+        }
+        bytes start = 0;
+        bytes end = text.len;
+        while (start < end && (text[start] == ' ' || text[start] == '\t' ||
+                               text[start] == '\r' || text[start] == '\n')) {
+            start = start + 1;
+        }
+        while (end > start && (text[end - 1] == ' ' || text[end - 1] == '\t' ||
+                               text[end - 1] == '\r' || text[end - 1] == '\n')) {
+            end = end - 1;
+        }
+        if (start >= end) {
+            return "";
+        }
+        return text[start, end];
+    }
+
+    /**
+     * Returns a copy of text with ASCII lowercase letters converted to uppercase.
+     *
+     * @param text source string
+     * @return uppercase string
+     */
+    string toUpper(string text) {
+        if (text == null || text.len == 0) {
+            return "";
+        }
+        utf8[] out = utf8[text.len];
+        for (bytes i = 0; i < text.len; i++) {
+            u8 c = (u8) text[i];
+            if (c >= (u8) 'a' && c <= (u8) 'z') {
+                c = c - 32;
+            }
+            out[i] = (utf8) c;
+        }
+        return UTF8.toString(out);
+    }
+
+    /**
+     * Returns a copy of text with ASCII uppercase letters converted to lowercase.
+     *
+     * @param text source string
+     * @return lowercase string
+     */
+    string toLower(string text) {
+        if (text == null || text.len == 0) {
+            return "";
+        }
+        utf8[] out = utf8[text.len];
+        for (bytes i = 0; i < text.len; i++) {
+            u8 c = (u8) text[i];
+            if (c >= (u8) 'A' && c <= (u8) 'Z') {
+                c = c + 32;
+            }
+            out[i] = (utf8) c;
+        }
+        return UTF8.toString(out);
+    }
+
+    /**
+     * Repeats text count times into a new string.
+     *
+     * @param text  source string
+     * @param count number of repetitions
+     * @return repeated string
+     */
+    string repeat(string text, bytes count) {
+        if (text == null || text.len == 0 || count == 0) {
+            return "";
+        }
+        bytes total = text.len * count;
+        utf8[] out = utf8[total];
+        bytes pos = 0;
+        for (bytes c = 0; c < count; c++) {
+            for (bytes i = 0; i < text.len; i++) {
+                out[pos] = text[i];
+                pos = pos + 1;
+            }
+        }
+        return UTF8.toString(out);
+    }
+
+    /**
+     * Returns a substring over the half-open byte range [start, end).
+     *
+     * @param text  source string
+     * @param start inclusive start byte offset
+     * @param end   exclusive end byte offset
+     * @return sliced string
+     */
+    string sub(string text, bytes start, bytes end) {
+        if (text == null || start >= end) {
+            return "";
+        }
+        return text[start, end];
+    }
+
+    /**
+     * Returns a substring over the half-open byte range [start, end).
+     *
+     * @param text  source string
+     * @param start inclusive start byte offset
+     * @param end   exclusive end byte offset
+     * @return sliced string
+     */
+    string substring(string text, bytes start, bytes end) {
+        return sub(text, start, end);
+    }
+
+    /**
+     * Copies an immutable string into a newly allocated mutable utf8[] buffer.
+     *
+     * @param text source string
+     * @return mutable utf8[] copy of text
+     */
+    utf8[] toUtf8(string text) {
+        return UTF8.fromString(text);
+    }
+
+    /**
+     * Alias for toUtf8: converts an immutable string into a mutable utf8[] slice.
+     *
+     * @param text source string
+     * @return mutable utf8[] copy of text
+     */
+    utf8[] asCharArray(string text) {
+        return UTF8.fromString(text);
+    }
+
+    /**
+     * Converts any primitive value (numbers, booleans, characters, SIMD vectors,
+     * matrices, `utf8[]`, or `string`) into an arena-backed immutable `string`.
+     *
+     * Vectors format as `[x, y, ...]` and matrices format column-by-column as
+     * `[c0.x, c0.y, ...][c1.x, c1.y, ...]`. Allocates in the active arena (not
+     * `#hotcode`-safe).
+     *
+     * @param value primitive value to format
+     * @return formatted immutable string
+     */
+    #intrinsic
+    string parse(any value);
+}

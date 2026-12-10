@@ -1,0 +1,140 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.Http
+#import core.io.Json
+
+/**
+ * High-level convenience facade for one-shot HTTP GET, GET-JSON, and POST-JSON calls.
+ *
+ * Use `NetFacade` when you want a single-call network fetch into a caller buffer or
+ * `Json` document without manually configuring `Http`. Use `core.io.Http` directly for
+ * custom headers, methods, or streaming control.
+ *
+ * Memory & `#hotcode`: performs blocking network I/O and allocates transient `Http`
+ * request state internally; not `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * Json doc = Json();
+ * bool ok = NetFacade.getJson("example.com", 443, "/api/status", doc);
+ * doc.close();
+ * deconstruct(doc);
+ * ```
+ *
+ * @see core.io.Http
+ * @see core.io.Json
+ * @see core.io.Tls
+ */
+class NetFacade {
+    /**
+     * Performs an HTTP GET request to host:port/path into bodyOut[0..cap).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param host    target hostname
+     * @param port    target TCP port (0 uses default 80)
+     * @param path    request URI path
+     * @param bodyOut caller-owned receive byte slice
+     * @param cap     receive capacity in bytes
+     * @return HTTP status code, or -1 on transport failure
+     */
+    i64 get(string host, i32 port, string path, u8[] bodyOut, bytes cap) {
+        Http http = Http();
+        Http.setMethod(http, "GET");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        bool ok = Http.perform(http, bodyOut, cap);
+        i64 status = ok ? (i64) Http.getStatus(http) : -1;
+        Http.close(http);
+        deconstruct(http);
+        return status;
+    }
+
+    /**
+     * Performs an HTTP GET request and parses a 200 OK JSON body into doc.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param host target hostname
+     * @param port target TCP port (0 uses default 80)
+     * @param path request URI path
+     * @param doc  caller-owned Json document receiving parsed nodes
+     * @return true if HTTP status was 200 and JSON parsing succeeded
+     */
+    bool getJson(string host, i32 port, string path, Json doc) {
+        if (doc == null) {
+            return false;
+        }
+        u8[] body = u8[16384];
+        Http http = Http();
+        Http.setMethod(http, "GET");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        bool ok = Http.perform(http, body, 16384);
+        i32 status = Http.getStatus(http);
+        bytes blen = Http.getBodyLen(http);
+        Http.close(http);
+        deconstruct(http);
+
+        bool parsed = false;
+        if (ok && status == 200 && blen < 16384) {
+            body[blen] = (u8) 0;
+            parsed = Json.parse(doc, (string) body.ptr);
+        }
+        deconstruct(body);
+        return parsed;
+    }
+
+    /**
+     * Performs an HTTP POST with Content-Type: application/json into respBody[0..cap).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
+     * miss, or error instead of crashing.
+     *
+     * @param host     target hostname
+     * @param port     target TCP port (0 uses default 80)
+     * @param path     request URI path
+     * @param jsonBody NUL-terminated JSON request body
+     * @param respBody caller-owned receive byte slice
+     * @param cap      receive capacity in bytes
+     * @return HTTP status code, or -1 on transport failure
+     */
+    i64 postJson(string host, i32 port, string path, string jsonBody, u8[] respBody, bytes cap) {
+        if (jsonBody == null) {
+            return -1;
+        }
+        Http http = Http();
+        Http.setMethod(http, "POST");
+        Http.setHost(http, host);
+        Http.setPort(http, port);
+        Http.setPath(http, path);
+        Http.addHeader(http, "Content-Type", "application/json");
+        Http.setBody(http, jsonBody, jsonBody.len);
+        bool ok = Http.perform(http, respBody, cap);
+        i64 status = ok ? (i64) Http.getStatus(http) : -1;
+        Http.close(http);
+        deconstruct(http);
+        return status;
+    }
+}

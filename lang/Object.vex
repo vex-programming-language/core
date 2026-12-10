@@ -1,0 +1,190 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.Class
+
+/**
+ * Universal type-layout, identity, hashing, and null-safety intrinsics.
+ *
+ * Vex does not expose C's `sizeof` or `alignof` operators as keywords; use
+ * `Object.size(T)` and `Object.align(T)` instead. Class handles also cannot be
+ * compared with `==` (compile-time `[EQ]` error); use `Object.equals(a, b)` or
+ * `Object.isSame(a, b)` for handle identity checks.
+ *
+ * All methods on `Object` are zero-allocation compiler intrinsics and are safe
+ * to call inside `#hotcode` functions.
+ *
+ * Example:
+ * ```vex
+ * bytes sz = Object.size(i64);
+ * Object.requireNotNull(handle, "expected live handle");
+ * bool same = Object.isSame(a, b);
+ * ```
+ *
+ * @see core.lang.Class
+ */
+class Object {
+    /**
+     * Returns the byte size of a primitive type, class payload struct, or expression.
+     *
+     * Evaluated at compile time (zero runtime cost, `#hotcode`-safe). When passed a
+     * class name `Foo`, returns the size of `Foo`'s underlying `struct {}` payload
+     * rather than the 16-byte handle wrapper.
+     *
+     * @param value type name or value expression
+     * @return size in bytes
+     * @see Object.align
+     */
+    #intrinsic
+    bytes size(any value);
+
+    /**
+     * Returns the required alignment in bytes of a type or expression.
+     *
+     * Evaluated at compile time (zero runtime cost, `#hotcode`-safe).
+     *
+     * @param value type name or value expression
+     * @return alignment requirement in bytes (power of two)
+     * @see Object.size
+     */
+    #intrinsic
+    bytes align(any value);
+
+    /**
+     * Computes a deterministic 64-bit hash digest for a class handle, string, or
+     * primitive value.
+     *
+     * For class handles, hashes identity (`id ^ ptr`); for `string`, hashes UTF-8
+     * byte contents; for primitives, mixes the raw 64-bit value. Zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param value value to hash
+     * @return 64-bit hash digest
+     */
+    #intrinsic
+    u64 hash(any value);
+
+    /**
+     * Compares two values for equality: handle identity for class handles, byte
+     * equality for strings, and value equality for primitives.
+     *
+     * Use this instead of `==` when comparing class handles (`==` on class handles
+     * is rejected with `[EQ]`). Zero allocations (`#hotcode`-safe).
+     *
+     * @param a first value
+     * @param b second value
+     * @return true when equal
+     * @see Object.isSame
+     */
+    #intrinsic
+    bool equals(any a, any b);
+
+    /**
+     * Checks strict reference identity between two class handles (same pointer and
+     * same generation id) or value identity for primitives.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param a first value
+     * @param b second value
+     * @return true when both refer to the exact same live instance
+     * @see Object.equals
+     */
+    #intrinsic
+    bool isSame(any a, any b);
+
+    /**
+     * Returns the runtime `Class` descriptor for a class handle or boxed `any`,
+     * or `null` when passed an untyped naked `any`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value class handle or boxed `any`
+     * @return immutable runtime `Class` descriptor, or null when untyped
+     * @see core.lang.Class.of
+     */
+    #intrinsic
+    Class typeOf(any value);
+
+    /**
+     * Returns the exact case-sensitive class name of a handle or boxed `any`, or
+     * `""` when untyped.
+     *
+     * Returns a static string literal (no allocation, `#hotcode`-safe).
+     *
+     * @param value class handle or boxed `any`
+     * @return class name string, or "" when untyped
+     * @see core.lang.Class.name
+     */
+    #intrinsic
+    string typeName(any value);
+
+    /**
+     * Returns true when a class handle, slice, string, or `any` value is null
+     * (for class handles, either `ptr == null` or `id == 0`).
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value handle, slice, string, or any
+     * @return true when null
+     * @see Object.requireNotNull
+     */
+    #intrinsic
+    bool isNull(any value);
+
+    /**
+     * Asserts that `value` is non-null; if null, prints a source-tagged
+     * `NULL_FAULT` diagnostic to stderr and aborts immediately (`SIGABRT`).
+     *
+     * Use at API boundaries when null represents an unrecoverable caller bug.
+     * Zero allocations on the non-null fast path (`#hotcode`-safe).
+     *
+     * @param value handle, slice, string, or any to verify
+     * @see Object.isNull
+     */
+    #intrinsic
+    fn requireNotNull(any value);
+
+    /**
+     * Asserts that `value` is non-null; if null, prints `message` along with a
+     * source-tagged `NULL_FAULT` diagnostic to stderr and aborts (`SIGABRT`).
+     *
+     * Zero allocations on the non-null fast path (`#hotcode`-safe).
+     *
+     * @param value   handle, slice, string, or any to verify
+     * @param message diagnostic message printed on null fault
+     * @see Object.isNull
+     */
+    #intrinsic
+    fn requireNotNull(any value, string message);
+
+    /**
+     * Returns the raw memory address of a class handle's backing payload, slice
+     * data buffer, string literal/buffer, boxed `any` payload, or addressable
+     * value as a `u64` (`0` when null).
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value handle, slice, string, any, or addressable value
+     * @return raw 64-bit memory address (0 when null)
+     */
+    #intrinsic
+    u64 address(any value);
+}

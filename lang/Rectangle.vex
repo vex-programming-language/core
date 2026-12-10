@@ -1,27 +1,62 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.lang
 
 /**
- * Axis-aligned rectangle in native hardware pixel space.
+ * Mutable 2D axis-aligned floating-point rectangle (`x, y, width, height`) for layout and hit-testing.
  *
- * Uses top-left origin with +Y down and f32 coordinates for sub-pixel layout
- * precision. A rectangle is empty when width <= 0 or height <= 0. Predicates
- * treat touching edges as contained.
+ * Use `Rectangle` for UI bounds, scissor regions, and 2D AABB tests. All geometric
+ * transforms (`translate`, `inflate`, `inset`, `intersection`, `merge`) write into a
+ * caller-provided `dest` rectangle to avoid temporary allocations in `#hotcode` layout
+ * passes.
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle. Every getter, setter, transform,
+ * and containment/intersection test performs zero allocations (`#hotcode`-safe). Release
+ * with `deconstruct(r)`.
+ *
+ * Example:
+ * ```vex
+ * Rectangle r = Rectangle(0.0, 0.0, 100.0, 50.0);
+ * bool hit = r.containsPoint(10.0, 20.0);
+ * deconstruct(r);
+ * ```
  *
  * @field x      top-left x in native pixels
  * @field y      top-left y in native pixels (Y-down)
  * @field width  extent along +X in native pixels
  * @field height extent along +Y in native pixels
+ * @see core.lang.Point
+ * @see core.structures.Bvh
  */
 class Rectangle {
     struct {
-        public f32 x,
-        public f32 y,
-        public f32 width,
-        public f32 height
+        f32 x,
+        f32 y,
+        f32 width,
+        f32 height
     }
 
     /**
      * Constructs an empty Rectangle at the origin (0, 0, 0, 0).
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
      */
     construct() {
         self.x = (f32) 0.0;
@@ -32,6 +67,9 @@ class Rectangle {
 
     /**
      * Constructs a Rectangle with explicit bounds.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
      *
      * @param x      top-left x coordinate
      * @param y      top-left y coordinate
@@ -48,6 +86,8 @@ class Rectangle {
     /**
      * Sets the top-left x coordinate.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @param x    new x coordinate
      */
@@ -57,6 +97,8 @@ class Rectangle {
 
     /**
      * Sets the top-left y coordinate.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self rectangle instance
      * @param y    new y coordinate
@@ -68,6 +110,8 @@ class Rectangle {
     /**
      * Sets the horizontal extent.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self  rectangle instance
      * @param width new width
      */
@@ -78,6 +122,8 @@ class Rectangle {
     /**
      * Sets the vertical extent.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self   rectangle instance
      * @param height new height
      */
@@ -87,6 +133,8 @@ class Rectangle {
 
     /**
      * Sets all four bounds of the rectangle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self   rectangle instance
      * @param x      top-left x coordinate
@@ -104,6 +152,8 @@ class Rectangle {
     /**
      * Returns the top-left x coordinate.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return x coordinate
      */
@@ -113,6 +163,8 @@ class Rectangle {
 
     /**
      * Returns the top-left y coordinate.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self rectangle instance
      * @return y coordinate
@@ -124,6 +176,8 @@ class Rectangle {
     /**
      * Returns the horizontal extent.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return width
      */
@@ -133,6 +187,8 @@ class Rectangle {
 
     /**
      * Returns the vertical extent.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self rectangle instance
      * @return height
@@ -144,6 +200,8 @@ class Rectangle {
     /**
      * Returns the left edge coordinate (x).
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return left edge x
      */
@@ -153,6 +211,8 @@ class Rectangle {
 
     /**
      * Returns the top edge coordinate (y).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self rectangle instance
      * @return top edge y
@@ -164,6 +224,8 @@ class Rectangle {
     /**
      * Returns the right edge coordinate (x + width).
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return right edge x
      */
@@ -174,6 +236,8 @@ class Rectangle {
     /**
      * Returns the bottom edge coordinate (y + height).
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return bottom edge y
      */
@@ -183,6 +247,8 @@ class Rectangle {
 
     /**
      * Copies this rectangle's bounds into dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self source rectangle
      * @param dest destination rectangle
@@ -196,6 +262,8 @@ class Rectangle {
 
     /**
      * Translates this rectangle by (dx, dy) into dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self source rectangle
      * @param dx   horizontal offset
@@ -212,6 +280,8 @@ class Rectangle {
     /**
      * Expands this rectangle outward by dx horizontally and dy vertically on each side into dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self source rectangle
      * @param dx   horizontal expansion per side
      * @param dy   vertical expansion per side
@@ -226,6 +296,8 @@ class Rectangle {
 
     /**
      * Insets this rectangle by (l, t, r, b) clamped to non-negative dimensions into dest.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self source rectangle
      * @param l    left inset
@@ -249,6 +321,8 @@ class Rectangle {
 
     /**
      * Computes the intersection of this rectangle and b into dest (empty if disjoint).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first rectangle
      * @param b    second rectangle
@@ -279,6 +353,8 @@ class Rectangle {
     /**
      * Computes the bounding union of this rectangle and b into dest.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self first rectangle
      * @param b    second rectangle
      * @param dest destination rectangle
@@ -301,6 +377,8 @@ class Rectangle {
     /**
      * Returns true when width <= 0 or height <= 0.
      *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
      * @param self rectangle instance
      * @return true if empty
      */
@@ -310,6 +388,9 @@ class Rectangle {
 
     /**
      * Returns true when point (px, py) lies inside or on the boundary of this rectangle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
      *
      * @param self rectangle instance
      * @param px   point x coordinate
@@ -328,6 +409,9 @@ class Rectangle {
 
     /**
      * Returns true when inner lies completely within or on the boundary of this rectangle.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
      *
      * @param self  outer rectangle
      * @param inner inner rectangle
@@ -348,6 +432,9 @@ class Rectangle {
 
     /**
      * Returns true when this rectangle and b have non-empty overlap.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
      *
      * @param self first rectangle
      * @param b    second rectangle
@@ -371,6 +458,8 @@ class Rectangle {
 
     /**
      * Returns true when this rectangle and b have identical bounds.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self first rectangle
      * @param b    second rectangle

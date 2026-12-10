@@ -1,0 +1,186 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Weighted probabilistic value holder returning `object` with probability `weight / total`.
+ *
+ * Use `Probable` for loot tables, stochastic sampling, or A/B rollout gates. Supports
+ * both deterministic sampling (`sample(self, roll)`) and internal PRNG sampling
+ * (`get(self)`).
+ *
+ * Memory & `#hotcode`: `construct` allocates the handle. All getters, setters,
+ * `sample`, and `get` perform zero allocations (`#hotcode`-safe). Release with
+ * `deconstruct(p)`.
+ *
+ * Example:
+ * ```vex
+ * Probable p = Probable(null, 25, 100);
+ * any picked = p.sample(10);
+ * deconstruct(p);
+ * ```
+ *
+ * @field object payload value
+ * @field weight selection weight numerator
+ * @field total  selection weight denominator
+ * @field seed   internal xorshift64 PRNG state
+ * @see core.structures.Random
+ * @see core.structures.ReactiveProbable
+ */
+class Probable {
+    struct {
+        any object,
+        u32 weight,
+        u32 total,
+        u64 seed
+    }
+
+    /**
+     * Constructs a Probable weighted entry with a default PRNG seed.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param object payload value
+     * @param weight selection weight numerator
+     * @param total  selection weight denominator
+     */
+    construct(any object, u32 weight, u32 total) {
+        self.object = object;
+        self.weight = weight;
+        self.total = total;
+        self.seed = (u64) 0x9E3779B97F4A7C15;
+    }
+
+    /**
+     * Returns the stored payload value.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self probable instance
+     * @return payload value
+     */
+    any object(self) {
+        return self.object;
+    }
+
+    /**
+     * Returns the selection weight numerator.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self probable instance
+     * @return weight
+     */
+    u32 weight(self) {
+        return self.weight;
+    }
+
+    /**
+     * Returns the selection weight denominator.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self probable instance
+     * @return total weight
+     */
+    u32 total(self) {
+        return self.total;
+    }
+
+    /**
+     * Replaces the stored payload value.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   probable instance
+     * @param object new payload value
+     */
+    fn setObject(self, any object) {
+        self.object = object;
+    }
+
+    /**
+     * Updates the selection weight numerator.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   probable instance
+     * @param weight new weight
+     */
+    fn setWeight(self, u32 weight) {
+        self.weight = weight;
+    }
+
+    /**
+     * Updates the selection weight denominator.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  probable instance
+     * @param total new total weight
+     */
+    fn setTotal(self, u32 total) {
+        self.total = total;
+    }
+
+    /**
+     * Samples the payload against an explicit 64-bit random roll.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `null` when absent or
+     * invalid.
+     *
+     * @param self probable instance
+     * @param roll 64-bit unsigned random sample
+     * @return payload if selected, or null otherwise
+     */
+    any sample(self, u64 roll) {
+        if (self.total == (u32) 0 || self.weight == (u32) 0) {
+            return null;
+        }
+        if (self.weight >= self.total) {
+            return self.object;
+        }
+        u64 masked = roll & (u64) 0x7FFFFFFFFFFFFFFF;
+        if ((masked % (u64) self.total) < (u64) self.weight) {
+            return self.object;
+        }
+        return null;
+    }
+
+    /**
+     * Advances the internal PRNG and returns the payload if selected, or null.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self probable instance
+     * @return payload if selected, or null otherwise
+     */
+    any get(self) {
+        u64 x = self.seed;
+        if (x == (u64) 0) {
+            x = (u64) 0x9E3779B97F4A7C15;
+        }
+        x = x ^ (x << 13);
+        x = x ^ (x >> 7);
+        x = x ^ (x << 17);
+        self.seed = x;
+        return Probable.sample(self, x);
+    }
+}

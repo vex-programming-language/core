@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+
+/**
+ * Per-thread `u64` slot table indexed by `u32 threadId` with automatic capacity growth.
+ *
+ * Use `Local` to store thread-local values keyed by a small dense thread ID without
+ * cross-thread contention. Out-of-bounds reads return `0`; writes grow `slots` as needed.
+ *
+ * Memory & `#hotcode`: `construct` and `set` (when `threadId >= slotCap`) allocate in
+ * the active arena. `get` and in-bounds `set` perform zero allocations (`#hotcode`-safe).
+ * Release with `deconstruct(loc)`.
+ *
+ * Example:
+ * ```vex
+ * Local loc = Local();
+ * loc.set(0, 99);
+ * u64 v = loc.get(0);
+ * deconstruct(loc);
+ * ```
+ *
+ * @field slots   arena-backed 64-bit slot table indexed by threadId
+ * @field slotCap current allocated slot capacity
+ * @see core.lang.Global
+ * @see core.concurrent.Thread
+ */
+class Local {
+    struct {
+        u64[] slots,
+        bytes slotCap
+    }
+
+    /**
+     * Constructs an empty Local slot table.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.slots = u64[0];
+        self.slotCap = 0;
+    }
+
+    /**
+     * Doubles slot capacity until threadId fits, zero-initializing new slots.
+     *
+     * @param self     local table instance
+     * @param threadId target thread identifier
+     * @return true on success
+     */
+    private bool grow(self, u32 threadId) {
+        bytes need = (bytes) threadId + 1;
+        bytes newCap = (self.slotCap > 0) ? self.slotCap : 8;
+        while (newCap < need) {
+            newCap = newCap * 2;
+        }
+        u64[] nb = u64[newCap];
+        for (bytes i = 0; i < self.slotCap; i++) {
+            nb[i] = self.slots[i];
+        }
+        self.slots = nb;
+        self.slotCap = newCap;
+        return true;
+    }
+
+    /**
+     * Returns the value stored for threadId, or 0 if not yet assigned.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     local table instance
+     * @param threadId thread identifier
+     * @return stored 64-bit value or 0
+     */
+    u64 get(self, u32 threadId) {
+        bytes idx = (bytes) threadId;
+        if (idx >= self.slotCap) {
+            return (u64) 0;
+        }
+        return self.slots[idx];
+    }
+
+    /**
+     * Stores value for threadId, growing the backing table if needed.
+     *
+     * May allocate in the active arena on capacity growth (not `#hotcode`-safe when
+     * growing).
+     *
+     * @param self     local table instance
+     * @param threadId thread identifier
+     * @param value    64-bit value to store
+     */
+    fn set(self, u32 threadId, u64 value) {
+        bytes idx = (bytes) threadId;
+
+        if (idx >= self.slotCap)
+            if (!Local.grow(self, threadId))
+                return;
+
+        self.slots[idx] = value;
+    }
+}

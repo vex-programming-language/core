@@ -1,0 +1,281 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+#import core.structures.ReactiveEngine
+
+/**
+ * Thread-safe reactive object handle wrapper backed by `ReactiveEngine`.
+ *
+ * Use `ReactiveObject` to observe reference/handle replacements across threads with
+ * watcher callbacks and `drain(self)` delivery.
+ *
+ * Memory & `#hotcode`: `construct` allocates the backing `ReactiveEngine`. `get`, `set`,
+ * and `drain` perform zero arena allocations (`#hotcode`-safe). Call `close(self)` and
+ * `deconstruct(ro)` when done.
+ *
+ * Example:
+ * ```vex
+ * ReactiveObject ro = ReactiveObject();
+ * ro.set(null);
+ * ro.close();
+ * deconstruct(ro);
+ * ```
+ *
+ * @field engine  underlying atomic reactive word engine
+ * @field object  currently bound object handle
+ * @field version monotonic non-zero version counter for distinct non-null objects
+ * @see core.structures.ReactiveEngine
+ * @see core.structures.ReactivePrimitive
+ */
+class ReactiveObject {
+    struct {
+        ReactiveEngine engine,
+        any object,
+        u64 version
+    }
+
+    /**
+     * Constructs an empty ReactiveObject initialized to null.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     */
+    construct() {
+        self.engine = ReactiveEngine((u64) 0);
+        self.object = (any) 0;
+        self.version = (u64) 0;
+    }
+
+    /**
+     * Constructs a ReactiveObject initialized to initialObject.
+     *
+     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
+     * with `deconstruct(...)`.
+     *
+     * @param initialObject initial object handle
+     */
+    construct(any initialObject) {
+        self.object = initialObject;
+        if (initialObject.ptr != null) {
+            self.version = (u64) 1;
+            self.engine = ReactiveEngine((u64) 1);
+        } else {
+            self.version = (u64) 0;
+            self.engine = ReactiveEngine((u64) 0);
+        }
+    }
+
+    /**
+     * Releases all observer state in the underlying engine.
+     *
+     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     *
+     * @param self ReactiveObject instance
+     */
+    fn close(self) {
+        ReactiveEngine.close(self.engine);
+        self.object = (any) 0;
+    }
+
+    /**
+     * Stores a new object handle and marks the engine dirty without firing observers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveObject instance
+     * @param obj  new object handle
+     */
+    fn set(self, any obj) {
+        if (obj.ptr == null) {
+            self.object = (any) 0;
+            ReactiveEngine.store(self.engine, (u64) 0);
+            return;
+        }
+        if (obj.ptr != self.object.ptr) {
+            self.version = self.version + (u64) 1;
+        }
+        self.object = obj;
+        ReactiveEngine.store(self.engine, self.version);
+    }
+
+    /**
+     * Reads the current object handle, firing any onGet observers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveObject instance
+     * @return current object handle
+     */
+    any get(self) {
+        u64 w = ReactiveEngine.load(self.engine);
+        if (w == (u64) 0) {
+            return (any) 0;
+        }
+        return self.object;
+    }
+
+    /**
+     * Drains pending writes and dispatches onSet, onChanged, and onNullptr observers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveObject instance
+     * @return true if a dirty batch was drained
+     */
+    bool drain(self) {
+        return ReactiveEngine.drain(self.engine);
+    }
+
+    /**
+     * Registers an onSet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchSet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.watchSet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onSet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchSet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchSet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onChanged observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchChanged(self, fn(u64, u64, any) cb, any userdata) {
+        return ReactiveEngine.watchChanged(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onChanged observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchChanged(self, fn(u64, u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchChanged(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onGet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchGet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.watchGet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onGet observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchGet(self, fn(u64, any) cb, any userdata) {
+        return ReactiveEngine.unwatchGet(self.engine, cb, userdata);
+    }
+
+    /**
+     * Registers an onNullptr observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       observer callback
+     * @param userdata opaque context pointer
+     * @return true if registered
+     */
+    bool watchNullptr(self, fn(any) cb, any userdata) {
+        return ReactiveEngine.watchNullptr(self.engine, cb, userdata);
+    }
+
+    /**
+     * Removes an onNullptr observer.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     ReactiveObject instance
+     * @param cb       registered callback
+     * @param userdata registered context pointer
+     * @return true if removed
+     */
+    bool unwatchNullptr(self, fn(any) cb, any userdata) {
+        return ReactiveEngine.unwatchNullptr(self.engine, cb, userdata);
+    }
+
+    /**
+     * Returns true if a store occurred since the last drain.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveObject instance
+     * @return dirty state
+     */
+    bool isDirty(self) {
+        return ReactiveEngine.isDirty(self.engine);
+    }
+
+    /**
+     * Returns the total count of active observers across all channels.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self ReactiveObject instance
+     * @return active observer count
+     */
+    bytes observerCount(self) {
+        return ReactiveEngine.observerCount(self.engine);
+    }
+}

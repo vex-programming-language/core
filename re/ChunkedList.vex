@@ -1,14 +1,51 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
 #package core.re
 
 #import core.lang.System
 
 /**
- * Dynamic list that grows capacity in fixed-size chunks.
+ * Linear-growth dynamic list that expands capacity in fixed `chunkSize` increments.
  *
- * @field data      backing element slice
+ * Use `ChunkedList<T>` when memory headroom is tight and doubling growth (as in
+ * `core.structures.ArrayList`) would over-allocate. Trade-off: repeated `add` calls
+ * beyond `chunkSize` pay O(n) copy overhead more frequently than doubling.
+ *
+ * Memory & `#hotcode`: `construct` and `add` (when `count == cap`) allocate a new
+ * arena slice of `cap + chunkSize` elements. `get`, `set`, `len`, and `clear` never
+ * allocate and are `#hotcode`-safe. Call `deconstruct(list)` when done.
+ *
+ * Example:
+ * ```vex
+ * ChunkedList<i32> xs = ChunkedList(32);
+ * xs.add(10);
+ * xs.add(20);
+ * i32 first = xs.get(0);
+ * deconstruct(xs);
+ * ```
+ *
+ * @field data      backing arena element slice
  * @field count     number of active elements
  * @field cap       allocated capacity in elements
- * @field chunkSize number of elements added per growth step
+ * @field chunkSize fixed element increment added on each growth
+ * @see core.structures.ArrayList
+ * @see core.structures.List
  */
 class ChunkedList {
     struct<T> {
@@ -19,9 +56,12 @@ class ChunkedList {
     }
 
     /**
-     * Constructs an empty ChunkedList with the specified chunk growth size.
+     * Constructs an empty ChunkedList that grows by `chunkSize` elements at a time.
      *
-     * @param chunkSize elements per chunk (defaults to 16 if zero)
+     * Defaults `chunkSize` to 16 when `chunkSize == 0`. Allocates the initial chunk in
+     * the active arena; not `#hotcode`-safe.
+     *
+     * @param chunkSize elements per growth chunk (0 defaults to 16)
      */
     construct(bytes chunkSize) {
         bytes cs = chunkSize > 0 ? chunkSize : 16;
@@ -32,10 +72,12 @@ class ChunkedList {
     }
 
     /**
-     * Appends an element to the end of the list, growing by chunkSize if full.
+     * Appends `val` to the end of the list, growing capacity by `chunkSize` when full.
+     *
+     * Complexity: O(1) when `count < cap`; O(n) on chunk boundary reallocation.
      *
      * @param self list instance
-     * @param val  element to append
+     * @param val  element value to append
      */
     fn add(self, T val) {
         if (self.count == self.cap) {
@@ -52,11 +94,14 @@ class ChunkedList {
     }
 
     /**
-     * Returns the element at the given index.
+     * Returns the element at 0-based index `idx`.
+     *
+     * Precondition: `idx < len(self)`; otherwise aborts via
+     * `System.crash("ChunkedList.get: index out of bounds")`. O(1) time, `#hotcode`-safe.
      *
      * @param self list instance
-     * @param idx  zero-based element index
-     * @return element at idx
+     * @param idx  0-based element index
+     * @return element stored at `idx`
      */
     T get(self, bytes idx) {
         if (idx >= self.count) {
@@ -66,11 +111,14 @@ class ChunkedList {
     }
 
     /**
-     * Overwrites the element at the given index.
+     * Overwrites the element at 0-based index `idx` with `val`.
+     *
+     * Precondition: `idx < len(self)`; otherwise aborts via
+     * `System.crash("ChunkedList.set: index out of bounds")`. O(1) time, `#hotcode`-safe.
      *
      * @param self list instance
-     * @param idx  zero-based element index
-     * @param val  new element value
+     * @param idx  0-based element index
+     * @param val  replacement element value
      */
     fn set(self, bytes idx, T val) {
         if (idx >= self.count) {
@@ -80,17 +128,21 @@ class ChunkedList {
     }
 
     /**
-     * Returns the number of active elements in the list.
+     * Returns the number of active elements currently stored in the list.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return active element count
+     * @return active element count (>= 0)
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Resets the active element count to zero without releasing capacity.
+     * Resets the active element count to 0 while retaining allocated capacity.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
      */
