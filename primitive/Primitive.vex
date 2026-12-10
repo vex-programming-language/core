@@ -1,0 +1,392 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Ceremonial registry of every built-in value primitive in vex lang.
+ *
+ * Everything in `core.primitive` is automatically available in every compilation unit
+ * without an explicit `#import` -- just as `u32 x = (u32) 0;` works directly inside
+ * `main()`. Use the sibling classes in `core.primitive` (`Atomic`, `Final`, `Maybe`,
+ * `Probable`, `Future`, `Sync`, `Reactive`, `Lazy`, `Parallel`, `Annotation`) for
+ * generic primitive wrappers and compiler annotations.
+ *
+ * Memory & `#hotcode`: Pure ceremonial registry with zero state and zero
+ * allocations (`#hotcode`-safe). Never instantiated or deconstructed.
+ *
+ * Example:
+ * ```vex
+ * u32 count = (u32) 32;
+ * i128 huge = (i128) 1000000;
+ * bool ok = true;
+ * ```
+ *
+ * @see core.primitive.Annotation
+ * @see core.primitive.Atomic
+ * @see core.primitive.Final
+ * @see core.primitive.Maybe
+ * @see core.primitive.Reactive
+ */
+class Primitive {
+    /**
+     * Boolean truth value (`true` or `false`), 1 byte.
+     */
+    #primitive bool
+
+    /**
+     * Single UTF-8 code unit (1 byte).
+     */
+    #primitive utf8
+
+    /**
+     * Signed 8-bit two's-complement integer (`-128` to `127`).
+     */
+    #primitive i8
+
+    /**
+     * Signed 16-bit two's-complement integer (`-32768` to `32767`).
+     */
+    #primitive i16
+
+    /**
+     * Signed 32-bit two's-complement integer; used for OS exit codes and negative counts.
+     */
+    #primitive i32
+
+    /**
+     * Signed 64-bit two's-complement integer for timestamps, offsets, and wide signed math.
+     */
+    #primitive i64
+
+    /**
+     * Signed 128-bit two's-complement integer.
+     *
+     * Maps to native `__int128` on 64-bit targets that provide it, and falls back to
+     * a 128-bit `{ u64 lo, i64 hi }` pair on machines without native 128-bit integers.
+     */
+    #primitive i128
+
+    /**
+     * Unsigned 8-bit integer (`0` to `255`); used for raw bytes and color channels.
+     */
+    #primitive u8
+
+    /**
+     * Unsigned 16-bit integer (`0` to `65535`); used for ports, UTF-16 units, and small indices.
+     */
+    #primitive u16
+
+    /**
+     * Unsigned 32-bit integer (`0` to `4294967295`); default integer type in vex lang.
+     */
+    #primitive u32
+
+    /**
+     * Unsigned 64-bit integer; used for hashes, handles, bitmasks, and large counters.
+     */
+    #primitive u64
+
+    /**
+     * Unsigned 128-bit integer.
+     *
+     * Maps to native `unsigned __int128` on 64-bit targets that provide it, and falls
+     * back to a 128-bit `{ u64 lo, u64 hi }` pair on machines without native 128-bit integers.
+     */
+    #primitive u128
+
+    /**
+     * IEEE 754 binary16 half-precision floating-point scalar (16-bit).
+     */
+    #primitive f16
+
+    /**
+     * IEEE 754 binary32 single-precision floating-point scalar (32-bit).
+     */
+    #primitive f32
+
+    /**
+     * IEEE 754 binary64 double-precision floating-point scalar (64-bit).
+     */
+    #primitive f64
+
+    /**
+     * Pointer-sized unsigned byte count and memory length (`size_t`).
+     */
+    #primitive bytes
+
+    /**
+     * Fixed 4-byte (`u32`) enumeration value type.
+     */
+    #primitive enum
+
+    /**
+     * Immutable NUL-terminated UTF-8 string view (`const char*`).
+     */
+    #primitive string
+
+    /**
+     * Type-erased runtime value carrier (`VexAny`) with class metadata tag.
+     */
+    #primitive any
+
+    /**
+     * Void return marker and function-type declarator (`fn(T)`).
+     */
+    #primitive fn
+
+    /**
+     * 2-lane 32-bit floating-point SIMD vector (`f32 x 2`).
+     */
+    #primitive vec2
+
+    /**
+     * 3-lane 32-bit floating-point SIMD vector (`f32 x 3`).
+     */
+    #primitive vec3
+
+    /**
+     * 4-lane 32-bit floating-point SIMD vector (`f32 x 4`).
+     */
+    #primitive vec4
+
+    /**
+     * 2-lane 32-bit signed integer SIMD vector (`i32 x 2`).
+     */
+    #primitive ivec2
+
+    /**
+     * 3-lane 32-bit signed integer SIMD vector (`i32 x 3`).
+     */
+    #primitive ivec3
+
+    /**
+     * 4-lane 32-bit signed integer SIMD vector (`i32 x 4`).
+     */
+    #primitive ivec4
+
+    /**
+     * 2-lane 32-bit unsigned integer SIMD vector (`u32 x 2`).
+     */
+    #primitive uvec2
+
+    /**
+     * 3-lane 32-bit unsigned integer SIMD vector (`u32 x 3`).
+     */
+    #primitive uvec3
+
+    /**
+     * 4-lane 32-bit unsigned integer SIMD vector (`u32 x 4`).
+     */
+    #primitive uvec4
+
+    /**
+     * 2-lane boolean SIMD vector (`bool x 2`).
+     */
+    #primitive bvec2
+
+    /**
+     * 3-lane boolean SIMD vector (`bool x 3`).
+     */
+    #primitive bvec3
+
+    /**
+     * 4-lane boolean SIMD vector (`bool x 4`).
+     */
+    #primitive bvec4
+
+    /**
+     * 2-lane 64-bit floating-point SIMD vector (`f64 x 2`).
+     */
+    #primitive dvec2
+
+    /**
+     * 3-lane 64-bit floating-point SIMD vector (`f64 x 3`).
+     */
+    #primitive dvec3
+
+    /**
+     * 4-lane 64-bit floating-point SIMD vector (`f64 x 4`).
+     */
+    #primitive dvec4
+
+    /**
+     * 2x2 single-precision floating-point matrix (`f32[4]`).
+     */
+    #primitive mat2
+
+    /**
+     * 3x3 single-precision floating-point matrix (`f32[9]`).
+     */
+    #primitive mat3
+
+    /**
+     * 4x4 single-precision floating-point matrix (`f32[16]`).
+     */
+    #primitive mat4
+
+    /**
+     * 2x2 double-precision floating-point matrix (`f64[4]`).
+     */
+    #primitive dmat2
+
+    /**
+     * 3x3 double-precision floating-point matrix (`f64[9]`).
+     */
+    #primitive dmat3
+
+    /**
+     * 4x4 double-precision floating-point matrix (`f64[16]`).
+     */
+    #primitive dmat4
+
+    /**
+     * Bit-level IEEE-754 binary16 helpers for `f16`.
+     *
+     * Use `F16.toBits` and `F16.fromBits` to reinterpret between `f16` and `u16`
+     * without numeric conversion or undefined behavior.
+     *
+     * Memory & `#hotcode`: stateless intrinsic namespace; zero allocations
+     * (`#hotcode`-safe).
+     *
+     * Example:
+     * ```vex
+     * u16 bits = F16.toBits((f16) 1.0);
+     * f16 back = F16.fromBits(bits);
+     * ```
+     *
+     * @see core.primitive.Primitive
+     */
+    class F16 {
+        /**
+         * Reinterprets the raw IEEE-754 bit pattern of an f16 as a u16.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast. O(1) time, zero
+         * allocations (`#hotcode`-safe).
+         *
+         * @param x half-precision float value
+         * @return raw 16-bit IEEE-754 representation
+         * @see F16.fromBits
+         */
+        #intrinsic
+        u16 toBits(f16 x);
+
+        /**
+         * Reinterprets a raw 16-bit IEEE-754 bit pattern as an f16.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast. O(1) time, zero
+         * allocations (`#hotcode`-safe).
+         *
+         * @param bits raw 16-bit IEEE-754 representation
+         * @return half-precision float value
+         * @see F16.toBits
+         */
+        #intrinsic
+        f16 fromBits(u16 bits);
+    }
+
+    /**
+     * Bit-level IEEE-754 binary32 helpers for `f32`.
+     *
+     * Use `F32.toBits` and `F32.fromBits` to reinterpret between `f32` and `u32`
+     * without numeric conversion or undefined behavior.
+     *
+     * Memory & `#hotcode`: stateless intrinsic namespace; zero allocations
+     * (`#hotcode`-safe).
+     *
+     * Example:
+     * ```vex
+     * u32 bits = F32.toBits(1.0);
+     * f32 back = F32.fromBits(bits);
+     * ```
+     *
+     * @see core.primitive.Primitive
+     */
+    class F32 {
+        /**
+         * Reinterprets the raw IEEE-754 bit pattern of an f32 as a u32.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast (single register move
+         * under optimization). O(1) time, zero allocations (`#hotcode`-safe).
+         *
+         * @param x single-precision float value
+         * @return raw 32-bit IEEE-754 representation
+         * @see F32.fromBits
+         */
+        #intrinsic
+        u32 toBits(f32 x);
+
+        /**
+         * Reinterprets a raw 32-bit IEEE-754 bit pattern as an f32.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast (single register move
+         * under optimization). O(1) time, zero allocations (`#hotcode`-safe).
+         *
+         * @param bits raw 32-bit IEEE-754 representation
+         * @return single-precision float value
+         * @see F32.toBits
+         */
+        #intrinsic
+        f32 fromBits(u32 bits);
+    }
+
+    /**
+     * Bit-level IEEE-754 binary64 helpers for `f64`.
+     *
+     * Use `F64.toBits` and `F64.fromBits` to reinterpret between `f64` and `u64`
+     * without numeric conversion or undefined behavior.
+     *
+     * Memory & `#hotcode`: stateless intrinsic namespace; zero allocations
+     * (`#hotcode`-safe).
+     *
+     * Example:
+     * ```vex
+     * u64 bits = F64.toBits((f64) 1.0);
+     * f64 back = F64.fromBits(bits);
+     * ```
+     *
+     * @see core.primitive.Primitive
+     */
+    class F64 {
+        /**
+         * Reinterprets the raw IEEE-754 bit pattern of an f64 as a u64.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast (single register move
+         * under optimization). O(1) time, zero allocations (`#hotcode`-safe).
+         *
+         * @param x double-precision float value
+         * @return raw 64-bit IEEE-754 representation
+         * @see F64.fromBits
+         */
+        #intrinsic
+        u64 toBits(f64 x);
+
+        /**
+         * Reinterprets a raw 64-bit IEEE-754 bit pattern as an f64.
+         *
+         * Lowers directly to a UB-free `memcpy` bit-cast (single register move
+         * under optimization). O(1) time, zero allocations (`#hotcode`-safe).
+         *
+         * @param bits raw 64-bit IEEE-754 representation
+         * @return double-precision float value
+         * @see F64.toBits
+         */
+        #intrinsic
+        f64 fromBits(u64 bits);
+    }
+}

@@ -1,0 +1,167 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Built-in compiler annotation registry, automatically available without `#import`.
+ *
+ * Compiler annotations attach compile-time contracts, immutability/sealing rules,
+ * primitive-wrapper declarations, and codegen hints directly to classes, fields,
+ * and methods. Because `Annotation` lives in `core.primitive`, every `.vex` file
+ * can use `#hotcode`, `#sealed`, `#final`, `#override`, `#primitive`, and the rest
+ * directly without importing anything.
+ *
+ * Memory & `#hotcode`: Declarative metadata registry only -- zero runtime storage
+ * and zero allocations.
+ *
+ * Example:
+ * ```vex
+ * #hotcode
+ * #getter
+ * bytes count(self) {
+ *     return self.len;
+ * }
+ * ```
+ *
+ * @see core.primitive.Primitive
+ * @see core.lang.Class
+ * @see core.lang.Object
+ */
+class Annotation {
+
+    struct {
+        string name;
+    }
+
+    private construct() {}
+
+    /**
+     * Marks a method as overriding a method declared in an abstract superclass.
+     *
+     * The compiler verifies that a matching superclass signature exists and rejects
+     * mismatched parameter or return types at compile time.
+     */
+    Annotation #override();
+
+    /**
+     * Declares a compiler-backed intrinsic whose implementation is lowered directly
+     * by `vexc` rather than written as a Vex method body.
+     *
+     * Internal compiler annotation reserved for SDK and runtime glue (such as
+     * `Console`, `System`, and `Math`).
+     */
+    internal Annotation #intrinsic();
+
+    /**
+     * Marks a read-only accessor method as an inlineable getter in emitted C headers.
+     */
+    Annotation #getter();
+
+    /**
+     * Marks a mutator method as an inlineable setter in emitted C headers.
+     */
+    Annotation #setter();
+
+    /**
+     * Marks a field, variable, or parameter as immutable after initialization.
+     *
+     * Any subsequent assignment or increment/decrement fails with `[FINAL]`.
+     */
+    Annotation #final();
+
+    /**
+     * Seals a class or method so subclasses cannot inherit from or override it.
+     */
+    Annotation #sealed();
+
+    /**
+     * Declares a stack-value primitive type or generic primitive wrapper (`#primitive reactive<T> { T value }`).
+     *
+     * Internal compiler annotation for `core.primitive` value types that live directly
+     * on the stack with zero heap/arena allocation and read/write transparently like
+     * built-in scalar primitives.
+     */
+    internal Annotation #primitive();
+
+    /**
+     * Records a deliberate design quirk or invariant directly in the AST instead of
+     * an in-body comment.
+     *
+     * @param comment one or more explanation strings documenting the intent
+     */
+    Annotation #intention(string... comment);
+
+    /**
+     * Emits a compiler or backend pragma directive attached to the annotated item.
+     *
+     * @param comment one or more pragma directive strings
+     */
+    Annotation #pragma(string... comment);
+
+    /**
+     * Marks a method as an explicit overload distinguished by parameter count or types.
+     */
+    Annotation #overload();
+
+    /**
+     * Asserts that a handle parameter, field, or return value is never `null`.
+     *
+     * Violations are rejected by static nullability checking `[NULL]`.
+     */
+    Annotation #notnull();
+
+    /**
+     * Enforces zero heap or arena allocations inside the annotated function and its
+     * entire call tree.
+     *
+     * Any allocating call inside a `#hotcode` function fails compilation with `[HOTCODE]`.
+     */
+    Annotation #hotcode();
+
+    /**
+     * Requests tightly packed struct layout with no inter-field padding bytes.
+     */
+    Annotation #packed();
+
+    /**
+     * Hints the C23 backend to emit the annotated function as `static inline`.
+     */
+    Annotation #inline();
+
+    /**
+     * Marks a function or compute kernel as GPU-pure and captureless.
+     *
+     * `#discrete` automatically implies `#hotcode` (zero heap/arena allocations)
+     * and forbids host I/O, OS locks (`sync<T>`), closures, recursion, and non-GPU
+     * payload types (`string`, `any`, heap classes), allowing `Parallel.run` to
+     * dispatch kernels across CPU lanes or GPU compute backends.
+     */
+    Annotation #discrete();
+
+    /**
+     * Constrains a generic type parameter (`class Box<#handle T>`) or function
+     * parameter (`fn keep(#handle any obj)`) to accept only owned handles
+     * (class instances or `array<T>`), rejecting borrowed views (`T[]`, `utf8[]`),
+     * `string`, and stack value types.
+     *
+     * Orthogonal to `#notnull`: combine `#notnull #handle` to require a non-null
+     * owned handle.
+     */
+    Annotation #handle();
+}

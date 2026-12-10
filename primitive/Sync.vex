@@ -1,0 +1,52 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Compiler-managed synchronized value wrapper for cross-thread shared state.
+ *
+ * Use `sync<T>` directly like a plain value (`shared = val;`, `T v = shared;`)
+ * when multiple threads access a composite value, `array<T>`, or boxed object
+ * that cannot fit in a single lock-free `atomic<T>` instruction. Synchronization
+ * is owned by the type itself -- user code never calls `tryLock`, `unlock`, or
+ * manual spinlocks.
+ *
+ * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
+ * on construction; runtime serialization uses an OS parking lock rather than a
+ * busy-spin loop.
+ *
+ * Example:
+ * ```vex
+ * sync<u32> shared = (u32) 10;
+ * shared = (u32) 42;
+ * u32 v = shared;
+ * ```
+ *
+ * @field value protected payload managed under exclusive access
+ * @see core.primitive.atomic
+ * @see core.primitive.future
+ */
+class Sync<T> {
+
+    #primitive sync<T> {
+        T value
+    }
+
+    #primitive #intrinsic private T call(self);
+}

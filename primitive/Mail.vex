@@ -1,0 +1,111 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Lock-free, wait-free triple-buffered SPSC mailbox primitive wrapper.
+ *
+ * `mail<T>` allocates three cache-line-separated slots for `T` so a single producer
+ * thread can publish complete snapshots via `=` while a single consumer thread reads
+ * the latest published snapshot wait-free without mutexes or torn reads. Updates
+ * resolve strictly at the `=` boundary (not per-index). Release the mailbox buffer
+ * with `deconstruct(m)`.
+ *
+ * Memory & `#hotcode`: initialization allocates one 3-slot mailbox buffer (`box != 0`);
+ * reads (`T v = m;`), writes (`m = next;`), and metadata queries (`isOpen`, `hasUpdate`,
+ * `version`, `slotSize`) are O(1), lock-free, and zero-allocation (`#hotcode`-safe).
+ *
+ * Example:
+ * ```vex
+ * mail<u32> frame = (u32) 0;
+ * frame = (u32) 42;
+ * u32 latest = frame;
+ * deconstruct(frame);
+ * ```
+ *
+ * @field value    compile-time typed payload mirror for `T`
+ * @field box      opaque native triple-buffer mailbox handle (0 when unallocated/released)
+ * @field elemSize size in bytes of one `T` slot payload
+ * @see core.primitive.Virtual
+ * @see core.primitive.Sync
+ * @see core.primitive.Atomic
+ */
+class Mail<T> {
+
+    #primitive mail<T> {
+        T value
+    }
+
+    struct {
+        u64 box,
+        bytes elemSize
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this mailbox holds a live triple-buffer allocation.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self mail instance
+     * @return true when the mailbox buffer is allocated
+     */
+    #hotcode
+    bool isOpen(self) {
+        return self.box != (u64) 0;
+    }
+
+    /**
+     * Reports whether a newer snapshot has been published since the last consumer read.
+     *
+     * O(1) atomic acquire load, zero allocations (`#hotcode`-safe).
+     *
+     * @param self mail instance
+     * @return true when an unread published snapshot is waiting
+     */
+    #hotcode
+    #intrinsic
+    bool hasUpdate(self);
+
+    /**
+     * Returns the monotonically increasing publish count for this mailbox.
+     *
+     * O(1) atomic acquire load, zero allocations (`#hotcode`-safe).
+     *
+     * @param self mail instance
+     * @return number of completed publishes since initialization
+     */
+    #hotcode
+    #intrinsic
+    u64 version(self);
+
+    /**
+     * Returns the byte size of one `T` slot payload stored in this mailbox.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self mail instance
+     * @return element slot size in bytes
+     */
+    #hotcode
+    bytes slotSize(self) {
+        return self.elemSize;
+    }
+}

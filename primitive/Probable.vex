@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+#import core.lang.System
+
+/**
+ * Call-by-name probabilistic stack-value primitive wrapper.
+ *
+ * `probable<T>` wraps a candidate value `T` with a PRNG seed and rational hit
+ * weight (`weight / total`). Reading a `probable<T>` automatically rolls via
+ * its intrinsic `call(self)` hook, returning `value` on a hit or zero/null on
+ * a miss. Configure the PRNG state and odds with `Probable.setSeed`,
+ * `Probable.randomSeed`, and `Probable.setWeights`.
+ *
+ * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation.
+ * `setSeed` and `setWeights` are `#hotcode`-safe; `randomSeed` reads the system
+ * clock via `System.nanoTime()`. No `deconstruct(...)` needed.
+ *
+ * Example:
+ * ```vex
+ * probable<u32> loot = (u32) 23;
+ * Probable.setSeed(loot, (u64) 42);
+ * Probable.setWeights(loot, (u32) 1, (u32) 2);
+ * u32 rolled = loot;
+ * ```
+ *
+ * @field value  candidate value returned on a hit
+ * @field seed   deterministic PRNG state updated on each read
+ * @field weight numerator of hit probability (`0..total`)
+ * @field total  denominator of hit probability (`0` defaults to 50/50)
+ * @see core.primitive.maybe
+ * @see core.primitive.lazy
+ */
+class Probable<T> {
+
+    #primitive probable<T> {
+        T value
+    }
+
+    struct {
+        u64 seed,
+        u32 weight,
+        u32 total
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Sets the deterministic PRNG seed for this probable value.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self probable instance
+     * @param seed 64-bit seed value
+     */
+    #hotcode
+    fn setSeed(self, u64 seed) {
+        self.seed = seed;
+    }
+
+    /**
+     * Seeds this probable value from the monotonic nanosecond clock.
+     *
+     * @param self probable instance
+     */
+    fn randomSeed(self) {
+        self.seed = (u64) System.nanoTime();
+    }
+
+    /**
+     * Sets the hit probability ratio (`weight / total`) for subsequent reads.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   probable instance
+     * @param weight hit weight numerator
+     * @param total  hit weight denominator
+     */
+    #hotcode
+    fn setWeights(self, u32 weight, u32 total) {
+        self.weight = weight;
+        self.total = total;
+    }
+}

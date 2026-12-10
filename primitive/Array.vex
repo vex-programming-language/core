@@ -1,0 +1,88 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Owned bulk contiguous buffer primitive wrapper (`array<T>`).
+ *
+ * Use `array<T>` to allocate an owned contiguous buffer of `count` elements in RAM,
+ * and slice it with `arr[start, end]` to obtain non-owning `T[]` views. Raw `T[n]`
+ * slice allocations are forbidden in user code because `T[]` is strictly a borrowed
+ * view, whereas `array<T>` owns its backing memory and is freed with `deconstruct(arr)`.
+ *
+ * Memory & `#hotcode`: `Array(count)` allocates `count * sizeof(T)` bytes from the
+ * active arena (not `#hotcode`-safe). Indexing (`arr[i]`), slicing (`arr[a, b]`),
+ * and `length(self)` are O(1) with zero allocations (`#hotcode`-safe). Always call
+ * `deconstruct(arr)` when finished.
+ *
+ * Example:
+ * ```vex
+ * array<u32> arr = Array(23_000_000);
+ * u32[] hello = arr[23, 900];
+ * deconstruct(arr);
+ * ```
+ *
+ * @field data owned backing contiguous block (`T[]`)
+ * @see core.primitive.Virtual
+ * @see core.primitive.Parallel
+ */
+class Array<T> {
+
+    #primitive array<T> {
+        T[] data
+    }
+
+    /**
+     * Allocates an owned zero-initialized contiguous buffer of `count` elements.
+     *
+     * Allocates `count * sizeof(T)` bytes from the active arena; caller owns the
+     * buffer and must release it with `deconstruct(arr)`.
+     *
+     * @param count number of elements to allocate
+     */
+    construct(bytes count) {
+        self.data = T[count];
+    }
+
+    /**
+     * Returns the number of elements in this array.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self array instance
+     * @return element count
+     */
+    #hotcode
+    bytes length(self) {
+        return self.data.len;
+    }
+
+    /**
+     * Returns a non-owning `T[]` view spanning the entire array.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self array instance
+     * @return borrowed view over all elements
+     */
+    #hotcode
+    T[] view(self) {
+        return self.data;
+    }
+}
