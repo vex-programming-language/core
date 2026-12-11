@@ -102,6 +102,35 @@ class GpuCompute {
     }
 
     /**
+     * Builds a compute pipeline from compiler-generated Metal MSL and Vulkan SPIR-V
+     * artifacts for a `#discrete` kernel.
+     *
+     * @param device    open GpuDevice
+     * @param mslSource compiler-generated Metal Shading Language source
+     * @param mslEntry  Metal kernel entry point name
+     * @param spvPath   path to compiler-generated SPIR-V module
+     * @param vkEntry   Vulkan entry point name
+     * @return compiled GpuCompute pipeline
+     */
+    GpuCompute fromCompiled(GpuDevice device, string mslSource, string mslEntry, string spvPath, string vkEntry) {
+        if (device != null && GpuDevice.backend(device) == GraphicsBackend.VULKAN) {
+            return GpuCompute(device, spvPath, vkEntry);
+        }
+        return GpuCompute(device, mslSource, mslEntry);
+    }
+
+    /**
+     * Compiles a `#discrete` vexlang kernel directly into a native GPU compute
+     * pipeline (Metal MSL or Vulkan SPIR-V) at build time.
+     *
+     * @param device open GpuDevice
+     * @param kernel `#discrete` method reference (`Class::method`)
+     * @return compiled GpuCompute pipeline
+     */
+    #intrinsic
+    GpuCompute fromDiscrete(GpuDevice device, any kernel);
+
+    /**
      * Returns true when this compute pipeline compiled and is ready to dispatch.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
