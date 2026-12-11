@@ -19,21 +19,22 @@
 #package core.primitive
 
 /**
- * Ceremonial registry of every built-in value primitive in vex lang.
+ * Authoritative compiler-reflected registry of every built-in value primitive in vexlang.
  *
- * Everything in `core.primitive` is automatically available in every compilation unit
- * without an explicit `#import` -- just as `u32 x = (u32) 0;` works directly inside
- * `main()`. Use the sibling classes in `core.primitive` (`Atomic`, `Final`, `Maybe`,
- * `Probable`, `Future`, `Sync`, `Reactive`, `Lazy`, `Parallel`, `Annotation`) for
- * generic primitive wrappers and compiler annotations.
+ * `vexc` reflects `#primitive` declarations directly from this file into the Overseer,
+ * Doctor, semantic checker, and C23 emitter. Everything in `core.primitive` is loaded
+ * automatically into every compilation unit without an explicit `#import`. Use the
+ * sibling classes in `core.primitive` (`Atomic`, `Final`, `Maybe`, `Probable`,
+ * `Future`, `Sync`, `Reactive`, `Lazy`, `Parallel`, `Annotation`) for generic
+ * primitive wrappers and compiler annotations.
  *
- * Memory & `#hotcode`: Pure ceremonial registry with zero state and zero
- * allocations (`#hotcode`-safe). Never instantiated or deconstructed.
+ * Memory & `#hotcode`: Zero runtime state and zero allocations (`#hotcode`-safe).
+ * Never instantiated or deconstructed.
  *
  * Example:
  * ```vex
- * u32 count = (u32) 32;
- * i128 huge = (i128) 1000000;
+ * u32 count = 32;
+ * i128 huge = 1000000;
  * bool ok = true;
  * ```
  *
@@ -111,6 +112,11 @@ class Primitive {
     #primitive u128
 
     /**
+     * Brain floating-point 16-bit scalar (`bfloat16`).
+     */
+    #primitive b16
+
+    /**
      * IEEE 754 binary16 half-precision floating-point scalar (16-bit).
      */
     #primitive f16
@@ -153,107 +159,102 @@ class Primitive {
     /**
      * 2-lane 32-bit floating-point SIMD vector (`f32 x 2`).
      */
-    #primitive vec2
+    #primitive vec2f
 
     /**
      * 3-lane 32-bit floating-point SIMD vector (`f32 x 3`).
      */
-    #primitive vec3
+    #primitive vec3f
 
     /**
      * 4-lane 32-bit floating-point SIMD vector (`f32 x 4`).
      */
-    #primitive vec4
-
-    /**
-     * 2-lane 32-bit signed integer SIMD vector (`i32 x 2`).
-     */
-    #primitive ivec2
-
-    /**
-     * 3-lane 32-bit signed integer SIMD vector (`i32 x 3`).
-     */
-    #primitive ivec3
-
-    /**
-     * 4-lane 32-bit signed integer SIMD vector (`i32 x 4`).
-     */
-    #primitive ivec4
-
-    /**
-     * 2-lane 32-bit unsigned integer SIMD vector (`u32 x 2`).
-     */
-    #primitive uvec2
-
-    /**
-     * 3-lane 32-bit unsigned integer SIMD vector (`u32 x 3`).
-     */
-    #primitive uvec3
-
-    /**
-     * 4-lane 32-bit unsigned integer SIMD vector (`u32 x 4`).
-     */
-    #primitive uvec4
-
-    /**
-     * 2-lane boolean SIMD vector (`bool x 2`).
-     */
-    #primitive bvec2
-
-    /**
-     * 3-lane boolean SIMD vector (`bool x 3`).
-     */
-    #primitive bvec3
-
-    /**
-     * 4-lane boolean SIMD vector (`bool x 4`).
-     */
-    #primitive bvec4
+    #primitive vec4f
 
     /**
      * 2-lane 64-bit floating-point SIMD vector (`f64 x 2`).
      */
-    #primitive dvec2
+    #primitive vec2d
 
     /**
      * 3-lane 64-bit floating-point SIMD vector (`f64 x 3`).
      */
-    #primitive dvec3
+    #primitive vec3d
 
     /**
      * 4-lane 64-bit floating-point SIMD vector (`f64 x 4`).
      */
-    #primitive dvec4
+    #primitive vec4d
+
+    /**
+     * 2-lane 32-bit signed integer SIMD vector (`i32 x 2`).
+     */
+    #primitive vec2i
+
+    /**
+     * 3-lane 32-bit signed integer SIMD vector (`i32 x 3`).
+     */
+    #primitive vec3i
+
+    /**
+     * 4-lane 32-bit signed integer SIMD vector (`i32 x 4`).
+     */
+    #primitive vec4i
+
+    /**
+     * 2-lane 32-bit unsigned integer SIMD vector (`u32 x 2`).
+     */
+    #primitive vec2u
+
+    /**
+     * 3-lane 32-bit unsigned integer SIMD vector (`u32 x 3`).
+     */
+    #primitive vec3u
+
+    /**
+     * 4-lane 32-bit unsigned integer SIMD vector (`u32 x 4`).
+     */
+    #primitive vec4u
+
+    /**
+     * 4-byte packed unsigned RGBA pixel (`0xRRGGBBAA`, 8 bits per channel).
+     */
+    #primitive rgba8
+
+    /**
+     * 16-byte linear RGBA color (`f32` r, g, b, a channels in `0.0..1.0`).
+     */
+    #primitive color
 
     /**
      * 2x2 single-precision floating-point matrix (`f32[4]`).
      */
-    #primitive mat2
+    #primitive mat2f
 
     /**
      * 3x3 single-precision floating-point matrix (`f32[9]`).
      */
-    #primitive mat3
+    #primitive mat3f
 
     /**
      * 4x4 single-precision floating-point matrix (`f32[16]`).
      */
-    #primitive mat4
+    #primitive mat4f
 
     /**
      * 2x2 double-precision floating-point matrix (`f64[4]`).
      */
-    #primitive dmat2
+    #primitive mat2d
 
     /**
      * 3x3 double-precision floating-point matrix (`f64[9]`).
      */
-    #primitive dmat3
+    #primitive mat3d
 
     /**
      * 4x4 double-precision floating-point matrix (`f64[16]`).
      */
-    #primitive dmat4
+    #primitive mat4d
 
     /**
      * Bit-level IEEE-754 binary16 helpers for `f16`.
@@ -283,6 +284,7 @@ class Primitive {
          * @return raw 16-bit IEEE-754 representation
          * @see F16.fromBits
          */
+        #discrete
         #intrinsic
         u16 toBits(f16 x);
 
@@ -296,6 +298,7 @@ class Primitive {
          * @return half-precision float value
          * @see F16.toBits
          */
+        #discrete
         #intrinsic
         f16 fromBits(u16 bits);
     }
@@ -328,6 +331,7 @@ class Primitive {
          * @return raw 32-bit IEEE-754 representation
          * @see F32.fromBits
          */
+        #discrete
         #intrinsic
         u32 toBits(f32 x);
 
@@ -341,6 +345,7 @@ class Primitive {
          * @return single-precision float value
          * @see F32.toBits
          */
+        #discrete
         #intrinsic
         f32 fromBits(u32 bits);
     }
@@ -373,6 +378,7 @@ class Primitive {
          * @return raw 64-bit IEEE-754 representation
          * @see F64.fromBits
          */
+        #discrete
         #intrinsic
         u64 toBits(f64 x);
 
@@ -386,6 +392,7 @@ class Primitive {
          * @return double-precision float value
          * @see F64.toBits
          */
+        #discrete
         #intrinsic
         f64 fromBits(u64 bits);
     }
