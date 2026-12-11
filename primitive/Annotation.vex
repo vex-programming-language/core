@@ -140,9 +140,14 @@ class Annotation {
     Annotation #packed();
 
     /**
-     * Hints the C23 backend to emit the annotated function as `static inline`.
+     * Marks a class as a closeable resource whose instances must be explicitly
+     * closed before leaving scope.
+     *
+     * Any `#closeable` class must declare `#override bool close(self)`. Doctor
+     * rejects unclosed locals (`[UNCLOSED]`), double closes (`[DOUBLE-CLOSE]`),
+     * and use-after-close (`[CLOSEABLE]`) at compile time.
      */
-    Annotation #inline();
+    Annotation #closeable();
 
     /**
      * Marks a function or compute kernel as GPU-pure and captureless.
@@ -156,12 +161,43 @@ class Annotation {
 
     /**
      * Constrains a generic type parameter (`class Box<#handle T>`) or function
-     * parameter (`fn keep(#handle any obj)`) to accept only owned handles
-     * (class instances or `array<T>`), rejecting borrowed views (`T[]`, `utf8[]`),
-     * `string`, and stack value types.
+     * parameter (`fn keep(#handle any obj)`) to accept only single owned class
+     * object handles, rejecting slices (`T[]`, `utf8[]`), `array<T>`, `string`,
+     * `any`, and stack value types.
      *
      * Orthogonal to `#notnull`: combine `#notnull #handle` to require a non-null
-     * owned handle.
+     * single object handle.
      */
     Annotation #handle();
+
+    /**
+     * Marks a class as a flat stack-allocated value struct or constrains a
+     * generic type parameter (`class Box<#scalar T>`) to accept only scalar
+     * value types.
+     *
+     * On a class (`#final #scalar class Vec3 { struct { f32 x; f32 y; f32 z; } }`),
+     * all struct fields must themselves be scalar values (integers, floats,
+     * `bool`, `bytes`, `utf8`, `enum`, SIMD `vec*`/`mat*`, or other `#scalar`
+     * classes) with no views (`T[]`), `string`, `any`, function pointers, or
+     * class object handles. `#scalar` classes have identical flat struct layout
+     * across CPU, Metal, and Vulkan `#discrete` kernels.
+     *
+     * Use `#primitive` when `string` should also be permitted alongside scalars,
+     * `#handle` for single class objects, or unconstrained `T` for any concrete
+     * non-`any` type.
+     */
+    Annotation #scalar();
+
+    /**
+     * Opts a method, constructor, or class into always-on runtime traps for
+     * operations that Doctor cannot statically prove safe (such as dynamic array
+     * indexing, slicing, division/modulo, or shift counts).
+     *
+     * Without `#assert`, any operation that Doctor cannot prove safe fails
+     * compilation with `[PROOF]`. With `#assert`, unproved checks compile and
+     * retain always-on runtime traps even in release builds, while provably
+     * invalid operations (definite OOB, definite div-by-zero, definite UAF,
+     * definite bad shift) remain hard compile errors.
+     */
+    Annotation #assert();
 }
