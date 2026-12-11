@@ -88,4 +88,25 @@ class Parallel<T...> {
             }
         }
     }
+
+    /**
+     * Configures the CPU worker lane count used for `#discrete` CPU dispatch.
+     *
+     * Defaults to `min(4, hostCores)` when not called or when `lanes == 0`.
+     * Passing `1` forces single-threaded inline execution. Zero allocations (`#hotcode`-safe).
+     *
+     * @param lanes requested CPU lane count (`0` = default 4-lane auto, `1..64` = explicit lanes)
+     */
+    #hotcode
+    #intrinsic fn setCPULanes(u32 lanes);
+
+    /**
+     * Returns the active CPU worker lane count used for `#discrete` CPU dispatch.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @return active CPU lane count (`>= 1`)
+     */
+    #hotcode
+    #intrinsic u32 cpuLanes();
 }
