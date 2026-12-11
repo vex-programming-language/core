@@ -64,6 +64,9 @@ static MTLPixelFormat MetalShim_toMtlFormat(u32 fmt)
 
 bool metal_is_available(void)
 {
+#if defined(VEX_SOFTWARE_ONLY)
+    return false;
+#else
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (dev == nil) {
@@ -72,10 +75,14 @@ bool metal_is_available(void)
         [dev release];
         return true;
     }
+#endif
 }
 
 u64 metal_device_create(void)
 {
+#if defined(VEX_SOFTWARE_ONLY)
+    return 0u;
+#else
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (dev == nil) {
@@ -103,6 +110,7 @@ u64 metal_device_create(void)
         }
         return (u64) (uintptr_t) st;
     }
+#endif
 }
 
 fn metal_device_destroy(u64 devHandle)
