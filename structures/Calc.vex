@@ -18,7 +18,7 @@
 
 #package core.structures
 
-#import core.lang.StrictMath
+#import core.lang.Math
 
 /**
  * Recursive-descent arithmetic expression evaluator supporting parentheses and precedence.
@@ -212,7 +212,7 @@ class Calc {
                 self.pos = expSave;
             } else {
                 f64 signedExp = (f64) (expNeg ? -expVal : expVal);
-                val = val * StrictMath.powD(10.0, signedExp);
+                val = val * Math.pow(10.0d, signedExp);
             }
         }
 
@@ -231,36 +231,36 @@ class Calc {
      * @return computed result, or 0.0 with hasError set if unknown
      */
     private f64 evalFunction(self, bytes start, bytes end, f64 arg1, f64 arg2, f64 arg3) {
-        if (Calc.matchName(self, start, end, "sin")) { return StrictMath.sinD(arg1); }
-        if (Calc.matchName(self, start, end, "cos")) { return StrictMath.cosD(arg1); }
-        if (Calc.matchName(self, start, end, "tan")) { return StrictMath.tanD(arg1); }
-        if (Calc.matchName(self, start, end, "asin")) { return StrictMath.asinD(arg1); }
-        if (Calc.matchName(self, start, end, "acos")) { return StrictMath.acosD(arg1); }
-        if (Calc.matchName(self, start, end, "atan")) { return StrictMath.atanD(arg1); }
-        if (Calc.matchName(self, start, end, "atan2")) { return StrictMath.atan2D(arg1, arg2); }
-        if (Calc.matchName(self, start, end, "rad")) { return arg1 * StrictMath.DEG_TO_RAD; }
-        if (Calc.matchName(self, start, end, "deg")) { return arg1 * StrictMath.RAD_TO_DEG; }
+        if (Calc.matchName(self, start, end, "sin")) { return Math.sin(arg1); }
+        if (Calc.matchName(self, start, end, "cos")) { return Math.cos(arg1); }
+        if (Calc.matchName(self, start, end, "tan")) { return Math.tan(arg1); }
+        if (Calc.matchName(self, start, end, "asin")) { return Math.asin(arg1); }
+        if (Calc.matchName(self, start, end, "acos")) { return Math.acos(arg1); }
+        if (Calc.matchName(self, start, end, "atan")) { return Math.atan(arg1); }
+        if (Calc.matchName(self, start, end, "atan2")) { return Math.atan2(arg1, arg2); }
+        if (Calc.matchName(self, start, end, "rad")) { return arg1 * Math.DEG_TO_RAD; }
+        if (Calc.matchName(self, start, end, "deg")) { return arg1 * Math.RAD_TO_DEG; }
         if (Calc.matchName(self, start, end, "sqrt")) {
-            return arg1 >= 0.0 ? StrictMath.sqrtD(arg1) : 0.0;
+            return arg1 >= 0.0d ? Math.sqrt(arg1) : 0.0d;
         }
         if (Calc.matchName(self, start, end, "invsqrt")) {
-            return arg1 > 0.0 ? StrictMath.invSqrtD(arg1) : 0.0;
+            return arg1 > 0.0d ? Math.invSqrt(arg1) : 0.0d;
         }
-        if (Calc.matchName(self, start, end, "abs")) { return StrictMath.absD(arg1); }
-        if (Calc.matchName(self, start, end, "round")) { return StrictMath.roundD(arg1); }
-        if (Calc.matchName(self, start, end, "floor")) { return StrictMath.floorD(arg1); }
-        if (Calc.matchName(self, start, end, "ceil")) { return StrictMath.ceilD(arg1); }
+        if (Calc.matchName(self, start, end, "abs")) { return Math.abs(arg1); }
+        if (Calc.matchName(self, start, end, "round")) { return Math.round(arg1); }
+        if (Calc.matchName(self, start, end, "floor")) { return Math.floor(arg1); }
+        if (Calc.matchName(self, start, end, "ceil")) { return Math.ceil(arg1); }
         if (Calc.matchName(self, start, end, "min")) {
             return arg1 < arg2 ? arg1 : arg2;
         }
         if (Calc.matchName(self, start, end, "max")) {
             return arg1 > arg2 ? arg1 : arg2;
         }
-        if (Calc.matchName(self, start, end, "clamp")) { return StrictMath.clampD(arg1, arg2, arg3); }
-        if (Calc.matchName(self, start, end, "pow")) { return StrictMath.powD(arg1, arg2); }
-        if (Calc.matchName(self, start, end, "exp")) { return StrictMath.expD(arg1); }
+        if (Calc.matchName(self, start, end, "clamp")) { return Math.clamp(arg1, arg2, arg3); }
+        if (Calc.matchName(self, start, end, "pow")) { return Math.pow(arg1, arg2); }
+        if (Calc.matchName(self, start, end, "exp")) { return Math.exp(arg1); }
         if (Calc.matchName(self, start, end, "log")) {
-            return arg1 > 0.0 ? StrictMath.logD(arg1) : 0.0;
+            return arg1 > 0.0d ? Math.log(arg1) : 0.0d;
         }
         self.hasError = true;
         return 0.0;
@@ -313,9 +313,9 @@ class Calc {
             bytes end = self.pos;
             Calc.skipWhitespace(self);
 
-            if (Calc.matchName(self, start, end, "pi")) { return StrictMath.PI; }
-            if (Calc.matchName(self, start, end, "e")) { return StrictMath.E; }
-            if (Calc.matchName(self, start, end, "tau")) { return StrictMath.TAU; }
+            if (Calc.matchName(self, start, end, "pi")) { return Math.PI; }
+            if (Calc.matchName(self, start, end, "e")) { return Math.E; }
+            if (Calc.matchName(self, start, end, "tau")) { return Math.TAU; }
 
             if (self.pos >= self.len || (u8) self.expr[self.pos] != (u8) '(') {
                 self.hasError = true;
@@ -363,7 +363,7 @@ class Calc {
         while (self.pos < self.len && (u8) self.expr[self.pos] == (u8) '^') {
             self.pos = self.pos + 1;
             f64 expVal = Calc.parseFactor(self);
-            base = StrictMath.powD(base, expVal);
+            base = Math.pow(base, expVal);
             Calc.skipWhitespace(self);
         }
         return base;
