@@ -19,161 +19,298 @@
 #package core.lang
 
 /**
- * Single-precision fast-approximation math helpers trading strict IEEE-754 accuracy for throughput.
+ * Single- (`*f`, `f32`) and double-precision (`*d`, `f64`) fast-approximation math
+ * helpers trading strict IEEE-754 libm accuracy for branchless throughput.
  *
- * Use `FastMath` in shaders, particle updates, audio envelopes, or `#hotcode` inner
- * loops where approximate `sin`, `cos`, `tan`, `atan`, `atan2`, and `invSqrt` are
- * acceptable. Use `core.lang.StrictMath` when you need full IEEE-754 libm precision,
- * or `core.lang.VexMath` for a combined facade.
+ * Unsuffixed methods (`sin`, `cos`, `abs`, etc.) operate on `f64` by default.
+ * Use `*f` for explicit `f32` or `*d` for explicit `f64`. Prefer `core.lang.Math`
+ * (`Math.fsin`, `Math.fsinf`, `Math.fsind`, etc.) as the unified entry point.
  *
- * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
- * and is `#hotcode`-safe.
+ * Memory & `#discrete`: stateless utility class; every method performs zero allocations,
+ * is `#discrete` (GPU-lowerable), and implies `#hotcode`.
  *
  * Example:
  * ```vex
- * f32 s = FastMath.sin(FastMath.HALF_PI);
- * f32 inv = FastMath.invSqrt(4.0);
+ * f32 sf = FastMath.sinf(FastMath.HALF_PI);
+ * f64 sd = FastMath.sind(FastMath.HALF_PI_D);
+ * f64 s = FastMath.sin(1.0d);
  * ```
  *
- * @see core.lang.StrictMath
  * @see core.lang.Math
- * @see core.lang.VexMath
+ * @see core.lang.StrictMath
  */
+#import core.lang.StrictMath
+
 class FastMath {
-    #final f32 PI = 3.1415927;
-    #final f32 HALF_PI = 1.5707964;
-    #final f32 TWO_PI = 6.2831855;
-    #final f32 EPSILON = 0.0001;
-    #final f32 DEG_TO_RAD = 0.0174532925;
-    #final f32 RAD_TO_DEG = 57.2957795;
+    #final f32 PI = 3.1415927f;
+    #final f32 HALF_PI = 1.5707964f;
+    #final f32 TWO_PI = 6.2831855f;
+    #final f32 INV_TWO_PI = 0.15915494f;
+    #final f32 EPSILON = 0.0001f;
+    #final f32 DEG_TO_RAD = 0.0174532925f;
+    #final f32 RAD_TO_DEG = 57.2957795f;
+
+    #final f64 PI_D = 3.14159265358979323846d;
+    #final f64 HALF_PI_D = 1.57079632679489661923d;
+    #final f64 TWO_PI_D = 6.28318530717958647692d;
+    #final f64 INV_TWO_PI_D = 0.15915494309189533577d;
+    #final f64 EPSILON_D = 0.0000001d;
+    #final f64 DEG_TO_RAD_D = 0.01745329251994329577d;
+    #final f64 RAD_TO_DEG_D = 57.2957795130823208768d;
 
     /**
-     * Wraps an angle in radians into the closed interval [-PI, PI].
+     * Wraps a single-precision angle in radians into [-PI, PI] in O(1) time.
      *
      * @param x angle in radians
      * @return wrapped angle in [-PI, PI]
      */
-    private f32 wrapPi(f32 x) {
-        while (x > PI) {
-            x = x - TWO_PI;
-        }
-        while (x < -PI) {
-            x = x + TWO_PI;
-        }
-        return x;
+    #discrete
+    private f32 wrapPif(f32 x) {
+        f32 k = x * INV_TWO_PI;
+        f32 q = StrictMath.nearbyintf(k);
+        f32 r = x - (q * TWO_PI);
+        return (k >= 4194304.0f || k <= -4194304.0f) ? 0.0f : r;
     }
 
     /**
-     * Computes a fast inverse square root using the IEEE-754 `0x5f3759df` bit
-     * seed via `F32.toBits` / `F32.fromBits` followed by one Newton-Raphson
-     * refinement step. Returns 0.0 for non-positive inputs.
+     * Wraps a double-precision angle in radians into [-PI_D, PI_D] in O(1) time.
      *
-     * Pure Vex + `#intrinsic` bit-cast (no `math.h` dependency). O(1) time,
-     * zero allocations (`#hotcode`-safe).
+     * @param x angle in radians
+     * @return wrapped angle in [-PI_D, PI_D]
+     */
+    #discrete
+    private f64 wrapPid(f64 x) {
+        f64 k = x * INV_TWO_PI_D;
+        f64 q = StrictMath.nearbyintd(k);
+        f64 r = x - (q * TWO_PI_D);
+        return (k >= 2251799813685248.0d || k <= -2251799813685248.0d) ? 0.0d : r;
+    }
+
+    /**
+     * Computes a fast single-precision inverse square root using the IEEE-754
+     * `0x5f3759df` bit seed via `F32.toBits` / `F32.fromBits` followed by one
+     * Newton-Raphson refinement step. Returns 0.0f for non-positive inputs.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param x input value
-     * @return approximate 1 / sqrt(x), or 0.0 if x <= 0
+     * @return approximate 1 / sqrt(x), or 0.0f if x <= 0
      */
-    #hotcode
-    f32 invSqrt(f32 x) {
-        if (x <= 0.0) {
-            return 0.0;
+    #discrete
+    f32 invSqrtf(f32 x) {
+        if (x <= 0.0f) {
+            return 0.0f;
         }
-        f32 xhalf = 0.5 * x;
+        f32 xhalf = 0.5f * x;
         u32 i = (u32) 0x5f3759df - (F32.toBits(x) >> (u32) 1);
         f32 y = F32.fromBits(i);
-        return y * (1.5 - (xhalf * y * y));
+        return y * (1.5f - (xhalf * y * y));
     }
 
     /**
-     * Computes a fast reciprocal approximation. Returns 0.0 when x is zero.
+     * Computes a fast double-precision inverse square root using the IEEE-754
+     * `0x5fe6eb50c7b537a9` bit seed via `F64.toBits` / `F64.fromBits` followed by
+     * two Newton-Raphson refinement steps. Returns 0.0d for non-positive inputs.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param x input value
-     * @return 1 / x, or 0.0 if x == 0
+     * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
      */
-    f32 inv(f32 x) {
-        if (x == 0.0) {
-            return 0.0;
+    #discrete
+    f64 invSqrtd(f64 x) {
+        if (x <= 0.0d) {
+            return 0.0d;
         }
-        return 1.0 / x;
+        f64 xhalf = 0.5d * x;
+        u64 i = (u64) 0x5fe6eb50c7b537a9 - (F64.toBits(x) >> (u64) 1);
+        f64 y = F64.fromBits(i);
+        y = y * (1.5d - (xhalf * y * y));
+        return y * (1.5d - (xhalf * y * y));
     }
 
     /**
-     * Computes sine using Bhaskara I's rational polynomial approximation after
-     * wrapping the input into [-PI, PI].
+     * Computes a fast single-precision reciprocal. Returns 0.0f when x is zero.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return 1 / x, or 0.0f if x == 0
+     */
+    #discrete
+    f32 invf(f32 x) {
+        if (x == 0.0f) {
+            return 0.0f;
+        }
+        return 1.0f / x;
+    }
+
+    /**
+     * Computes a fast double-precision reciprocal. Returns 0.0d when x is zero.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return 1 / x, or 0.0d if x == 0
+     */
+    #discrete
+    f64 invd(f64 x) {
+        if (x == 0.0d) {
+            return 0.0d;
+        }
+        return 1.0d / x;
+    }
+
+    /**
+     * Computes single-precision sine using a division-free 9th-order odd polynomial
+     * after O(1) range reduction into [-PI/2, PI/2].
+     *
+     * O(1) time, zero divisions, zero allocations (`#hotcode`-safe).
      *
      * @param x angle in radians
      * @return approximate sin(x)
      */
-    f32 sin(f32 x) {
-        f32 w = FastMath.wrapPi(x);
-        if (w >= 0.0) {
-            f32 num = 16.0 * w * (PI - w);
-            f32 den = (5.0 * PI * PI) - (4.0 * w * (PI - w));
-            return num / den;
-        } else {
-            f32 pos = -w;
-            f32 num = 16.0 * pos * (PI - pos);
-            f32 den = (5.0 * PI * PI) - (4.0 * pos * (PI - pos));
-            return -(num / den);
-        }
+    #discrete
+    f32 sinf(f32 x) {
+        f32 w0 = FastMath.wrapPif(x);
+        f32 w1 = (w0 > HALF_PI) ? (PI - w0) : w0;
+        f32 w = (w1 < -HALF_PI) ? (-PI - w1) : w1;
+        f32 w2 = w * w;
+        return w * (0.9996968f + (w2 * (-0.1656700f + (w2 * 0.0075134f))));
     }
 
     /**
-     * Computes cosine using Bhaskara I's rational polynomial approximation.
+     * Computes double-precision sine using a division-free 11th-order odd polynomial
+     * after O(1) range reduction into [-PI_D/2, PI_D/2].
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(1) time, zero divisions, zero allocations (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
+    #discrete
+    f64 sind(f64 x) {
+        f64 w0 = FastMath.wrapPid(x);
+        f64 w1 = (w0 > HALF_PI_D) ? (PI_D - w0) : w0;
+        f64 w = (w1 < -HALF_PI_D) ? (-PI_D - w1) : w1;
+        f64 w2 = w * w;
+        return w * (1.0d + (w2 * (-0.16666666666666666d + (w2 * (0.008333333333333333d + (w2 * (-0.0001984126984126984d + (w2 * (0.0000027557319223985893d + (w2 * -0.00000002505210838544172d))))))))));
+    }
+
+    /**
+     * Computes single-precision cosine using `FastMath.sinf(x + HALF_PI)`.
+     *
+     * O(1) time, zero divisions, zero allocations (`#hotcode`-safe).
      *
      * @param x angle in radians
      * @return approximate cos(x)
      */
-    f32 cos(f32 x) {
-        return FastMath.sin(x + HALF_PI);
+    #discrete
+    f32 cosf(f32 x) {
+        return FastMath.sinf(x + HALF_PI);
     }
 
     /**
-     * Computes tangent from FastMath.sin and FastMath.cos, guarding near-zero
-     * cosine values.
+     * Computes double-precision cosine using `FastMath.sind(x + HALF_PI_D)`.
+     *
+     * O(1) time, zero divisions, zero allocations (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
+    #discrete
+    f64 cosd(f64 x) {
+        return FastMath.sind(x + HALF_PI_D);
+    }
+
+    /**
+     * Computes single-precision tangent from `FastMath.sinf` and `FastMath.cosf`,
+     * guarding near-zero cosine values.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param x angle in radians
-     * @return approximate tan(x), or 0.0 near asymptotes
+     * @return approximate tan(x), or 0.0f near asymptotes
      */
-    f32 tan(f32 x) {
-        f32 c = FastMath.cos(x);
-        if (c > -0.000001 && c < 0.000001) {
-            return 0.0;
+    #discrete
+    f32 tanf(f32 x) {
+        f32 c = FastMath.cosf(x);
+        if (c > -0.000001f && c < 0.000001f) {
+            return 0.0f;
         }
-        return FastMath.sin(x) / c;
+        return FastMath.sinf(x) / c;
     }
 
     /**
-     * Computes arc tangent using a 7th-order minimax polynomial with reciprocal
-     * range reduction for |x| > 1.
+     * Computes double-precision tangent from `FastMath.sind` and `FastMath.cosd`,
+     * guarding near-zero cosine values.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x angle in radians
+     * @return approximate tan(x), or 0.0d near asymptotes
+     */
+    #discrete
+    f64 tand(f64 x) {
+        f64 c = FastMath.cosd(x);
+        if (c > -0.000000001d && c < 0.000000001d) {
+            return 0.0d;
+        }
+        return FastMath.sind(x) / c;
+    }
+
+    /**
+     * Computes single-precision arc tangent using a 7th-order minimax polynomial
+     * with reciprocal range reduction for |x| > 1.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param x input value
      * @return approximate atan(x) in radians
      */
-    f32 atan(f32 x) {
-        if (x > 1.0) {
-            return HALF_PI - FastMath.atan(1.0 / x);
+    #discrete
+    f32 atanf(f32 x) {
+        if (x > 1.0f) {
+            f32 r = 1.0f / x;
+            f32 r2 = r * r;
+            return HALF_PI - (r * (0.999866f + (r2 * (-0.3302995f + (r2 * (0.180141f - (0.085133f * r2)))))));
         }
-        if (x < -1.0) {
-            return -HALF_PI - FastMath.atan(1.0 / x);
+        if (x < -1.0f) {
+            f32 r = 1.0f / x;
+            f32 r2 = r * r;
+            return -HALF_PI - (r * (0.999866f + (r2 * (-0.3302995f + (r2 * (0.180141f - (0.085133f * r2)))))));
         }
         f32 x2 = x * x;
-        return x * (0.999866 + (x2 * (-0.3302995 + (x2 * (0.180141 - (0.085133 * x2))))));
+        return x * (0.999866f + (x2 * (-0.3302995f + (x2 * (0.180141f - (0.085133f * x2))))));
     }
 
     /**
-     * Computes two-argument arc tangent over all four quadrants.
+     * Computes double-precision arc tangent using a 7th-order minimax polynomial
+     * with reciprocal range reduction for |x| > 1.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
+    #discrete
+    f64 atand(f64 x) {
+        if (x > 1.0d) {
+            f64 r = 1.0d / x;
+            f64 r2 = r * r;
+            return HALF_PI_D - (r * (0.9998660d + (r2 * (-0.3302995d + (r2 * (0.1801410d - (0.0851330d * r2)))))));
+        }
+        if (x < -1.0d) {
+            f64 r = 1.0d / x;
+            f64 r2 = r * r;
+            return -HALF_PI_D - (r * (0.9998660d + (r2 * (-0.3302995d + (r2 * (0.1801410d - (0.0851330d * r2)))))));
+        }
+        f64 x2 = x * x;
+        return x * (0.9998660d + (x2 * (-0.3302995d + (x2 * (0.1801410d - (0.0851330d * x2))))));
+    }
+
+    /**
+     * Computes single-precision two-argument arc tangent over all four quadrants.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
@@ -181,22 +318,53 @@ class FastMath {
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
-    f32 atan2(f32 y, f32 x) {
-        if (x == 0.0) {
-            if (y > 0.0) {
+    #discrete
+    f32 atan2f(f32 y, f32 x) {
+        if (x == 0.0f) {
+            if (y > 0.0f) {
                 return HALF_PI;
             }
-            if (y < 0.0) {
+            if (y < 0.0f) {
                 return -HALF_PI;
             }
-            return 0.0;
+            return 0.0f;
         }
-        f32 a = FastMath.atan(y / x);
-        if (x < 0.0) {
-            if (y >= 0.0) {
+        f32 a = FastMath.atanf(y / x);
+        if (x < 0.0f) {
+            if (y >= 0.0f) {
                 return a + PI;
             }
             return a - PI;
+        }
+        return a;
+    }
+
+    /**
+     * Computes double-precision two-argument arc tangent over all four quadrants.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI_D, PI_D]
+     */
+    #discrete
+    f64 atan2d(f64 y, f64 x) {
+        if (x == 0.0d) {
+            if (y > 0.0d) {
+                return HALF_PI_D;
+            }
+            if (y < 0.0d) {
+                return -HALF_PI_D;
+            }
+            return 0.0d;
+        }
+        f64 a = FastMath.atand(y / x);
+        if (x < 0.0d) {
+            if (y >= 0.0d) {
+                return a + PI_D;
+            }
+            return a - PI_D;
         }
         return a;
     }
@@ -209,8 +377,22 @@ class FastMath {
      * @param x input value
      * @return non-negative magnitude of x
      */
-    f32 abs(f32 x) {
-        return (x < 0.0) ? -x : x;
+    #discrete
+    f32 absf(f32 x) {
+        return (x < 0.0f) ? -x : x;
+    }
+
+    /**
+     * Returns the absolute value of a double-precision float.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return non-negative magnitude of x
+     */
+    #discrete
+    f64 absd(f64 x) {
+        return (x < 0.0d) ? -x : x;
     }
 
     /**
@@ -220,20 +402,41 @@ class FastMath {
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param x input value
-     * @return rounded float value
+     * @return rounded f32 value
      */
-    f32 round(f32 x) {
-        if (x >= 0.0) {
-            f32 f = x + 8388608.0;
-            return f - 8388608.0;
+    #discrete
+    f32 roundf(f32 x) {
+        if (x >= 0.0f) {
+            f32 f = x + 8388608.0f;
+            return f - 8388608.0f;
         } else {
-            f32 f = x - 8388608.0;
-            return f + 8388608.0;
+            f32 f = x - 8388608.0f;
+            return f + 8388608.0f;
         }
     }
 
     /**
-     * Clamps val into the closed interval [min, max].
+     * Rounds a double-precision float to the nearest integer using the 2^52
+     * magic-double bias trick.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return rounded f64 value
+     */
+    #discrete
+    f64 roundd(f64 x) {
+        if (x >= 0.0d) {
+            f64 f = x + 4503599627370496.0d;
+            return f - 4503599627370496.0d;
+        } else {
+            f64 f = x - 4503599627370496.0d;
+            return f + 4503599627370496.0d;
+        }
+    }
+
+    /**
+     * Clamps a single-precision value into [min, max].
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
@@ -242,7 +445,8 @@ class FastMath {
      * @param max inclusive upper bound
      * @return val constrained to [min, max]
      */
-    f32 clamp(f32 val, f32 min, f32 max) {
+    #discrete
+    f32 clampf(f32 val, f32 min, f32 max) {
         if (val < min) {
             return min;
         }
@@ -253,7 +457,28 @@ class FastMath {
     }
 
     /**
-     * Linearly interpolates between a and b by factor t.
+     * Clamps a double-precision value into [min, max].
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return val constrained to [min, max]
+     */
+    #discrete
+    f64 clampd(f64 val, f64 min, f64 max) {
+        if (val < min) {
+            return min;
+        }
+        if (val > max) {
+            return max;
+        }
+        return val;
+    }
+
+    /**
+     * Linearly interpolates between two single-precision floats by factor t.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
@@ -262,12 +487,28 @@ class FastMath {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    f32 lerp(f32 a, f32 b, f32 t) {
+    #discrete
+    f32 lerpf(f32 a, f32 b, f32 t) {
         return a + (t * (b - a));
     }
 
     /**
-     * Tests whether two floats are within epsilon of each other.
+     * Linearly interpolates between two double-precision floats by factor t.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    #discrete
+    f64 lerpd(f64 a, f64 b, f64 t) {
+        return a + (t * (b - a));
+    }
+
+    /**
+     * Tests whether two single-precision floats are within epsilon of each other.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
@@ -276,32 +517,489 @@ class FastMath {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
-    bool approxEqual(f32 a, f32 b, f32 epsilon) {
-        f32 diff = FastMath.abs(a - b);
+    #discrete
+    bool approxEqualf(f32 a, f32 b, f32 epsilon) {
+        f32 diff = FastMath.absf(a - b);
         return diff <= epsilon;
     }
 
     /**
-     * Converts degrees to radians.
+     * Tests whether two double-precision floats are within epsilon of each other.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param a       first value
+     * @param b       second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
+    #discrete
+    bool approxEquald(f64 a, f64 b, f64 epsilon) {
+        f64 diff = FastMath.absd(a - b);
+        return diff <= epsilon;
+    }
+
+    /**
+     * Converts single-precision degrees to radians.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param deg angle in degrees
      * @return angle in radians
      */
-    f32 toRadians(f32 deg) {
+    #discrete
+    f32 toRadiansf(f32 deg) {
         return deg * DEG_TO_RAD;
     }
 
     /**
-     * Converts radians to degrees.
+     * Converts double-precision degrees to radians.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    #discrete
+    f64 toRadiansd(f64 deg) {
+        return deg * DEG_TO_RAD_D;
+    }
+
+    /**
+     * Converts single-precision radians to degrees.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param rad angle in radians
      * @return angle in degrees
      */
-    f32 toDegrees(f32 rad) {
+    #discrete
+    f32 toDegreesf(f32 rad) {
         return rad * RAD_TO_DEG;
+    }
+
+    /**
+     * Converts double-precision radians to degrees.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    #discrete
+    f64 toDegreesd(f64 rad) {
+        return rad * RAD_TO_DEG_D;
+    }
+
+    /**
+     * Alias for `FastMath.invSqrtd` (default `f64`).
+     *
+     * @param x input value
+     * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
+     */
+    #discrete
+    f64 invSqrt(f64 x) {
+        return FastMath.invSqrtd(x);
+    }
+
+    /**
+     * Alias for `FastMath.invd` (default `f64`).
+     *
+     * @param x input value
+     * @return 1 / x, or 0.0d if x == 0
+     */
+    #discrete
+    f64 inv(f64 x) {
+        return FastMath.invd(x);
+    }
+
+    /**
+     * Alias for `FastMath.sind` (default `f64`).
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
+    #discrete
+    f64 sin(f64 x) {
+        return FastMath.sind(x);
+    }
+
+    /**
+     * Alias for `FastMath.cosd` (default `f64`).
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
+    #discrete
+    f64 cos(f64 x) {
+        return FastMath.cosd(x);
+    }
+
+    /**
+     * Alias for `FastMath.tand` (default `f64`).
+     *
+     * @param x angle in radians
+     * @return approximate tan(x), or 0.0d near asymptotes
+     */
+    #discrete
+    f64 tan(f64 x) {
+        return FastMath.tand(x);
+    }
+
+    /**
+     * Alias for `FastMath.atand` (default `f64`).
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
+    #discrete
+    f64 atan(f64 x) {
+        return FastMath.atand(x);
+    }
+
+    /**
+     * Alias for `FastMath.atan2d` (default `f64`).
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI_D, PI_D]
+     */
+    #discrete
+    f64 atan2(f64 y, f64 x) {
+        return FastMath.atan2d(y, x);
+    }
+
+    /**
+     * Alias for `FastMath.absd` (default `f64`).
+     *
+     * @param x input value
+     * @return non-negative magnitude of x
+     */
+    #discrete
+    f64 abs(f64 x) {
+        return FastMath.absd(x);
+    }
+
+    /**
+     * Alias for `FastMath.roundd` (default `f64`).
+     *
+     * @param x input value
+     * @return rounded f64 value
+     */
+    #discrete
+    f64 round(f64 x) {
+        return FastMath.roundd(x);
+    }
+
+    /**
+     * Alias for `FastMath.clampd` (default `f64`).
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return val constrained to [min, max]
+     */
+    #discrete
+    f64 clamp(f64 val, f64 min, f64 max) {
+        return FastMath.clampd(val, min, max);
+    }
+
+    /**
+     * Alias for `FastMath.lerpd` (default `f64`).
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    #discrete
+    f64 lerp(f64 a, f64 b, f64 t) {
+        return FastMath.lerpd(a, b, t);
+    }
+
+    /**
+     * Alias for `FastMath.approxEquald` (default `f64`).
+     *
+     * @param a       first value
+     * @param b       second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
+    #discrete
+    bool approxEqual(f64 a, f64 b, f64 epsilon) {
+        return FastMath.approxEquald(a, b, epsilon);
+    }
+
+    /**
+     * Alias for `FastMath.toRadiansd` (default `f64`).
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    #discrete
+    f64 toRadians(f64 deg) {
+        return FastMath.toRadiansd(deg);
+    }
+
+    /**
+     * Computes a fast single-precision base-2 logarithm via IEEE-754 bit extraction
+     * and an odd rational polynomial on [1, 2).
+     *
+     * @param x positive input value
+     * @return approximate log2(x)
+     */
+    #discrete
+    private f32 log2f(f32 x) {
+        u32 bits = F32.toBits(x);
+        i32 exp = (i32) ((bits >> (u32) 23) & (u32) 0xFF) - 127;
+        f32 m = F32.fromBits((bits & (u32) 0x007FFFFF) | (u32) 0x3F800000);
+        f32 t = (m - 1.0f) / (m + 1.0f);
+        f32 t2 = t * t;
+        f32 lnM = 2.0f * t * (1.0f + (t2 * (0.33333334f + (t2 * (0.2f + (t2 * 0.14285715f))))));
+        return ((f32) exp) + (lnM * 1.44269504f);
+    }
+
+    /**
+     * Computes a fast double-precision base-2 logarithm via IEEE-754 bit extraction
+     * and an odd rational polynomial on [1, 2).
+     *
+     * @param x positive input value
+     * @return approximate log2(x)
+     */
+    #discrete
+    private f64 log2d(f64 x) {
+        u64 bits = F64.toBits(x);
+        i64 exp = (i64) ((bits >> (u64) 52) & (u64) 0x7FF) - 1023;
+        f64 m = F64.fromBits((bits & (u64) 0x000FFFFFFFFFFFFF) | (u64) 0x3FF0000000000000);
+        f64 t = (m - 1.0d) / (m + 1.0d);
+        f64 t2 = t * t;
+        f64 lnM = 2.0d * t * (1.0d + (t2 * (0.3333333333333333d + (t2 * (0.2d + (t2 * (0.14285714285714285d + (t2 * (0.1111111111111111d + (t2 * 0.09090909090909091d))))))))));
+        return ((f64) exp) + (lnM * 1.4426950408889634d);
+    }
+
+    /**
+     * Computes a fast single-precision base-2 exponential via range split and a
+     * 5th-order polynomial on [0, 1).
+     *
+     * @param x exponent value
+     * @return approximate 2^x
+     */
+    #discrete
+    private f32 exp2f(f32 x) {
+        f32 cx = FastMath.clampf(x, -126.0f, 127.0f);
+        i32 ti = (i32) cx;
+        f32 fl = (f32) ti - ((cx < (f32) ti) ? 1.0f : 0.0f);
+        f32 z = (cx - fl) * 0.69314718f;
+        f32 poly = 1.0f + (z * (1.0f + (z * (0.5f + (z * (0.16666667f + (z * (0.041666668f + (z * 0.008333334f)))))))));
+        f32 scale = F32.fromBits(((u32) ((i32) fl + 127)) << (u32) 23);
+        return scale * poly;
+    }
+
+    /**
+     * Computes a fast double-precision base-2 exponential via range split and a
+     * 7th-order polynomial on [0, 1).
+     *
+     * @param x exponent value
+     * @return approximate 2^x
+     */
+    #discrete
+    private f64 exp2d(f64 x) {
+        f64 cx = FastMath.clampd(x, -1022.0d, 1023.0d);
+        i64 ti = (i64) cx;
+        f64 fl = (f64) ti - ((cx < (f64) ti) ? 1.0d : 0.0d);
+        f64 z = (cx - fl) * 0.6931471805599453d;
+        f64 poly = 1.0d + (z * (1.0d + (z * (0.5d + (z * (0.16666666666666666d + (z * (0.041666666666666664d + (z * (0.008333333333333333d + (z * (0.001388888888888889d + (z * 0.0001984126984126984d)))))))))))));
+        f64 scale = F64.fromBits(((u64) ((i64) fl + 1023)) << (u64) 52);
+        return scale * poly;
+    }
+
+    /**
+     * Computes a fast single-precision square root via `x * FastMath.invSqrtf(x)`.
+     * Returns 0.0f for non-positive inputs.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return approximate sqrt(x), or 0.0f if x <= 0
+     */
+    #discrete
+    f32 sqrtf(f32 x) {
+        if (x <= 0.0f) {
+            return 0.0f;
+        }
+        return x * FastMath.invSqrtf(x);
+    }
+
+    /**
+     * Computes a fast double-precision square root via `x * FastMath.invSqrtd(x)`.
+     * Returns 0.0d for non-positive inputs.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x input value
+     * @return approximate sqrt(x), or 0.0d if x <= 0
+     */
+    #discrete
+    f64 sqrtd(f64 x) {
+        if (x <= 0.0d) {
+            return 0.0d;
+        }
+        return x * FastMath.invSqrtd(x);
+    }
+
+    /**
+     * Computes a fast single-precision natural logarithm. Returns 0.0f for non-positive inputs.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x positive input value
+     * @return approximate ln(x), or 0.0f if x <= 0
+     */
+    #discrete
+    f32 logf(f32 x) {
+        if (x <= 0.0f) {
+            return 0.0f;
+        }
+        return FastMath.log2f(x) * 0.69314718f;
+    }
+
+    /**
+     * Computes a fast double-precision natural logarithm. Returns 0.0d for non-positive inputs.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x positive input value
+     * @return approximate ln(x), or 0.0d if x <= 0
+     */
+    #discrete
+    f64 logd(f64 x) {
+        if (x <= 0.0d) {
+            return 0.0d;
+        }
+        return FastMath.log2d(x) * 0.6931471805599453d;
+    }
+
+    /**
+     * Computes a fast single-precision natural exponential e^x.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    #discrete
+    f32 expf(f32 x) {
+        return FastMath.exp2f(x * 1.44269504f);
+    }
+
+    /**
+     * Computes a fast double-precision natural exponential e^x.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    #discrete
+    f64 expd(f64 x) {
+        return FastMath.exp2d(x * 1.4426950408889634d);
+    }
+
+    /**
+     * Computes fast single-precision exponentiation `base^exp` via `exp2f(exp * log2f(base))`.
+     * Returns 1.0f when exp == 0.0f, and 0.0f when base <= 0.0f.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return approximate base raised to exp
+     */
+    #discrete
+    f32 powf(f32 base, f32 exp) {
+        if (exp == 0.0f) {
+            return 1.0f;
+        }
+        if (base <= 0.0f) {
+            return 0.0f;
+        }
+        return FastMath.exp2f(exp * FastMath.log2f(base));
+    }
+
+    /**
+     * Computes fast double-precision exponentiation `base^exp` via `exp2d(exp * log2d(base))`.
+     * Returns 1.0d when exp == 0.0d, and 0.0d when base <= 0.0d.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return approximate base raised to exp
+     */
+    #discrete
+    f64 powd(f64 base, f64 exp) {
+        if (exp == 0.0d) {
+            return 1.0d;
+        }
+        if (base <= 0.0d) {
+            return 0.0d;
+        }
+        return FastMath.exp2d(exp * FastMath.log2d(base));
+    }
+
+    /**
+     * Alias for `FastMath.sqrtd` (default `f64`).
+     *
+     * @param x input value
+     * @return approximate sqrt(x), or 0.0d if x <= 0
+     */
+    #discrete
+    f64 sqrt(f64 x) {
+        return FastMath.sqrtd(x);
+    }
+
+    /**
+     * Alias for `FastMath.logd` (default `f64`).
+     *
+     * @param x positive input value
+     * @return approximate ln(x), or 0.0d if x <= 0
+     */
+    #discrete
+    f64 log(f64 x) {
+        return FastMath.logd(x);
+    }
+
+    /**
+     * Alias for `FastMath.expd` (default `f64`).
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    #discrete
+    f64 exp(f64 x) {
+        return FastMath.expd(x);
+    }
+
+    /**
+     * Alias for `FastMath.powd` (default `f64`).
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return approximate base raised to exp
+     */
+    #discrete
+    f64 pow(f64 base, f64 exp) {
+        return FastMath.powd(base, exp);
+    }
+
+    /**
+     * Alias for `FastMath.toDegreesd` (default `f64`).
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    #discrete
+    f64 toDegrees(f64 rad) {
+        return FastMath.toDegreesd(rad);
     }
 }
