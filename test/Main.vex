@@ -26,7 +26,6 @@
 #import core.lang.CoordFrame
 #import core.lang.FastMath
 #import core.lang.StrictMath
-#import core.lang.VexMath
 #import core.terminal.KeyHandler
 #import core.terminal.MouseHandler
 #import core.terminal.TouchHandler
@@ -111,22 +110,28 @@ class Main {
     }
 
     bool testMath() {
-        f32 approxSin = FastMath.sin(0.5);
-        f32 exactSin = StrictMath.sin(0.5);
-        if (FastMath.abs(approxSin - exactSin) > 0.01) {
-            Console.print("FAIL math: FastMath.sin");
+        f32 approxSinf = Math.fsinf(0.5f);
+        f32 exactSinf = Math.sinf(0.5f);
+        if (Math.fabsf(approxSinf - exactSinf) > 0.01f) {
+            Console.print("FAIL math: Math.fsinf");
             return false;
         }
-        if (VexMath.clamp(15.0, 0.0, 10.0) != 10.0) {
-            Console.print("FAIL math: VexMath.clamp");
+        f64 approxSind = Math.fsin(0.5d);
+        f64 exactSind = Math.sin(0.5d);
+        if (Math.fabs(approxSind - exactSind) > 0.0001d) {
+            Console.print("FAIL math: Math.fsin");
+            return false;
+        }
+        if (Math.clamp(15.0d, 0.0d, 10.0d) != 10.0d || Math.clampf(15.0f, 0.0f, 10.0f) != 10.0f) {
+            Console.print("FAIL math: Math.clamp");
             return false;
         }
         f32[] vec = f32[3];
-        vec[0] = 1.0;
-        vec[1] = 2.0;
-        vec[2] = 3.0;
+        vec[0] = 1.0f;
+        vec[1] = 2.0f;
+        vec[2] = 3.0f;
         f32[] out = CoordFrame.transferVec3f(CoordFrame.Frame.yUpRight, CoordFrame.Frame.zUpRight, vec);
-        bool ok = out.len == 3 && FastMath.abs(out[0] - 1.0) <= 0.001;
+        bool ok = out.len == 3 && Math.fabsf(out[0] - 1.0f) <= 0.001f;
         deconstruct(vec);
         deconstruct(out);
         if (!ok) {
