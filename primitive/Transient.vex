@@ -1,0 +1,136 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Ephemeral, non-swappable, burn-at-any-time secret primitive wrapper.
+ *
+ * `transient<T>` combines `secure<T>` guard-paged virtual memory isolation with
+ * `mlock` RAM pinning (when permitted by the OS) so passwords, session tokens,
+ * and cryptographic keys never touch swap. Unlike `secure<T>`, a `transient<T>`
+ * secret can be destroyed at any moment via `Transient.burn(x)`: the payload is
+ * immediately zeroed, unlocked, and unmapped, `Transient.isAlive(x)` becomes
+ * `false`, and any subsequent read safely yields a zeroed `T` rather than a
+ * use-after-free. Release the control block with `deconstruct(x)`.
+ *
+ * Memory & `#hotcode`: initialization maps and attempts to `mlock` an isolated
+ * guard-paged region (not `#hotcode`-safe). Reads (`T v = t;`), writes (`t = v;`),
+ * `burn`, `wipe`, `equals`, and metadata queries perform zero heap allocations.
+ *
+ * Example:
+ * ```vex
+ * transient<u64> token = (u64) 0xDEADBEEF;
+ * u64 active = token;
+ * Transient.burn(token);
+ * deconstruct(token);
+ * ```
+ *
+ * @field value    compile-time typed payload mirror for `T`
+ * @field box      opaque native transient box handle (0 when unallocated/released)
+ * @field elemSize size in bytes of the ephemeral `T` payload
+ * @see core.primitive.Secure
+ * @see core.primitive.Virtual
+ * @see core.primitive.Mail
+ */
+class Transient<T> {
+
+    #primitive transient<T> {
+        T value
+    }
+
+    struct {
+        u64 box,
+        bytes elemSize
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this transient secret is still live and has not been burned.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self transient instance
+     * @return true when the secret payload is still mapped and unburned
+     */
+    #hotcode
+    #intrinsic
+    bool isAlive(self);
+
+    /**
+     * Reports whether the underlying secret pages are pinned in RAM via `mlock`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self transient instance
+     * @return true when OS RAM locking is active
+     */
+    #hotcode
+    #intrinsic
+    bool isLocked(self);
+
+    /**
+     * Immediately zeroes, unlocks, and unmaps the secret payload pages.
+     *
+     * Idempotent. After burning, `isAlive(self)` returns `false` and reads return
+     * a zero-initialized `T`. Still call `deconstruct(self)` to free the handle.
+     *
+     * @param self transient instance
+     */
+    #hotcode
+    #intrinsic
+    fn burn(self);
+
+    /**
+     * Zeroes the secret payload bytes in place without unmapping the region.
+     *
+     * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self transient instance
+     */
+    #hotcode
+    #intrinsic
+    fn wipe(self);
+
+    /**
+     * Compares two `transient<T>` values in constant time over their payload bytes.
+     *
+     * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  first transient instance
+     * @param other second transient instance
+     * @return true when both are alive, equal in byte size, and byte-identical
+     */
+    #hotcode
+    #intrinsic
+    bool equals(self, transient<T> other);
+
+    /**
+     * Returns the byte size of the `T` payload stored in this transient wrapper.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self transient instance
+     * @return element payload size in bytes
+     */
+    #hotcode
+    bytes slotSize(self) {
+        return self.elemSize;
+    }
+}
