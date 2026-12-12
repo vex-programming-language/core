@@ -26,8 +26,8 @@
  * Use `*f` for explicit `f32` or `*d` for explicit `f64`. Prefer `core.lang.Math`
  * (`Math.fsin`, `Math.fsinf`, `Math.fsind`, etc.) as the unified entry point.
  *
- * Memory & `#discrete`: stateless utility class; every method performs zero allocations,
- * is `#discrete` (GPU-lowerable), and implies `#hotcode`.
+ * Memory & `#discrete`: host-CPU software approximation utility class (not `#discrete` and
+ * not `#intrinsic`); performs zero allocations. For GPU `#discrete` kernels, use `Math`.
  *
  * Example:
  * ```vex
@@ -64,7 +64,6 @@ class FastMath {
      * @param x angle in radians
      * @return wrapped angle in [-PI, PI]
      */
-    #discrete
     private f32 wrapPif(f32 x) {
         f32 k = x * INV_TWO_PI;
         f32 q = StrictMath.nearbyintf(k);
@@ -78,7 +77,6 @@ class FastMath {
      * @param x angle in radians
      * @return wrapped angle in [-PI_D, PI_D]
      */
-    #discrete
     private f64 wrapPid(f64 x) {
         f64 k = x * INV_TWO_PI_D;
         f64 q = StrictMath.nearbyintd(k);
@@ -96,7 +94,6 @@ class FastMath {
      * @param x input value
      * @return approximate 1 / sqrt(x), or 0.0f if x <= 0
      */
-    #discrete
     f32 invSqrtf(f32 x) {
         if (x <= 0.0f) {
             return 0.0f;
@@ -117,7 +114,6 @@ class FastMath {
      * @param x input value
      * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 invSqrtd(f64 x) {
         if (x <= 0.0d) {
             return 0.0d;
@@ -137,7 +133,6 @@ class FastMath {
      * @param x input value
      * @return 1 / x, or 0.0f if x == 0
      */
-    #discrete
     f32 invf(f32 x) {
         if (x == 0.0f) {
             return 0.0f;
@@ -153,7 +148,6 @@ class FastMath {
      * @param x input value
      * @return 1 / x, or 0.0d if x == 0
      */
-    #discrete
     f64 invd(f64 x) {
         if (x == 0.0d) {
             return 0.0d;
@@ -170,7 +164,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate sin(x)
      */
-    #discrete
     f32 sinf(f32 x) {
         f32 w0 = FastMath.wrapPif(x);
         f32 w1 = (w0 > HALF_PI) ? (PI - w0) : w0;
@@ -188,7 +181,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate sin(x)
      */
-    #discrete
     f64 sind(f64 x) {
         f64 w0 = FastMath.wrapPid(x);
         f64 w1 = (w0 > HALF_PI_D) ? (PI_D - w0) : w0;
@@ -205,7 +197,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate cos(x)
      */
-    #discrete
     f32 cosf(f32 x) {
         return FastMath.sinf(x + HALF_PI);
     }
@@ -218,7 +209,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate cos(x)
      */
-    #discrete
     f64 cosd(f64 x) {
         return FastMath.sind(x + HALF_PI_D);
     }
@@ -232,7 +222,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate tan(x), or 0.0f near asymptotes
      */
-    #discrete
     f32 tanf(f32 x) {
         f32 c = FastMath.cosf(x);
         if (c > -0.000001f && c < 0.000001f) {
@@ -250,7 +239,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate tan(x), or 0.0d near asymptotes
      */
-    #discrete
     f64 tand(f64 x) {
         f64 c = FastMath.cosd(x);
         if (c > -0.000000001d && c < 0.000000001d) {
@@ -268,7 +256,6 @@ class FastMath {
      * @param x input value
      * @return approximate atan(x) in radians
      */
-    #discrete
     f32 atanf(f32 x) {
         if (x > 1.0f) {
             f32 r = 1.0f / x;
@@ -293,7 +280,6 @@ class FastMath {
      * @param x input value
      * @return approximate atan(x) in radians
      */
-    #discrete
     f64 atand(f64 x) {
         if (x > 1.0d) {
             f64 r = 1.0d / x;
@@ -318,7 +304,6 @@ class FastMath {
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
-    #discrete
     f32 atan2f(f32 y, f32 x) {
         if (x == 0.0f) {
             if (y > 0.0f) {
@@ -348,7 +333,6 @@ class FastMath {
      * @param x horizontal component
      * @return approximate angle in [-PI_D, PI_D]
      */
-    #discrete
     f64 atan2d(f64 y, f64 x) {
         if (x == 0.0d) {
             if (y > 0.0d) {
@@ -377,7 +361,6 @@ class FastMath {
      * @param x input value
      * @return non-negative magnitude of x
      */
-    #discrete
     f32 absf(f32 x) {
         return (x < 0.0f) ? -x : x;
     }
@@ -390,7 +373,6 @@ class FastMath {
      * @param x input value
      * @return non-negative magnitude of x
      */
-    #discrete
     f64 absd(f64 x) {
         return (x < 0.0d) ? -x : x;
     }
@@ -404,7 +386,6 @@ class FastMath {
      * @param x input value
      * @return rounded f32 value
      */
-    #discrete
     f32 roundf(f32 x) {
         if (x >= 0.0f) {
             f32 f = x + 8388608.0f;
@@ -424,7 +405,6 @@ class FastMath {
      * @param x input value
      * @return rounded f64 value
      */
-    #discrete
     f64 roundd(f64 x) {
         if (x >= 0.0d) {
             f64 f = x + 4503599627370496.0d;
@@ -445,7 +425,6 @@ class FastMath {
      * @param max inclusive upper bound
      * @return val constrained to [min, max]
      */
-    #discrete
     f32 clampf(f32 val, f32 min, f32 max) {
         if (val < min) {
             return min;
@@ -466,7 +445,6 @@ class FastMath {
      * @param max inclusive upper bound
      * @return val constrained to [min, max]
      */
-    #discrete
     f64 clampd(f64 val, f64 min, f64 max) {
         if (val < min) {
             return min;
@@ -487,7 +465,6 @@ class FastMath {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #discrete
     f32 lerpf(f32 a, f32 b, f32 t) {
         return a + (t * (b - a));
     }
@@ -502,7 +479,6 @@ class FastMath {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #discrete
     f64 lerpd(f64 a, f64 b, f64 t) {
         return a + (t * (b - a));
     }
@@ -517,7 +493,6 @@ class FastMath {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
-    #discrete
     bool approxEqualf(f32 a, f32 b, f32 epsilon) {
         f32 diff = FastMath.absf(a - b);
         return diff <= epsilon;
@@ -533,7 +508,6 @@ class FastMath {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
-    #discrete
     bool approxEquald(f64 a, f64 b, f64 epsilon) {
         f64 diff = FastMath.absd(a - b);
         return diff <= epsilon;
@@ -547,7 +521,6 @@ class FastMath {
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #discrete
     f32 toRadiansf(f32 deg) {
         return deg * DEG_TO_RAD;
     }
@@ -560,7 +533,6 @@ class FastMath {
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #discrete
     f64 toRadiansd(f64 deg) {
         return deg * DEG_TO_RAD_D;
     }
@@ -573,7 +545,6 @@ class FastMath {
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #discrete
     f32 toDegreesf(f32 rad) {
         return rad * RAD_TO_DEG;
     }
@@ -586,7 +557,6 @@ class FastMath {
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #discrete
     f64 toDegreesd(f64 rad) {
         return rad * RAD_TO_DEG_D;
     }
@@ -597,7 +567,6 @@ class FastMath {
      * @param x input value
      * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 invSqrt(f64 x) {
         return FastMath.invSqrtd(x);
     }
@@ -608,7 +577,6 @@ class FastMath {
      * @param x input value
      * @return 1 / x, or 0.0d if x == 0
      */
-    #discrete
     f64 inv(f64 x) {
         return FastMath.invd(x);
     }
@@ -619,7 +587,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate sin(x)
      */
-    #discrete
     f64 sin(f64 x) {
         return FastMath.sind(x);
     }
@@ -630,7 +597,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate cos(x)
      */
-    #discrete
     f64 cos(f64 x) {
         return FastMath.cosd(x);
     }
@@ -641,7 +607,6 @@ class FastMath {
      * @param x angle in radians
      * @return approximate tan(x), or 0.0d near asymptotes
      */
-    #discrete
     f64 tan(f64 x) {
         return FastMath.tand(x);
     }
@@ -652,7 +617,6 @@ class FastMath {
      * @param x input value
      * @return approximate atan(x) in radians
      */
-    #discrete
     f64 atan(f64 x) {
         return FastMath.atand(x);
     }
@@ -664,7 +628,6 @@ class FastMath {
      * @param x horizontal component
      * @return approximate angle in [-PI_D, PI_D]
      */
-    #discrete
     f64 atan2(f64 y, f64 x) {
         return FastMath.atan2d(y, x);
     }
@@ -675,7 +638,6 @@ class FastMath {
      * @param x input value
      * @return non-negative magnitude of x
      */
-    #discrete
     f64 abs(f64 x) {
         return FastMath.absd(x);
     }
@@ -686,7 +648,6 @@ class FastMath {
      * @param x input value
      * @return rounded f64 value
      */
-    #discrete
     f64 round(f64 x) {
         return FastMath.roundd(x);
     }
@@ -699,7 +660,6 @@ class FastMath {
      * @param max inclusive upper bound
      * @return val constrained to [min, max]
      */
-    #discrete
     f64 clamp(f64 val, f64 min, f64 max) {
         return FastMath.clampd(val, min, max);
     }
@@ -712,7 +672,6 @@ class FastMath {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #discrete
     f64 lerp(f64 a, f64 b, f64 t) {
         return FastMath.lerpd(a, b, t);
     }
@@ -725,7 +684,6 @@ class FastMath {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
-    #discrete
     bool approxEqual(f64 a, f64 b, f64 epsilon) {
         return FastMath.approxEquald(a, b, epsilon);
     }
@@ -736,7 +694,6 @@ class FastMath {
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #discrete
     f64 toRadians(f64 deg) {
         return FastMath.toRadiansd(deg);
     }
@@ -748,7 +705,6 @@ class FastMath {
      * @param x positive input value
      * @return approximate log2(x)
      */
-    #discrete
     private f32 log2f(f32 x) {
         u32 bits = F32.toBits(x);
         i32 exp = (i32) ((bits >> (u32) 23) & (u32) 0xFF) - 127;
@@ -766,7 +722,6 @@ class FastMath {
      * @param x positive input value
      * @return approximate log2(x)
      */
-    #discrete
     private f64 log2d(f64 x) {
         u64 bits = F64.toBits(x);
         i64 exp = (i64) ((bits >> (u64) 52) & (u64) 0x7FF) - 1023;
@@ -784,7 +739,6 @@ class FastMath {
      * @param x exponent value
      * @return approximate 2^x
      */
-    #discrete
     private f32 exp2f(f32 x) {
         f32 cx = FastMath.clampf(x, -126.0f, 127.0f);
         i32 ti = (i32) cx;
@@ -802,7 +756,6 @@ class FastMath {
      * @param x exponent value
      * @return approximate 2^x
      */
-    #discrete
     private f64 exp2d(f64 x) {
         f64 cx = FastMath.clampd(x, -1022.0d, 1023.0d);
         i64 ti = (i64) cx;
@@ -822,7 +775,6 @@ class FastMath {
      * @param x input value
      * @return approximate sqrt(x), or 0.0f if x <= 0
      */
-    #discrete
     f32 sqrtf(f32 x) {
         if (x <= 0.0f) {
             return 0.0f;
@@ -839,7 +791,6 @@ class FastMath {
      * @param x input value
      * @return approximate sqrt(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 sqrtd(f64 x) {
         if (x <= 0.0d) {
             return 0.0d;
@@ -855,7 +806,6 @@ class FastMath {
      * @param x positive input value
      * @return approximate ln(x), or 0.0f if x <= 0
      */
-    #discrete
     f32 logf(f32 x) {
         if (x <= 0.0f) {
             return 0.0f;
@@ -871,7 +821,6 @@ class FastMath {
      * @param x positive input value
      * @return approximate ln(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 logd(f64 x) {
         if (x <= 0.0d) {
             return 0.0d;
@@ -887,7 +836,6 @@ class FastMath {
      * @param x exponent value
      * @return approximate e^x
      */
-    #discrete
     f32 expf(f32 x) {
         return FastMath.exp2f(x * 1.44269504f);
     }
@@ -900,7 +848,6 @@ class FastMath {
      * @param x exponent value
      * @return approximate e^x
      */
-    #discrete
     f64 expd(f64 x) {
         return FastMath.exp2d(x * 1.4426950408889634d);
     }
@@ -915,7 +862,6 @@ class FastMath {
      * @param exp  exponent value
      * @return approximate base raised to exp
      */
-    #discrete
     f32 powf(f32 base, f32 exp) {
         if (exp == 0.0f) {
             return 1.0f;
@@ -936,7 +882,6 @@ class FastMath {
      * @param exp  exponent value
      * @return approximate base raised to exp
      */
-    #discrete
     f64 powd(f64 base, f64 exp) {
         if (exp == 0.0d) {
             return 1.0d;
@@ -953,7 +898,6 @@ class FastMath {
      * @param x input value
      * @return approximate sqrt(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 sqrt(f64 x) {
         return FastMath.sqrtd(x);
     }
@@ -964,7 +908,6 @@ class FastMath {
      * @param x positive input value
      * @return approximate ln(x), or 0.0d if x <= 0
      */
-    #discrete
     f64 log(f64 x) {
         return FastMath.logd(x);
     }
@@ -975,7 +918,6 @@ class FastMath {
      * @param x exponent value
      * @return approximate e^x
      */
-    #discrete
     f64 exp(f64 x) {
         return FastMath.expd(x);
     }
@@ -987,7 +929,6 @@ class FastMath {
      * @param exp  exponent value
      * @return approximate base raised to exp
      */
-    #discrete
     f64 pow(f64 base, f64 exp) {
         return FastMath.powd(base, exp);
     }
@@ -998,8 +939,383 @@ class FastMath {
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #discrete
     f64 toDegrees(f64 rad) {
         return FastMath.toDegreesd(rad);
+    }
+
+    /**
+     * Fast approximate `f16` inverse square root.
+     *
+     * @param x input value
+     * @return approximate 1 / sqrt(x)
+     */
+    f16 invSqrt(f16 x) {
+        return (f16) FastMath.invSqrtf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` inverse square root.
+     *
+     * @param x input value
+     * @return approximate 1 / sqrt(x)
+     */
+    f32 invSqrt(f32 x) {
+        return FastMath.invSqrtf(x);
+    }
+
+    /**
+     * Fast `f16` reciprocal.
+     *
+     * @param x input value
+     * @return 1 / x, or 0 if x == 0
+     */
+    f16 inv(f16 x) {
+        return (f16) FastMath.invf((f32) x);
+    }
+
+    /**
+     * Fast `f32` reciprocal.
+     *
+     * @param x input value
+     * @return 1 / x, or 0 if x == 0
+     */
+    f32 inv(f32 x) {
+        return FastMath.invf(x);
+    }
+
+    /**
+     * Fast approximate `f16` sine.
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
+    f16 sin(f16 x) {
+        return (f16) FastMath.sinf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` sine.
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
+    f32 sin(f32 x) {
+        return FastMath.sinf(x);
+    }
+
+    /**
+     * Fast approximate `f16` cosine.
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
+    f16 cos(f16 x) {
+        return (f16) FastMath.cosf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` cosine.
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
+    f32 cos(f32 x) {
+        return FastMath.cosf(x);
+    }
+
+    /**
+     * Fast approximate `f16` tangent.
+     *
+     * @param x angle in radians
+     * @return approximate tan(x)
+     */
+    f16 tan(f16 x) {
+        return (f16) FastMath.tanf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` tangent.
+     *
+     * @param x angle in radians
+     * @return approximate tan(x)
+     */
+    f32 tan(f32 x) {
+        return FastMath.tanf(x);
+    }
+
+    /**
+     * Fast approximate `f16` arc tangent.
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
+    f16 atan(f16 x) {
+        return (f16) FastMath.atanf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` arc tangent.
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
+    f32 atan(f32 x) {
+        return FastMath.atanf(x);
+    }
+
+    /**
+     * Fast approximate `f16` two-argument arc tangent.
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI, PI]
+     */
+    f16 atan2(f16 y, f16 x) {
+        return (f16) FastMath.atan2f((f32) y, (f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` two-argument arc tangent.
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI, PI]
+     */
+    f32 atan2(f32 y, f32 x) {
+        return FastMath.atan2f(y, x);
+    }
+
+    /**
+     * Fast `f16` absolute value.
+     *
+     * @param x input value
+     * @return |x|
+     */
+    f16 abs(f16 x) {
+        return (f16) FastMath.absf((f32) x);
+    }
+
+    /**
+     * Fast `f32` absolute value.
+     *
+     * @param x input value
+     * @return |x|
+     */
+    f32 abs(f32 x) {
+        return FastMath.absf(x);
+    }
+
+    /**
+     * Fast `f16` rounding.
+     *
+     * @param x input value
+     * @return rounded f16 value
+     */
+    f16 round(f16 x) {
+        return (f16) FastMath.roundf((f32) x);
+    }
+
+    /**
+     * Fast `f32` rounding.
+     *
+     * @param x input value
+     * @return rounded f32 value
+     */
+    f32 round(f32 x) {
+        return FastMath.roundf(x);
+    }
+
+    /**
+     * Fast `f16` clamp into [min, max].
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return val constrained to [min, max]
+     */
+    f16 clamp(f16 val, f16 min, f16 max) {
+        return (f16) FastMath.clampf((f32) val, (f32) min, (f32) max);
+    }
+
+    /**
+     * Fast `f32` clamp into [min, max].
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return val constrained to [min, max]
+     */
+    f32 clamp(f32 val, f32 min, f32 max) {
+        return FastMath.clampf(val, min, max);
+    }
+
+    /**
+     * Fast `f16` linear interpolation.
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    f16 lerp(f16 a, f16 b, f16 t) {
+        return (f16) FastMath.lerpf((f32) a, (f32) b, (f32) t);
+    }
+
+    /**
+     * Fast `f32` linear interpolation.
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    f32 lerp(f32 a, f32 b, f32 t) {
+        return FastMath.lerpf(a, b, t);
+    }
+
+    /**
+     * Tests approximate `f16` equality within epsilon.
+     *
+     * @param a       first value
+     * @param b       second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
+    bool approxEqual(f16 a, f16 b, f16 epsilon) {
+        return FastMath.approxEqualf((f32) a, (f32) b, (f32) epsilon);
+    }
+
+    /**
+     * Tests approximate `f32` equality within epsilon.
+     *
+     * @param a       first value
+     * @param b       second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
+    bool approxEqual(f32 a, f32 b, f32 epsilon) {
+        return FastMath.approxEqualf(a, b, epsilon);
+    }
+
+    /**
+     * Converts `f16` degrees to radians.
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    f16 toRadians(f16 deg) {
+        return (f16) FastMath.toRadiansf((f32) deg);
+    }
+
+    /**
+     * Converts `f32` degrees to radians.
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    f32 toRadians(f32 deg) {
+        return FastMath.toRadiansf(deg);
+    }
+
+    /**
+     * Converts `f16` radians to degrees.
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    f16 toDegrees(f16 rad) {
+        return (f16) FastMath.toDegreesf((f32) rad);
+    }
+
+    /**
+     * Converts `f32` radians to degrees.
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    f32 toDegrees(f32 rad) {
+        return FastMath.toDegreesf(rad);
+    }
+
+    /**
+     * Fast approximate `f16` square root.
+     *
+     * @param x input value
+     * @return approximate sqrt(x)
+     */
+    f16 sqrt(f16 x) {
+        return (f16) FastMath.sqrtf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` square root.
+     *
+     * @param x input value
+     * @return approximate sqrt(x)
+     */
+    f32 sqrt(f32 x) {
+        return FastMath.sqrtf(x);
+    }
+
+    /**
+     * Fast approximate `f16` natural logarithm.
+     *
+     * @param x positive input value
+     * @return approximate ln(x)
+     */
+    f16 log(f16 x) {
+        return (f16) FastMath.logf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` natural logarithm.
+     *
+     * @param x positive input value
+     * @return approximate ln(x)
+     */
+    f32 log(f32 x) {
+        return FastMath.logf(x);
+    }
+
+    /**
+     * Fast approximate `f16` natural exponential e^x.
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    f16 exp(f16 x) {
+        return (f16) FastMath.expf((f32) x);
+    }
+
+    /**
+     * Fast approximate `f32` natural exponential e^x.
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    f32 exp(f32 x) {
+        return FastMath.expf(x);
+    }
+
+    /**
+     * Fast approximate `f16` exponentiation.
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return approximate base raised to exp
+     */
+    f16 pow(f16 base, f16 exp) {
+        return (f16) FastMath.powf((f32) base, (f32) exp);
+    }
+
+    /**
+     * Fast approximate `f32` exponentiation.
+     *
+     * @param base base value
+     * @param exp  exponent value
+     * @return approximate base raised to exp
+     */
+    f32 pow(f32 base, f32 exp) {
+        return FastMath.powf(base, exp);
     }
 }
