@@ -172,7 +172,7 @@ class Gamepad {
             return rawX;
         }
         f32 dz = (deadzone >= 0.99) ? 0.99 : deadzone;
-        f32 mag = Math.sqrtf(rawX * rawX + rawY * rawY);
+        f32 mag = Math.sqrt(rawX * rawX + rawY * rawY);
         if (mag <= dz) {
             return 0.0;
         }
@@ -202,7 +202,7 @@ class Gamepad {
             return rawY;
         }
         f32 dz = (deadzone >= 0.99) ? 0.99 : deadzone;
-        f32 mag = Math.sqrtf(rawX * rawX + rawY * rawY);
+        f32 mag = Math.sqrt(rawX * rawX + rawY * rawY);
         if (mag <= dz) {
             return 0.0;
         }
