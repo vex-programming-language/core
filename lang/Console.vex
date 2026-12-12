@@ -65,6 +65,43 @@ class Console {
     fn write(...);
 
     /**
+     * Writes zero or more values to stdout tinted with a 24-bit ANSI color
+     * followed by a newline. Emits plain text when stdout is not a TTY or
+     * when `NO_COLOR` is set (overridable via `VEX_FORCE_COLOR`).
+     *
+     * @param c foreground color as `color`
+     */
+    #intrinsic
+    fn cprint(color c, ...);
+
+    /**
+     * Writes zero or more values to stdout tinted with a 24-bit ANSI color
+     * followed by a newline.
+     *
+     * @param c foreground color as packed `rgba8`
+     */
+    #intrinsic
+    fn cprint(rgba8 c, ...);
+
+    /**
+     * Writes zero or more values to stdout tinted with a 24-bit ANSI color
+     * without appending a trailing newline.
+     *
+     * @param c foreground color as `color`
+     */
+    #intrinsic
+    fn cwrite(color c, ...);
+
+    /**
+     * Writes zero or more values to stdout tinted with a 24-bit ANSI color
+     * without appending a trailing newline.
+     *
+     * @param c foreground color as packed `rgba8`
+     */
+    #intrinsic
+    fn cwrite(rgba8 c, ...);
+
+    /**
      * Writes formatted output to stdout using C `printf` format specifiers.
      *
      * Prefer `Console.print` for type-safe output; use `printf` when exact field
