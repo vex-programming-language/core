@@ -1,6 +1,7 @@
 #include "shim/vulkan.h"
 
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,7 @@
 #endif
 #endif
 
-#if defined(VEX_HAS_VULKAN_HEADERS) && !defined(VEX_SOFTWARE_ONLY)
+#if defined(VEX_HAS_VULKAN_HEADERS) && !defined(VEX_SOFTWARE_ONLY) && !defined(VEX_FORCE_METAL)
 
 /**
  * Internal Vulkan dynamic-loader device state holding instance, device, compute queue,
@@ -976,3 +977,506 @@ fn vulkan_compute_pipeline_destroy(u64 pipeHandle) { (void) pipeHandle; }
 bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) { (void) devHandle; (void) pipeHandle; (void) buf0; (void) buf1; (void) buf2; (void) threads; return false; }
 
 #endif
+
+#define VEX_VK_BINDLESS_MAX_SLOTS 4096u
+#define VEX_VK_BINDLESS_RETIRE_FRAMES 3u
+#define VEX_VK_BINDLESS_RETIRE_CAP 256u
+
+/**
+ * Internal Vulkan backing storage wrapping a host-coherent Vulkan storage buffer
+ * (when Vulkan is available) or a 16-byte-aligned CPU fallback.
+ */
+typedef struct VulkanShimBacking {
+    u64 vkBufHandle;
+    u8 *cpuFallback;
+    u32 width;
+    u32 height;
+    u32 strideBytes;
+    u32 bytesPerPixel;
+} VulkanShimBacking;
+
+/**
+ * Internal Vulkan bindless texture slot payload.
+ */
+typedef struct VulkanBindlessEntry {
+    u64 vkBufHandle;
+    u8 *cpuPixels;
+    u32 width;
+    u32 height;
+    u32 pixelFormat;
+    bool ownedBuf;
+} VulkanBindlessEntry;
+
+/**
+ * Runtime-owned Vulkan bindless texture table with dummy white slot 0, free-list,
+ * and 3-frame deferred GPU retirement ring.
+ */
+typedef struct VulkanBindlessTable {
+    bool initialized;
+    u64 device;
+    u64 tableBufHandle;
+    u64 resourceIds[VEX_VK_BINDLESS_MAX_SLOTS];
+    bool occupied[VEX_VK_BINDLESS_MAX_SLOTS];
+    VulkanBindlessEntry entries[VEX_VK_BINDLESS_MAX_SLOTS];
+    u32 freeStack[VEX_VK_BINDLESS_MAX_SLOTS];
+    u32 freeTop;
+    u32 nextFresh;
+    u32 activeCount;
+    u64 genCounter;
+    u64 frameIndex;
+    VulkanBindlessEntry retireRing[VEX_VK_BINDLESS_RETIRE_FRAMES][VEX_VK_BINDLESS_RETIRE_CAP];
+    u32 retireCounts[VEX_VK_BINDLESS_RETIRE_FRAMES];
+} VulkanBindlessTable;
+
+static VulkanBindlessTable g_vex_vk_bindless;
+static atomic_flag g_vex_vk_bindless_lock = ATOMIC_FLAG_INIT;
+
+static u32 VulkanShim_align16(u32 n)
+{
+    return (n + 15u) & ~15u;
+}
+
+static fn VulkanBindless_lock(void)
+{
+    while (atomic_flag_test_and_set_explicit(&g_vex_vk_bindless_lock, memory_order_acquire)) {
+    }
+}
+
+static fn VulkanBindless_unlock(void)
+{
+    atomic_flag_clear_explicit(&g_vex_vk_bindless_lock, memory_order_release);
+}
+
+static fn VulkanBindless_freeEntry(VulkanBindlessEntry *entry)
+{
+    if (entry == NULL) {
+        return;
+    }
+    if ((*entry).ownedBuf && (*entry).vkBufHandle != 0u) {
+        vulkan_buffer_free((*entry).vkBufHandle);
+    }
+    if ((*entry).cpuPixels != NULL) {
+        free((*entry).cpuPixels);
+    }
+    memset(entry, 0, sizeof(VulkanBindlessEntry));
+}
+
+static fn VulkanBindless_writeSlotId(u32 slot, u64 resId)
+{
+    g_vex_vk_bindless.resourceIds[slot] = resId;
+    if (g_vex_vk_bindless.tableBufHandle != 0u) {
+        VexSlice_u8 slice = { (u8*) &resId, sizeof(u64) };
+        (void) vulkan_buffer_write(g_vex_vk_bindless.tableBufHandle, ((bytes) slot) * sizeof(u64), slice, 0u, sizeof(u64));
+    }
+}
+
+static fn VulkanBindless_ensureInit(void)
+{
+    if (g_vex_vk_bindless.initialized) {
+        return;
+    }
+    memset(&g_vex_vk_bindless, 0, sizeof(g_vex_vk_bindless));
+    g_vex_vk_bindless.initialized = true;
+    g_vex_vk_bindless.nextFresh = 1u;
+    g_vex_vk_bindless.genCounter = 1u;
+    g_vex_vk_bindless.occupied[0] = true;
+    u64 dummyId = 0x564B000000000001ULL;
+    u64 dev = vulkan_device_create();
+    g_vex_vk_bindless.device = dev;
+    if (dev != 0u) {
+        g_vex_vk_bindless.tableBufHandle = vulkan_buffer_alloc(dev, ((bytes) VEX_VK_BINDLESS_MAX_SLOTS) * sizeof(u64));
+        u64 whiteBuf = vulkan_buffer_alloc(dev, 4u);
+        if (whiteBuf != 0u) {
+            u8 whitePx[4] = { 255u, 255u, 255u, 255u };
+            VexSlice_u8 whiteSlice = { whitePx, 4u };
+            (void) vulkan_buffer_write(whiteBuf, 0u, whiteSlice, 0u, 4u);
+            g_vex_vk_bindless.entries[0].vkBufHandle = whiteBuf;
+            g_vex_vk_bindless.entries[0].width = 1u;
+            g_vex_vk_bindless.entries[0].height = 1u;
+            g_vex_vk_bindless.entries[0].ownedBuf = true;
+        }
+    }
+    for (u32 i = 0u; i < VEX_VK_BINDLESS_MAX_SLOTS; i = i + 1u) {
+        VulkanBindless_writeSlotId(i, dummyId);
+    }
+}
+
+static u32 VulkanBindless_allocSlot(void)
+{
+    if (g_vex_vk_bindless.freeTop > 0u) {
+        g_vex_vk_bindless.freeTop = g_vex_vk_bindless.freeTop - 1u;
+        u32 slot = g_vex_vk_bindless.freeStack[g_vex_vk_bindless.freeTop];
+        g_vex_vk_bindless.occupied[slot] = true;
+        g_vex_vk_bindless.activeCount = g_vex_vk_bindless.activeCount + 1u;
+        return slot;
+    }
+    if (g_vex_vk_bindless.nextFresh >= VEX_VK_BINDLESS_MAX_SLOTS) {
+        return 0u;
+    }
+    u32 slot = g_vex_vk_bindless.nextFresh;
+    g_vex_vk_bindless.nextFresh = g_vex_vk_bindless.nextFresh + 1u;
+    g_vex_vk_bindless.occupied[slot] = true;
+    g_vex_vk_bindless.activeCount = g_vex_vk_bindless.activeCount + 1u;
+    return slot;
+}
+
+static fn VulkanBindless_retireEntry(VulkanBindlessEntry entry)
+{
+    if (!entry.ownedBuf && entry.cpuPixels == NULL) {
+        return;
+    }
+    u32 bucket = (u32) (g_vex_vk_bindless.frameIndex % VEX_VK_BINDLESS_RETIRE_FRAMES);
+    u32 cnt = g_vex_vk_bindless.retireCounts[bucket];
+    if (cnt < VEX_VK_BINDLESS_RETIRE_CAP) {
+        g_vex_vk_bindless.retireRing[bucket][cnt] = entry;
+        g_vex_vk_bindless.retireCounts[bucket] = cnt + 1u;
+    } else {
+        VulkanBindless_freeEntry(&entry);
+    }
+}
+
+static bool VulkanBindless_createRgbaEntry(VexSlice_u8 pixels, u32 width, u32 height,
+                                           bytes rowStrideBytes, u32 pixelFormat,
+                                           VulkanBindlessEntry *outEntry)
+{
+    memset(outEntry, 0, sizeof(VulkanBindlessEntry));
+    bytes total = rowStrideBytes * ((bytes) height);
+    (*outEntry).width = width;
+    (*outEntry).height = height;
+    (*outEntry).pixelFormat = pixelFormat;
+    if (g_vex_vk_bindless.device != 0u) {
+        u64 buf = vulkan_buffer_alloc(g_vex_vk_bindless.device, total);
+        if (buf == 0u) {
+            return false;
+        }
+        if (!vulkan_buffer_write(buf, 0u, pixels, 0u, total)) {
+            vulkan_buffer_free(buf);
+            return false;
+        }
+        (*outEntry).vkBufHandle = buf;
+        (*outEntry).ownedBuf = true;
+        return true;
+    }
+    u8 *copy = (u8*) malloc(total);
+    if (copy == NULL) {
+        return false;
+    }
+    memcpy(copy, pixels.ptr, total);
+    (*outEntry).cpuPixels = copy;
+    return true;
+}
+
+static bool VulkanBindless_createBackingEntry(u64 backingHandle, u32 width, u32 height,
+                                              u32 pixelFormat, VulkanBindlessEntry *outEntry)
+{
+    memset(outEntry, 0, sizeof(VulkanBindlessEntry));
+    VulkanShimBacking *bk = (VulkanShimBacking*) (uintptr_t) backingHandle;
+    (*outEntry).width = width;
+    (*outEntry).height = height;
+    (*outEntry).pixelFormat = pixelFormat;
+    if ((*bk).vkBufHandle != 0u) {
+        (*outEntry).vkBufHandle = (*bk).vkBufHandle;
+        (*outEntry).ownedBuf = false;
+        return true;
+    }
+    return true;
+}
+
+u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel)
+{
+    if (width == 0u || height == 0u || bytesPerPixel == 0u) {
+        return 0u;
+    }
+    u32 stride = VulkanShim_align16(width * bytesPerPixel);
+    bytes allocSize = ((bytes) stride) * ((bytes) height);
+    VulkanShimBacking *st = (VulkanShimBacking*) calloc(1u, sizeof(VulkanShimBacking));
+    if (st == NULL) {
+        return 0u;
+    }
+    (*st).width = width;
+    (*st).height = height;
+    (*st).strideBytes = stride;
+    (*st).bytesPerPixel = bytesPerPixel;
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u64 dev = g_vex_vk_bindless.device;
+    VulkanBindless_unlock();
+    if (dev != 0u) {
+        u64 vkBuf = vulkan_buffer_alloc(dev, allocSize);
+        if (vkBuf != 0u) {
+            (*st).vkBufHandle = vkBuf;
+            return (u64) (uintptr_t) st;
+        }
+    }
+    (*st).cpuFallback = (u8*) calloc(1u, allocSize);
+    if ((*st).cpuFallback == NULL) {
+        free(st);
+        return 0u;
+    }
+    return (u64) (uintptr_t) st;
+}
+
+u32 vulkan_backing_stride(u64 backingHandle)
+{
+    if (backingHandle == 0u) {
+        return 0u;
+    }
+    VulkanShimBacking *st = (VulkanShimBacking*) (uintptr_t) backingHandle;
+    return (*st).strideBytes;
+}
+
+bool vulkan_backing_upload_rgba(u64 backingHandle, VexSlice_u8 pixels, bytes rowStrideBytes)
+{
+    if (backingHandle == 0u || pixels.ptr == NULL || rowStrideBytes == 0u) {
+        return false;
+    }
+    VulkanShimBacking *st = (VulkanShimBacking*) (uintptr_t) backingHandle;
+    bytes rowBytes = ((bytes) (*st).width) * ((bytes) (*st).bytesPerPixel);
+    if (rowStrideBytes < rowBytes || pixels.len < rowStrideBytes * ((bytes) (*st).height)) {
+        return false;
+    }
+    if ((*st).vkBufHandle != 0u) {
+        for (u32 y = 0u; y < (*st).height; y = y + 1u) {
+            if (!vulkan_buffer_write((*st).vkBufHandle,
+                                     ((bytes) y) * ((bytes) (*st).strideBytes),
+                                     pixels,
+                                     ((bytes) y) * rowStrideBytes,
+                                     rowBytes)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if ((*st).cpuFallback == NULL) {
+        return false;
+    }
+    for (u32 y = 0u; y < (*st).height; y = y + 1u) {
+        memcpy((*st).cpuFallback + (((bytes) y) * ((bytes) (*st).strideBytes)),
+               pixels.ptr + (((bytes) y) * rowStrideBytes),
+               rowBytes);
+    }
+    return true;
+}
+
+bool vulkan_backing_read_rgba(u64 backingHandle, VexSlice_u8 outPixels, bytes rowStrideBytes)
+{
+    if (backingHandle == 0u || outPixels.ptr == NULL || rowStrideBytes == 0u) {
+        return false;
+    }
+    VulkanShimBacking *st = (VulkanShimBacking*) (uintptr_t) backingHandle;
+    bytes rowBytes = ((bytes) (*st).width) * ((bytes) (*st).bytesPerPixel);
+    if (rowStrideBytes < rowBytes || outPixels.len < rowStrideBytes * ((bytes) (*st).height)) {
+        return false;
+    }
+    if ((*st).vkBufHandle != 0u) {
+        for (u32 y = 0u; y < (*st).height; y = y + 1u) {
+            if (!vulkan_buffer_read((*st).vkBufHandle,
+                                    ((bytes) y) * ((bytes) (*st).strideBytes),
+                                    outPixels,
+                                    ((bytes) y) * rowStrideBytes,
+                                    rowBytes)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if ((*st).cpuFallback == NULL) {
+        return false;
+    }
+    for (u32 y = 0u; y < (*st).height; y = y + 1u) {
+        memcpy(outPixels.ptr + (((bytes) y) * rowStrideBytes),
+               (*st).cpuFallback + (((bytes) y) * ((bytes) (*st).strideBytes)),
+               rowBytes);
+    }
+    return true;
+}
+
+fn vulkan_backing_free(u64 backingHandle)
+{
+    if (backingHandle == 0u) {
+        return;
+    }
+    VulkanShimBacking *st = (VulkanShimBacking*) (uintptr_t) backingHandle;
+    if ((*st).vkBufHandle != 0u) {
+        vulkan_buffer_free((*st).vkBufHandle);
+        (*st).vkBufHandle = 0u;
+    }
+    if ((*st).cpuFallback != NULL) {
+        free((*st).cpuFallback);
+        (*st).cpuFallback = NULL;
+    }
+    free(st);
+}
+
+u32 vulkan_bindless_register_rgba(VexSlice_u8 pixels, u32 width, u32 height,
+                                  bytes rowStrideBytes, u32 pixelFormat)
+{
+    if (pixels.ptr == NULL || width == 0u || height == 0u || rowStrideBytes == 0u) {
+        return 0u;
+    }
+    if (pixels.len < rowStrideBytes * ((bytes) height)) {
+        return 0u;
+    }
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u32 slot = VulkanBindless_allocSlot();
+    if (slot == 0u) {
+        VulkanBindless_unlock();
+        return 0u;
+    }
+    VulkanBindlessEntry entry;
+    if (!VulkanBindless_createRgbaEntry(pixels, width, height, rowStrideBytes, pixelFormat, &entry)) {
+        g_vex_vk_bindless.occupied[slot] = false;
+        g_vex_vk_bindless.activeCount = g_vex_vk_bindless.activeCount - 1u;
+        g_vex_vk_bindless.freeStack[g_vex_vk_bindless.freeTop] = slot;
+        g_vex_vk_bindless.freeTop = g_vex_vk_bindless.freeTop + 1u;
+        VulkanBindless_unlock();
+        return 0u;
+    }
+    g_vex_vk_bindless.genCounter = g_vex_vk_bindless.genCounter + 1u;
+    u64 resId = 0x564B000000000000ULL | ((g_vex_vk_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+    g_vex_vk_bindless.entries[slot] = entry;
+    VulkanBindless_writeSlotId(slot, resId);
+    VulkanBindless_unlock();
+    return slot;
+}
+
+u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat)
+{
+    if (backingHandle == 0u || width == 0u || height == 0u) {
+        return 0u;
+    }
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u32 slot = VulkanBindless_allocSlot();
+    if (slot == 0u) {
+        VulkanBindless_unlock();
+        return 0u;
+    }
+    VulkanBindlessEntry entry;
+    (void) VulkanBindless_createBackingEntry(backingHandle, width, height, pixelFormat, &entry);
+    g_vex_vk_bindless.genCounter = g_vex_vk_bindless.genCounter + 1u;
+    u64 resId = 0x564B000000000000ULL | ((g_vex_vk_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+    g_vex_vk_bindless.entries[slot] = entry;
+    VulkanBindless_writeSlotId(slot, resId);
+    VulkanBindless_unlock();
+    return slot;
+}
+
+bool vulkan_bindless_replace_rgba(u32 slot, VexSlice_u8 pixels, u32 width, u32 height,
+                                  bytes rowStrideBytes, u32 pixelFormat)
+{
+    if (slot == 0u || slot >= VEX_VK_BINDLESS_MAX_SLOTS || pixels.ptr == NULL || width == 0u || height == 0u || rowStrideBytes == 0u) {
+        return false;
+    }
+    if (pixels.len < rowStrideBytes * ((bytes) height)) {
+        return false;
+    }
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    if (!g_vex_vk_bindless.occupied[slot]) {
+        VulkanBindless_unlock();
+        return false;
+    }
+    VulkanBindlessEntry newEntry;
+    if (!VulkanBindless_createRgbaEntry(pixels, width, height, rowStrideBytes, pixelFormat, &newEntry)) {
+        VulkanBindless_unlock();
+        return false;
+    }
+    VulkanBindlessEntry oldEntry = g_vex_vk_bindless.entries[slot];
+    g_vex_vk_bindless.entries[slot] = newEntry;
+    g_vex_vk_bindless.genCounter = g_vex_vk_bindless.genCounter + 1u;
+    u64 resId = 0x564B000000000000ULL | ((g_vex_vk_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+    VulkanBindless_writeSlotId(slot, resId);
+    VulkanBindless_retireEntry(oldEntry);
+    VulkanBindless_unlock();
+    return true;
+}
+
+bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat)
+{
+    if (slot == 0u || slot >= VEX_VK_BINDLESS_MAX_SLOTS || backingHandle == 0u || width == 0u || height == 0u) {
+        return false;
+    }
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    if (!g_vex_vk_bindless.occupied[slot]) {
+        VulkanBindless_unlock();
+        return false;
+    }
+    VulkanBindlessEntry newEntry;
+    (void) VulkanBindless_createBackingEntry(backingHandle, width, height, pixelFormat, &newEntry);
+    VulkanBindlessEntry oldEntry = g_vex_vk_bindless.entries[slot];
+    g_vex_vk_bindless.entries[slot] = newEntry;
+    g_vex_vk_bindless.genCounter = g_vex_vk_bindless.genCounter + 1u;
+    u64 resId = 0x564B000000000000ULL | ((g_vex_vk_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+    VulkanBindless_writeSlotId(slot, resId);
+    VulkanBindless_retireEntry(oldEntry);
+    VulkanBindless_unlock();
+    return true;
+}
+
+fn vulkan_bindless_unregister(u32 slot)
+{
+    if (slot == 0u || slot >= VEX_VK_BINDLESS_MAX_SLOTS) {
+        return;
+    }
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    if (!g_vex_vk_bindless.occupied[slot]) {
+        VulkanBindless_unlock();
+        return;
+    }
+    VulkanBindless_writeSlotId(slot, g_vex_vk_bindless.resourceIds[0]);
+    VulkanBindlessEntry oldEntry = g_vex_vk_bindless.entries[slot];
+    memset(&g_vex_vk_bindless.entries[slot], 0, sizeof(VulkanBindlessEntry));
+    VulkanBindless_retireEntry(oldEntry);
+    g_vex_vk_bindless.occupied[slot] = false;
+    if (g_vex_vk_bindless.activeCount > 0u) {
+        g_vex_vk_bindless.activeCount = g_vex_vk_bindless.activeCount - 1u;
+    }
+    g_vex_vk_bindless.freeStack[g_vex_vk_bindless.freeTop] = slot;
+    g_vex_vk_bindless.freeTop = g_vex_vk_bindless.freeTop + 1u;
+    VulkanBindless_unlock();
+}
+
+fn vulkan_bindless_advance_frame(void)
+{
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    g_vex_vk_bindless.frameIndex = g_vex_vk_bindless.frameIndex + 1u;
+    u32 bucket = (u32) (g_vex_vk_bindless.frameIndex % VEX_VK_BINDLESS_RETIRE_FRAMES);
+    u32 cnt = g_vex_vk_bindless.retireCounts[bucket];
+    for (u32 i = 0u; i < cnt; i = i + 1u) {
+        VulkanBindless_freeEntry(&g_vex_vk_bindless.retireRing[bucket][i]);
+    }
+    g_vex_vk_bindless.retireCounts[bucket] = 0u;
+    VulkanBindless_unlock();
+}
+
+u64 vulkan_bindless_slot_resource_id(u32 slot)
+{
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u64 id = (slot < VEX_VK_BINDLESS_MAX_SLOTS) ? g_vex_vk_bindless.resourceIds[slot] : g_vex_vk_bindless.resourceIds[0];
+    VulkanBindless_unlock();
+    return id;
+}
+
+u64 vulkan_bindless_table_buffer(void)
+{
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u64 buf = g_vex_vk_bindless.tableBufHandle;
+    VulkanBindless_unlock();
+    return buf;
+}
+
+u32 vulkan_bindless_slot_count(void)
+{
+    VulkanBindless_lock();
+    VulkanBindless_ensureInit();
+    u32 cnt = g_vex_vk_bindless.activeCount;
+    VulkanBindless_unlock();
+    return cnt;
+}
