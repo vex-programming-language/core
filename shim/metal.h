@@ -224,4 +224,140 @@ bool vex_virtual_readback(u64 device, u64 gpuBuf, bytes byteOffset, void *dstDat
  */
 fn vex_virtual_free(u64 device, u64 gpuBuf);
 
+/**
+ * Allocates an OS-backed IOSurface (or 16-byte-aligned CPU fallback) for arbitrary
+ * non-power-of-two width and height in any orientation.
+ *
+ * @param width         image width in native pixels (> 0)
+ * @param height        image height in native pixels (> 0)
+ * @param bytesPerPixel bytes per pixel (e.g. 4 for RGBA8)
+ * @return opaque non-zero backing handle, or 0 on failure
+ */
+u64 metal_iosurface_create(u32 width, u32 height, u32 bytesPerPixel);
+
+/**
+ * Returns the aligned row stride in bytes of an IOSurface backing handle.
+ *
+ * @param surfHandle handle returned by metal_iosurface_create
+ * @return row stride in bytes, or 0 if invalid
+ */
+u32 metal_iosurface_stride(u64 surfHandle);
+
+/**
+ * Uploads RGBA pixel rows into an IOSurface backing handle (supporting arbitrary stride).
+ *
+ * @param surfHandle     target backing handle
+ * @param pixels         source CPU pixel slice
+ * @param rowStrideBytes bytes per row in pixels
+ * @return true on success
+ */
+bool metal_iosurface_upload_rgba(u64 surfHandle, VexSlice_u8 pixels, bytes rowStrideBytes);
+
+/**
+ * Reads RGBA pixel rows out of an IOSurface backing handle into a CPU slice.
+ *
+ * @param surfHandle     source backing handle
+ * @param outPixels      destination CPU pixel slice
+ * @param rowStrideBytes bytes per row in outPixels
+ * @return true on success
+ */
+bool metal_iosurface_read_rgba(u64 surfHandle, VexSlice_u8 outPixels, bytes rowStrideBytes);
+
+/**
+ * Releases an IOSurface backing handle. Idempotent for 0.
+ *
+ * @param surfHandle handle returned by metal_iosurface_create
+ */
+fn metal_iosurface_free(u64 surfHandle);
+
+/**
+ * Registers an arbitrary-dimension RGBA pixel buffer into the runtime-owned bindless
+ * texture table and returns its non-zero bindless slot index (0 on failure).
+ *
+ * @param pixels         source CPU pixel slice
+ * @param width          image width in pixels (> 0)
+ * @param height         image height in pixels (> 0)
+ * @param rowStrideBytes bytes per row in pixels
+ * @param pixelFormat    PixelFormat ordinal
+ * @return allocated bindless slot index (> 0), or 0 on failure
+ */
+u32 metal_bindless_register_rgba(VexSlice_u8 pixels, u32 width, u32 height,
+                                 bytes rowStrideBytes, u32 pixelFormat);
+
+/**
+ * Zero-copy registers an IOSurface backing into the runtime-owned bindless texture table
+ * and returns its non-zero bindless slot index (0 on failure).
+ *
+ * @param surfHandle  IOSurface backing handle
+ * @param width       image width in pixels (> 0)
+ * @param height      image height in pixels (> 0)
+ * @param pixelFormat PixelFormat ordinal
+ * @return allocated bindless slot index (> 0), or 0 on failure
+ */
+u32 metal_bindless_register_iosurface(u64 surfHandle, u32 width, u32 height, u32 pixelFormat);
+
+/**
+ * Atomically replaces an existing bindless slot with a new RGBA texture (arbitrary dimensions
+ * and orientation), deferring retirement of the old GPU texture for 3 frames.
+ *
+ * @param slot           existing bindless slot (> 0)
+ * @param pixels         new CPU pixel slice
+ * @param width          new width in pixels (> 0)
+ * @param height         new height in pixels (> 0)
+ * @param rowStrideBytes bytes per row in pixels
+ * @param pixelFormat    PixelFormat ordinal
+ * @return true on success
+ */
+bool metal_bindless_replace_rgba(u32 slot, VexSlice_u8 pixels, u32 width, u32 height,
+                                 bytes rowStrideBytes, u32 pixelFormat);
+
+/**
+ * Atomically replaces an existing bindless slot with a zero-copy IOSurface-backed texture,
+ * deferring retirement of the old GPU texture for 3 frames.
+ *
+ * @param slot        existing bindless slot (> 0)
+ * @param surfHandle  new IOSurface backing handle
+ * @param width       new width in pixels (> 0)
+ * @param height      new height in pixels (> 0)
+ * @param pixelFormat PixelFormat ordinal
+ * @return true on success
+ */
+bool metal_bindless_replace_iosurface(u32 slot, u64 surfHandle, u32 width, u32 height,
+                                      u32 pixelFormat);
+
+/**
+ * Unregisters a bindless slot, immediately pointing it back to the dummy 1x1 white texture
+ * at slot 0 and deferring GPU release of the old texture for 3 frames. Idempotent for 0.
+ *
+ * @param slot bindless slot index to release
+ */
+fn metal_bindless_unregister(u32 slot);
+
+/**
+ * Advances the bindless retirement ring by one frame, releasing textures retired 3 frames ago.
+ */
+fn metal_bindless_advance_frame(void);
+
+/**
+ * Returns the 64-bit GPU resource ID stored at a bindless slot (or dummy white ID for 0).
+ *
+ * @param slot bindless slot index
+ * @return 64-bit MTLResourceID value (or synthetic ID in software fallback)
+ */
+u64 metal_bindless_slot_resource_id(u32 slot);
+
+/**
+ * Returns the opaque Metal buffer handle for the GPU-resident bindless resource ID table.
+ *
+ * @return opaque buffer handle, or 0 in software-only mode
+ */
+u64 metal_bindless_table_buffer(void);
+
+/**
+ * Returns the number of currently active (non-dummy) bindless texture slots.
+ *
+ * @return active registered slot count
+ */
+u32 metal_bindless_slot_count(void);
+
 #endif
