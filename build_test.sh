@@ -31,6 +31,7 @@ FRAMEWORKS=(
     -framework CoreGraphics
     -framework IOKit
     -framework Metal
+    -framework IOSurface
     -framework QuartzCore
     -framework Security
     -framework Network
