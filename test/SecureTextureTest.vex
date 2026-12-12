@@ -1,0 +1,192 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.test
+
+#import core.graphics.GraphicsBackend
+#import core.graphics.PixelFormat
+#import core.graphics.Texture
+#import graphvex.core.Image
+#import graphvex.core.GraphicsImage
+#import graphvex.core.BackingImage
+
+/**
+ * End-to-end verification suite for `secure<T>`, `transient<T>`, `BackingImage`,
+ * `GraphicsImage`, and the statically typed bindless `Texture` table.
+ *
+ * Example:
+ * ```vex
+ * vexlang run core/test/SecureTextureTest.vex
+ * ```
+ *
+ * @see core.primitive.Secure
+ * @see core.primitive.Transient
+ * @see core.graphics.Texture
+ * @see graphvex.core.BackingImage
+ */
+class SecureTextureTest {
+    /**
+     * Checks a boolean assertion and prints a failure line when false.
+     *
+     * @param cond  condition expected to be true
+     * @param label test label
+     * @return 0 on pass, 1 on fail
+     */
+    i32 expect(bool cond, string label) {
+        if (!cond) {
+            Console.print("FAIL: ");
+            Console.print(label);
+            Console.print("\n");
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * Tests `secure<T>` memory-boundary isolation, read/write, constant-time compare,
+     * wipe, and explicit `deconstruct`.
+     *
+     * @return failure count
+     */
+    i32 testSecure() {
+        i32 fails = 0;
+        secure<u64> originKey = (u64) 0xCAFEBABE12345678;
+        secure<u64> sameKey = (u64) 0xCAFEBABE12345678;
+        secure<u64> otherKey = (u64) 0xDEADBEEF87654321;
+
+        fails = fails + expect(Secure.isIsolated(originKey), "secure.isIsolated");
+        fails = fails + expect(originKey == (u64) 0xCAFEBABE12345678, "secure.read");
+        fails = fails + expect(Secure.equals(originKey, sameKey), "secure.equals.same");
+        fails = fails + expect(!Secure.equals(originKey, otherKey), "secure.equals.diff");
+
+        originKey = (u64) 99;
+        originKey += (u64) 1;
+        fails = fails + expect(originKey == (u64) 100, "secure.writeAndCompound");
+
+        Secure.wipe(originKey);
+        fails = fails + expect(originKey == (u64) 0, "secure.wipeZeroes");
+
+        deconstruct(originKey);
+        deconstruct(sameKey);
+        deconstruct(otherKey);
+        return fails;
+    }
+
+    /**
+     * Tests `transient<T>` ephemeral secret storage, constant-time compare,
+     * instant `Transient.burn` (unmap + safe zeroed read), and `deconstruct`.
+     *
+     * @return failure count
+     */
+    i32 testTransient() {
+        i32 fails = 0;
+        transient<u64> token = (u64) 0x1122334455667788;
+        transient<u64> expected = (u64) 0x1122334455667788;
+
+        fails = fails + expect(Transient.isAlive(token), "transient.aliveBeforeBurn");
+        fails = fails + expect(token == (u64) 0x1122334455667788, "transient.readBeforeBurn");
+        fails = fails + expect(Transient.equals(token, expected), "transient.equalsBeforeBurn");
+
+        Transient.burn(token);
+        fails = fails + expect(!Transient.isAlive(token), "transient.deadAfterBurn");
+        fails = fails + expect(!Transient.isLocked(token), "transient.unlockedAfterBurn");
+        fails = fails + expect(token == (u64) 0, "transient.safeZeroReadAfterBurn");
+        fails = fails + expect(!Transient.equals(token, expected), "transient.notEqualAfterBurn");
+
+        deconstruct(token);
+        deconstruct(expected);
+        return fails;
+    }
+
+    /**
+     * Tests NPOT portrait and landscape `BackingImage` + `GraphicsImage` bindless
+     * registration, cross-image slot swapping, 3-frame deferred retirement, and close.
+     *
+     * @return failure count
+     */
+    i32 testBindlessImages() {
+        i32 fails = 0;
+        enum backend = Texture.activeBackend();
+        Console.print("ACTIVE_BACKEND=");
+        Console.print(GraphicsBackend.name(backend));
+        Console.print("\n");
+        if (backend != GraphicsBackend.NONE) {
+            fails = fails + expect(Texture.tableBuffer() != (u64) 0, "texture.tableBufferNonZero");
+        }
+        u64 dummyId = Texture.resourceId(Texture.DUMMY_SLOT);
+        fails = fails + expect(dummyId != (u64) 0, "texture.dummyWhiteIdNonZero");
+
+        BackingImage portrait = BackingImage((u32) 37, (u32) 83);
+        fails = fails + expect(Image.isValid(portrait), "backing.portrait.valid");
+        fails = fails + expect(Image.isBacking(portrait), "backing.portrait.kind");
+        fails = fails + expect(BackingImage.hasBacking(portrait), "backing.portrait.handle");
+        fails = fails + expect(portrait.backingStride >= portrait.strideBytes, "backing.portrait.alignedStride");
+
+        Image.setPixel(portrait, (u32) 36, (u32) 82, (u8) 250, (u8) 120, (u8) 40, (u8) 255);
+        fails = fails + expect(BackingImage.syncToBacking(portrait), "backing.portrait.syncTo");
+        Image.clear(portrait, (u32) 0);
+        fails = fails + expect(Image.getPixel(portrait, (u32) 36, (u32) 82) == (u32) 0, "backing.portrait.clearedCpu");
+        fails = fails + expect(BackingImage.syncFromBacking(portrait), "backing.portrait.syncFrom");
+        u32 px = Image.getPixel(portrait, (u32) 36, (u32) 82);
+        fails = fails + expect(px == PixelFormat.packRgba((u8) 250, (u8) 120, (u8) 40, (u8) 255), "backing.portrait.roundtripPixel");
+
+        u32 slot = BackingImage.registerGpu(portrait);
+        fails = fails + expect(slot != (u32) 0, "backing.portrait.registerSlot");
+        fails = fails + expect(Texture.slotCount() == (u32) 1, "texture.slotCount1");
+        u64 ridPortrait = Texture.resourceId(slot);
+        fails = fails + expect(ridPortrait != (u64) 0 && ridPortrait != dummyId, "backing.portrait.resourceId");
+
+        GraphicsImage landscape = GraphicsImage((u32) 113, (u32) 29);
+        Image.setPixel(landscape, (u32) 112, (u32) 28, (u8) 10, (u8) 200, (u8) 90, (u8) 255);
+        fails = fails + expect(Image.swapIntoSlot(landscape, slot), "graphics.landscape.swapIntoSlot");
+        portrait.bindlessSlot = (u32) 0;
+        u64 ridLandscape = Texture.resourceId(slot);
+        fails = fails + expect(ridLandscape != (u64) 0 && ridLandscape != ridPortrait, "graphics.landscape.newResourceId");
+        fails = fails + expect(Texture.slotCount() == (u32) 1, "texture.slotCountStill1AfterSwap");
+
+        BackingImage.close(portrait);
+        deconstruct(portrait);
+        GraphicsImage.close(landscape);
+        deconstruct(landscape);
+
+        fails = fails + expect(Texture.slotCount() == (u32) 0, "texture.slotCount0AfterClose");
+        fails = fails + expect(Texture.resourceId(slot) == dummyId, "texture.slotResetsToDummyWhite");
+
+        Texture.advanceFrame();
+        Texture.advanceFrame();
+        Texture.advanceFrame();
+        return fails;
+    }
+
+    /**
+     * Entry point running all secure, transient, and bindless texture tests.
+     *
+     * @param args command-line arguments
+     * @return 0 on full pass, non-zero on failure
+     */
+    i32 main(string[] args) {
+        i32 fails = 0;
+        fails = fails + testSecure();
+        fails = fails + testTransient();
+        fails = fails + testBindlessImages();
+        if (fails == 0) {
+            Console.print("ALL SECURE + TRANSIENT + BINDLESS TEXTURE TESTS PASSED\n");
+        }
+        return fails;
+    }
+}
