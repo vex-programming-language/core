@@ -51,16 +51,36 @@ class StrictMath {
         f32 sinf(...);
         f32 cosf(...);
         f32 tanf(...);
+        f32 sinhf(...);
+        f32 coshf(...);
         f32 tanhf(...);
         f32 asinf(...);
         f32 acosf(...);
         f32 atanf(...);
         f32 atan2f(...);
+        f32 asinhf(...);
+        f32 acoshf(...);
+        f32 atanhf(...);
         f32 sqrtf(...);
+        f32 cbrtf(...);
+        f32 hypotf(...);
+        f32 fmaf(...);
         f32 powf(...);
         f32 expf(...);
+        f32 exp2f(...);
+        f32 expm1f(...);
         f32 logf(...);
+        f32 log10f(...);
+        f32 log2f(...);
+        f32 log1pf(...);
         f32 fabsf(...);
+        f32 fmodf(...);
+        f32 remainderf(...);
+        f32 copysignf(...);
+        f32 erff(...);
+        f32 erfcf(...);
+        f32 tgammaf(...);
+        f32 lgammaf(...);
         f32 floorf(...);
         f32 ceilf(...);
         f32 roundf(...);
@@ -71,16 +91,36 @@ class StrictMath {
         f64 sin(...);
         f64 cos(...);
         f64 tan(...);
+        f64 sinh(...);
+        f64 cosh(...);
         f64 tanh(...);
         f64 asin(...);
         f64 acos(...);
         f64 atan(...);
         f64 atan2(...);
+        f64 asinh(...);
+        f64 acosh(...);
+        f64 atanh(...);
         f64 sqrt(...);
+        f64 cbrt(...);
+        f64 hypot(...);
+        f64 fma(...);
         f64 pow(...);
         f64 exp(...);
+        f64 exp2(...);
+        f64 expm1(...);
         f64 log(...);
+        f64 log10(...);
+        f64 log2(...);
+        f64 log1p(...);
         f64 fabs(...);
+        f64 fmod(...);
+        f64 remainder(...);
+        f64 copysign(...);
+        f64 erf(...);
+        f64 erfc(...);
+        f64 tgamma(...);
+        f64 lgamma(...);
         f64 floor(...);
         f64 ceil(...);
         f64 round(...);
@@ -920,5 +960,622 @@ class StrictMath {
     #discrete
     f64 toDegrees(f64 rad) {
         return rad * RAD_TO_DEG;
+    }
+
+    /**
+     * Computes IEEE-754 single-precision base-10 logarithm.
+     *
+     * @param x positive input
+     * @return log10(x)
+     */
+    #discrete
+    f32 log10f(f32 x) {
+        return log10f(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision base-10 logarithm.
+     *
+     * @param x positive input
+     * @return log10(x)
+     */
+    #discrete
+    f64 log10d(f64 x) {
+        return log10(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision base-10 logarithm (default `f64`).
+     *
+     * @param x positive input
+     * @return log10(x)
+     */
+    #discrete
+    f64 log10(f64 x) {
+        return log10(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision base-2 logarithm.
+     *
+     * @param x positive input
+     * @return log2(x)
+     */
+    #discrete
+    f32 log2f(f32 x) {
+        return log2f(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision base-2 logarithm.
+     *
+     * @param x positive input
+     * @return log2(x)
+     */
+    #discrete
+    f64 log2d(f64 x) {
+        return log2(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision base-2 logarithm (default `f64`).
+     *
+     * @param x positive input
+     * @return log2(x)
+     */
+    #discrete
+    f64 log2(f64 x) {
+        return log2(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision ln(1 + x) accurately near zero.
+     *
+     * @param x input greater than -1
+     * @return ln(1 + x)
+     */
+    #discrete
+    f32 log1pf(f32 x) {
+        return log1pf(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision ln(1 + x) accurately near zero.
+     *
+     * @param x input greater than -1
+     * @return ln(1 + x)
+     */
+    #discrete
+    f64 log1pd(f64 x) {
+        return log1p(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision ln(1 + x) accurately near zero (default `f64`).
+     *
+     * @param x input greater than -1
+     * @return ln(1 + x)
+     */
+    #discrete
+    f64 log1p(f64 x) {
+        return log1p(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision e^x - 1 accurately near zero.
+     *
+     * @param x exponent
+     * @return e^x - 1
+     */
+    #discrete
+    f32 expm1f(f32 x) {
+        return expm1f(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision e^x - 1 accurately near zero.
+     *
+     * @param x exponent
+     * @return e^x - 1
+     */
+    #discrete
+    f64 expm1d(f64 x) {
+        return expm1(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision e^x - 1 accurately near zero (default `f64`).
+     *
+     * @param x exponent
+     * @return e^x - 1
+     */
+    #discrete
+    f64 expm1(f64 x) {
+        return expm1(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision 2^x.
+     *
+     * @param x exponent
+     * @return 2^x
+     */
+    #discrete
+    f32 exp2f(f32 x) {
+        return exp2f(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision 2^x.
+     *
+     * @param x exponent
+     * @return 2^x
+     */
+    #discrete
+    f64 exp2d(f64 x) {
+        return exp2(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision 2^x (default `f64`).
+     *
+     * @param x exponent
+     * @return 2^x
+     */
+    #discrete
+    f64 exp2(f64 x) {
+        return exp2(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision cube root.
+     *
+     * @param x input value
+     * @return cbrt(x)
+     */
+    #discrete
+    f32 cbrtf(f32 x) {
+        return cbrtf(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision cube root.
+     *
+     * @param x input value
+     * @return cbrt(x)
+     */
+    #discrete
+    f64 cbrtd(f64 x) {
+        return cbrt(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision cube root (default `f64`).
+     *
+     * @param x input value
+     * @return cbrt(x)
+     */
+    #discrete
+    f64 cbrt(f64 x) {
+        return cbrt(x);
+    }
+
+    /**
+     * Computes overflow-safe single-precision Euclidean hypotenuse sqrt(x^2 + y^2).
+     *
+     * @param x first leg
+     * @param y second leg
+     * @return hypot(x, y)
+     */
+    #discrete
+    f32 hypotf(f32 x, f32 y) {
+        return hypotf(x, y);
+    }
+
+    /**
+     * Computes overflow-safe double-precision Euclidean hypotenuse sqrt(x^2 + y^2).
+     *
+     * @param x first leg
+     * @param y second leg
+     * @return hypot(x, y)
+     */
+    #discrete
+    f64 hypotd(f64 x, f64 y) {
+        return hypot(x, y);
+    }
+
+    /**
+     * Computes overflow-safe double-precision Euclidean hypotenuse sqrt(x^2 + y^2) (default `f64`).
+     *
+     * @param x first leg
+     * @param y second leg
+     * @return hypot(x, y)
+     */
+    #discrete
+    f64 hypot(f64 x, f64 y) {
+        return hypot(x, y);
+    }
+
+    /**
+     * Computes single-precision IEEE-754 fused multiply-add (a * b + c) with one rounding.
+     *
+     * @param a first factor
+     * @param b second factor
+     * @param c addend
+     * @return fma(a, b, c)
+     */
+    #discrete
+    f32 fmaf(f32 a, f32 b, f32 c) {
+        return fmaf(a, b, c);
+    }
+
+    /**
+     * Computes double-precision IEEE-754 fused multiply-add (a * b + c) with one rounding.
+     *
+     * @param a first factor
+     * @param b second factor
+     * @param c addend
+     * @return fma(a, b, c)
+     */
+    #discrete
+    f64 fmad(f64 a, f64 b, f64 c) {
+        return fma(a, b, c);
+    }
+
+    /**
+     * Computes double-precision IEEE-754 fused multiply-add (a * b + c) (default `f64`).
+     *
+     * @param a first factor
+     * @param b second factor
+     * @param c addend
+     * @return fma(a, b, c)
+     */
+    #discrete
+    f64 fma(f64 a, f64 b, f64 c) {
+        return fma(a, b, c);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision hyperbolic sine.
+     *
+     * @param x input value
+     * @return sinh(x)
+     */
+    #discrete
+    f32 sinhf(f32 x) {
+        return sinhf(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision hyperbolic sine (default `f64`).
+     *
+     * @param x input value
+     * @return sinh(x)
+     */
+    #discrete
+    f64 sinh(f64 x) {
+        return sinh(x);
+    }
+
+    /**
+     * Computes IEEE-754 single-precision hyperbolic cosine.
+     *
+     * @param x input value
+     * @return cosh(x)
+     */
+    #discrete
+    f32 coshf(f32 x) {
+        return coshf(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision hyperbolic cosine (default `f64`).
+     *
+     * @param x input value
+     * @return cosh(x)
+     */
+    #discrete
+    f64 cosh(f64 x) {
+        return cosh(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision inverse hyperbolic sine.
+     *
+     * @param x input value
+     * @return asinh(x)
+     */
+    #discrete
+    f64 asinh(f64 x) {
+        return asinh(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision inverse hyperbolic cosine.
+     *
+     * @param x input >= 1
+     * @return acosh(x)
+     */
+    #discrete
+    f64 acosh(f64 x) {
+        return acosh(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision inverse hyperbolic tangent.
+     *
+     * @param x input in (-1, 1)
+     * @return atanh(x)
+     */
+    #discrete
+    f64 atanh(f64 x) {
+        return atanh(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision floating-point remainder x mod y.
+     *
+     * @param x dividend
+     * @param y divisor
+     * @return fmod(x, y)
+     */
+    #discrete
+    f64 fmod(f64 x, f64 y) {
+        return fmod(x, y);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision round-to-nearest remainder.
+     *
+     * @param x dividend
+     * @param y divisor
+     * @return remainder(x, y)
+     */
+    #discrete
+    f64 remainder(f64 x, f64 y) {
+        return remainder(x, y);
+    }
+
+    /**
+     * Returns a value with the magnitude of `x` and the sign of `y`.
+     *
+     * @param x magnitude source
+     * @param y sign source
+     * @return copysign(x, y)
+     */
+    #discrete
+    f64 copysign(f64 x, f64 y) {
+        return copysign(x, y);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision Gauss error function erf(x).
+     *
+     * @param x input value
+     * @return erf(x)
+     */
+    #discrete
+    f64 erf(f64 x) {
+        return erf(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision complementary error function erfc(x).
+     *
+     * @param x input value
+     * @return erfc(x)
+     */
+    #discrete
+    f64 erfc(f64 x) {
+        return erfc(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision gamma function Gamma(x).
+     *
+     * @param x input value
+     * @return tgamma(x)
+     */
+    #discrete
+    f64 tgamma(f64 x) {
+        return tgamma(x);
+    }
+
+    /**
+     * Computes IEEE-754 double-precision log-gamma function ln(|Gamma(x)|).
+     *
+     * @param x input value
+     * @return lgamma(x)
+     */
+    #discrete
+    f64 lgamma(f64 x) {
+        return lgamma(x);
+    }
+
+    /**
+     * FDLIBM __kernel_sin polynomial on [-pi/4, pi/4] with tail correction y.
+     * @param x reduced primary angle
+     * @param y reduction tail error
+     * @return sin(x + y)
+     */
+    private f64 fdlibmKernelSin(f64 x, f64 y) {
+        f64 z = x * x;
+        f64 w = z * z;
+        f64 s1 = -1.66666666666666324348e-01d;
+        f64 s2 = 8.33333333332248946124e-03d;
+        f64 s3 = -1.98412698298579493134e-04d;
+        f64 s4 = 2.75573137070700676789e-06d;
+        f64 s5 = -2.50507602534068634195e-08d;
+        f64 s6 = 1.58969099521155010221e-10d;
+        f64 r = s2 + z * (s3 + z * s4) + z * w * (s5 + z * s6);
+        f64 v = z * x;
+        return x - ((z * (0.5d * y - v * r) - y) - v * s1);
+    }
+
+    /**
+     * FDLIBM __kernel_cos polynomial on [-pi/4, pi/4] with tail correction y.
+     * @param x reduced primary angle
+     * @param y reduction tail error
+     * @return cos(x + y)
+     */
+    private f64 fdlibmKernelCos(f64 x, f64 y) {
+        f64 z = x * x;
+        f64 w = z * z;
+        f64 c1 = 4.16666666666666019037e-02d;
+        f64 c2 = -1.38888888888741095749e-03d;
+        f64 c3 = 2.48015872894767294178e-05d;
+        f64 c4 = -2.75573143513906633035e-07d;
+        f64 c5 = 2.08757232129817482790e-09d;
+        f64 c6 = -1.13596475577881948265e-11d;
+        f64 r = z * (c1 + z * (c2 + z * c3)) + w * w * (c4 + z * (c5 + z * c6));
+        f64 hz = 0.5d * z;
+        f64 u = 1.0d - hz;
+        return u + (((1.0d - u) - hz) + (z * r - x * y));
+    }
+
+    /**
+     * Deterministic pure-Vex FDLIBM-grade sine using Cody-Waite split-constant pi/2
+     * reduction and 13th-degree Sun FDLIBM kernel polynomials.
+     *
+     * Produces cross-platform deterministic results independent of host libm.
+     *
+     * @param x angle in radians
+     * @return deterministic sin(x)
+     */
+    #hotcode
+    f64 sinFdlibm(f64 x) {
+        f64 invHalfPi = 0.63661977236758134308d;
+        f64 halfPi1 = 1.57079632673412561417e+00d;
+        f64 halfPi2 = 6.07710050650619224932e-11d;
+        f64 halfPi3 = -1.99879945828572867879e-21d;
+        f64 fnVal = floor(x * invHalfPi + 0.5d);
+        i64 q = (i64) fnVal;
+        f64 t = x - fnVal * halfPi1;
+        f64 r = t - fnVal * halfPi2;
+        f64 tail = ((t - r) - fnVal * halfPi2) - fnVal * halfPi3;
+        i64 quad = q & 3;
+        if (quad == 0) {
+            return StrictMath.fdlibmKernelSin(r, tail);
+        }
+        if (quad == 1) {
+            return StrictMath.fdlibmKernelCos(r, tail);
+        }
+        if (quad == 2) {
+            return -StrictMath.fdlibmKernelSin(r, tail);
+        }
+        return -StrictMath.fdlibmKernelCos(r, tail);
+    }
+
+    /**
+     * Deterministic pure-Vex FDLIBM-grade cosine using Cody-Waite split-constant pi/2
+     * reduction and 12th-degree Sun FDLIBM kernel polynomials.
+     *
+     * Produces cross-platform deterministic results independent of host libm.
+     *
+     * @param x angle in radians
+     * @return deterministic cos(x)
+     */
+    #hotcode
+    f64 cosFdlibm(f64 x) {
+        f64 invHalfPi = 0.63661977236758134308d;
+        f64 halfPi1 = 1.57079632673412561417e+00d;
+        f64 halfPi2 = 6.07710050650619224932e-11d;
+        f64 halfPi3 = -1.99879945828572867879e-21d;
+        f64 fnVal = floor(x * invHalfPi + 0.5d);
+        i64 q = (i64) fnVal;
+        f64 t = x - fnVal * halfPi1;
+        f64 r = t - fnVal * halfPi2;
+        f64 tail = ((t - r) - fnVal * halfPi2) - fnVal * halfPi3;
+        i64 quad = q & 3;
+        if (quad == 0) {
+            return StrictMath.fdlibmKernelCos(r, tail);
+        }
+        if (quad == 1) {
+            return -StrictMath.fdlibmKernelSin(r, tail);
+        }
+        if (quad == 2) {
+            return -StrictMath.fdlibmKernelCos(r, tail);
+        }
+        return StrictMath.fdlibmKernelSin(r, tail);
+    }
+
+    /**
+     * Deterministic pure-Vex FDLIBM-grade tangent using Cody-Waite reduction and FDLIBM
+     * sine/cosine kernel polynomials.
+     *
+     * @param x angle in radians
+     * @return deterministic tan(x)
+     */
+    #hotcode
+    f64 tanFdlibm(f64 x) {
+        f64 c = StrictMath.cosFdlibm(x);
+        if (c == 0.0d) {
+            return 0.0d;
+        }
+        return StrictMath.sinFdlibm(x) / c;
+    }
+
+    /**
+     * Deterministic pure-Vex FDLIBM-grade natural logarithm ln(x) using binary exponent
+     * reduction into [sqrt(2)/2, sqrt(2)] and the 14th-degree FDLIBM log polynomial.
+     *
+     * Returns 0.0d for non-positive inputs without crashing.
+     *
+     * @param x positive input value
+     * @return deterministic ln(x)
+     */
+    #hotcode
+    f64 logFdlibm(f64 x) {
+        if (x <= 0.0d) {
+            return 0.0d;
+        }
+        f64 sqrt2 = 1.41421356237309504880d;
+        f64 invSqrt2 = 0.70710678118654752440d;
+        i64 k = 0;
+        f64 m = x;
+        while (m >= sqrt2) {
+            m = m * 0.5d;
+            k = k + 1;
+        }
+        while (m < invSqrt2) {
+            m = m * 2.0d;
+            k = k - 1;
+        }
+        f64 f = m - 1.0d;
+        f64 s = f / (2.0d + f);
+        f64 z = s * s;
+        f64 w = z * z;
+        f64 lg1 = 6.666666666666735130e-01d;
+        f64 lg2 = 3.999999999940941908e-01d;
+        f64 lg3 = 2.857142874366239149e-01d;
+        f64 lg4 = 2.222219843214978396e-01d;
+        f64 lg5 = 1.818357216161805012e-01d;
+        f64 lg6 = 1.531383769920937332e-01d;
+        f64 lg7 = 1.479819860511658591e-01d;
+        f64 t1 = w * (lg2 + w * (lg4 + w * lg6));
+        f64 t2 = z * (lg1 + w * (lg3 + w * (lg5 + w * lg7)));
+        f64 r = t2 + t1;
+        f64 hfsq = 0.5d * f * f;
+        f64 ln2Hi = 6.93147180369123816490e-01d;
+        f64 ln2Lo = 1.90821492927058770002e-10d;
+        f64 dk = (f64) k;
+        return dk * ln2Hi - ((hfsq - (s * (hfsq + r) + dk * ln2Lo)) - f);
+    }
+
+    /**
+     * Deterministic pure-Vex FDLIBM-grade base-10 logarithm log10(x).
+     *
+     * Returns 0.0d for non-positive inputs without crashing.
+     *
+     * @param x positive input value
+     * @return deterministic log10(x)
+     */
+    #hotcode
+    f64 log10Fdlibm(f64 x) {
+        if (x <= 0.0d) {
+            return 0.0d;
+        }
+        f64 invLn10 = 0.43429448190325182765d;
+        return StrictMath.logFdlibm(x) * invLn10;
     }
 }
