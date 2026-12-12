@@ -110,19 +110,30 @@ class Main {
     }
 
     bool testMath() {
-        f32 approxSinf = Math.fsinf(0.5f);
-        f32 exactSinf = Math.sinf(0.5f);
-        if (Math.fabsf(approxSinf - exactSinf) > 0.01f) {
-            Console.print("FAIL math: Math.fsinf");
+        f32 approxSinf = Math.fsin(0.5f);
+        f32 exactSinf = Math.sin(0.5f);
+        if (Math.fabs(approxSinf - exactSinf) > 0.01f) {
+            Console.print("FAIL math: Math.fsin(f32)");
             return false;
         }
         f64 approxSind = Math.fsin(0.5d);
         f64 exactSind = Math.sin(0.5d);
         if (Math.fabs(approxSind - exactSind) > 0.0001d) {
-            Console.print("FAIL math: Math.fsin");
+            Console.print("FAIL math: Math.fsin(f64)");
             return false;
         }
-        if (Math.clamp(15.0d, 0.0d, 10.0d) != 10.0d || Math.clampf(15.0f, 0.0f, 10.0f) != 10.0f) {
+        f16 approxSinh = Math.fsin((f16) 0.5f);
+        f16 exactSinh = Math.sin((f16) 0.5f);
+        if (Math.abs((f32) approxSinh - (f32) exactSinh) > 0.02f) {
+            Console.print("FAIL math: Math.sin(f16)");
+            return false;
+        }
+        b16 exactSinb = Math.sin((b16) 0.5f);
+        if (Math.abs((f32) exactSinb - exactSinf) > 0.02f) {
+            Console.print("FAIL math: Math.sin(b16)");
+            return false;
+        }
+        if (Math.clamp(15.0d, 0.0d, 10.0d) != 10.0d || Math.clamp(15.0f, 0.0f, 10.0f) != 10.0f) {
             Console.print("FAIL math: Math.clamp");
             return false;
         }
@@ -131,7 +142,7 @@ class Main {
         vec[1] = 2.0f;
         vec[2] = 3.0f;
         f32[] out = CoordFrame.transferVec3f(CoordFrame.Frame.yUpRight, CoordFrame.Frame.zUpRight, vec);
-        bool ok = out.len == 3 && Math.fabsf(out[0] - 1.0f) <= 0.001f;
+        bool ok = out.len == 3 && Math.fabs(out[0] - 1.0f) <= 0.001f;
         deconstruct(vec);
         deconstruct(out);
         if (!ok) {
