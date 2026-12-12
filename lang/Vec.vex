@@ -197,7 +197,7 @@ class Vec {
      * @return length
      */
     f32 length(vec2f v) {
-        return Math.sqrtf(dot(v, v));
+        return Math.sqrt(dot(v, v));
     }
 
     /**
@@ -209,7 +209,7 @@ class Vec {
      * @return length
      */
     f32 length(vec3f v) {
-        return Math.sqrtf(dot(v, v));
+        return Math.sqrt(dot(v, v));
     }
 
     /**
@@ -221,7 +221,7 @@ class Vec {
      * @return length
      */
     f32 length(vec4f v) {
-        return Math.sqrtf(dot(v, v));
+        return Math.sqrt(dot(v, v));
     }
 
     /**
