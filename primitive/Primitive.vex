@@ -227,6 +227,26 @@ class Primitive {
     #primitive color
 
     /**
+     * Raw 8-bit non-arithmetic bit container for exact 1-byte bit reinterpretation.
+     */
+    #primitive bit8
+
+    /**
+     * Raw 16-bit non-arithmetic bit container for exact 2-byte bit reinterpretation.
+     */
+    #primitive bit16
+
+    /**
+     * Raw 32-bit non-arithmetic bit container for exact 4-byte bit reinterpretation.
+     */
+    #primitive bit32
+
+    /**
+     * Raw 64-bit non-arithmetic bit container for exact 8-byte bit reinterpretation.
+     */
+    #primitive bit64
+
+    /**
      * 2x2 single-precision floating-point matrix (`f32[4]`).
      */
     #primitive mat2f
