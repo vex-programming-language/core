@@ -189,15 +189,22 @@ class Annotation {
     Annotation #scalar();
 
     /**
-     * Opts a method, constructor, or class into always-on runtime traps for
-     * operations that Doctor cannot statically prove safe (such as dynamic array
-     * indexing, slicing, division/modulo, or shift counts).
+     * Refines an integer variable, parameter, or field to guarantee it is never
+     * `0` at compile time.
      *
-     * Without `#assert`, any operation that Doctor cannot prove safe fails
-     * compilation with `[PROOF]`. With `#assert`, unproved checks compile and
-     * retain always-on runtime traps even in release builds, while provably
-     * invalid operations (definite OOB, definite div-by-zero, definite UAF,
-     * definite bad shift) remain hard compile errors.
+     * Doctor verifies every initialization, assignment, and call-site argument
+     * targeting a `#nonzero` integer and allows division/modulo by `#nonzero`
+     * values without an inline `!= 0` guard.
      */
-    Annotation #assert();
+    Annotation #nonzero();
+
+    /**
+     * Refines a signed integer variable, parameter, or field to guarantee it is
+     * non-negative (`>= 0`) at compile time.
+     *
+     * Combine with `#nonzero` (`#absolute #nonzero i32 n`) to require strictly
+     * positive (`>= 1`) integers. Applying `#absolute` to an unsigned type emits
+     * warning `[W-ANNOT-001]`.
+     */
+    Annotation #absolute();
 }
