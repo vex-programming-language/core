@@ -20,20 +20,24 @@
 
 
 /**
- * Stateless generic byte-strided sorting algorithms (`insertion`, `selection`, `bubble`, `heap`, `quick`, etc.).
+ * Stateless sorting algorithms including `pdqSort` (pattern-defeating quicksort),
+ * `driftSort` (adaptive stable run-merging sort), `quickSort`, `mergeSort`, `heapSort`,
+ * `insertionSort`, `selectionSort`, `bubbleSort`, and LSD `radixSort`.
  *
- * Use `Sort` when sorting custom stride-packed `u8[]` buffers with a caller-provided
- * comparator `i32 fn(bytes aIdx, bytes bIdx)`. For standard `i32[]`/`i64[]`/`f64[]`
- * slices, prefer `core.lang.Array.sort`.
+ * Use `Sort.pdqSort*` for fast O(n log n) worst-case unstable sorting that drops to O(n)
+ * on sorted, reverse-sorted, or duplicate-heavy inputs. Use `Sort.driftSort*` when
+ * stability matters (preserving equal-key order) while staying O(n) on pre-existing runs.
  *
- * Memory & `#hotcode`: stateless utility class; sorts in place using caller buffers
- * (check individual algorithm specs for scratch allocations).
+ * Memory & `#hotcode`: `pdqSort*`, `quickSort`, `heapSort`, `insertionSort`,
+ * `selectionSort`, and `bubbleSort` operate strictly in place (`#hotcode`-safe).
+ * `driftSort*`, `mergeSort`, and `radixSort*` use scratch buffers.
  *
  * Example:
  * ```vex
- * u8[] buf = u8[16];
- * bool ok = Sort.insertionSort(buf, 4, 4, myCmp);
- * deconstruct(buf);
+ * i32[] xs = i32[5];
+ * xs[0] = 5; xs[1] = 1; xs[2] = 4; xs[3] = 2; xs[4] = 3;
+ * Sort.pdqSortI32(xs);
+ * deconstruct(xs);
  * ```
  *
  * @see core.lang.Array
@@ -659,6 +663,1307 @@ class Sort {
         deconstruct(temporaryValues);
         deconstruct(bucketCounts);
         deconstruct(bucketOffsets);
+        return true;
+    }
+
+    /**
+     * Computes floor(log2(n)) for pdqsort bad-pivot budget.
+     * @param n element count
+     * @return floor(log2(n))
+     */
+    private bytes pdqLog2(bytes n) {
+        bytes r = 0;
+        bytes v = n;
+        while (v > 1) {
+            v = v >> 1;
+            r++;
+        }
+        return r;
+    }
+
+    /**
+     * Sorts three indices (a, b, c) in ascending order inside a byte-strided slice.
+     * @param values      target byte slice
+     * @param a           first index
+     * @param b           second index
+     * @param c           third index
+     * @param elementSize size of each element in bytes
+     * @param compare     element comparator
+     */
+    private fn pdqSort3Bytes(u8[] values, bytes a, bytes b, bytes c, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (compare(b * elementSize, a * elementSize) < 0) {
+            Sort.swapElements(values, a * elementSize, b * elementSize, elementSize);
+        }
+        if (compare(c * elementSize, b * elementSize) < 0) {
+            Sort.swapElements(values, b * elementSize, c * elementSize, elementSize);
+            if (compare(b * elementSize, a * elementSize) < 0) {
+                Sort.swapElements(values, a * elementSize, b * elementSize, elementSize);
+            }
+        }
+    }
+
+    /**
+     * Attempts partial insertion sort on [begin, end), aborting after 8 element moves.
+     * @param values      target byte slice
+     * @param begin       inclusive start index
+     * @param end         exclusive end index
+     * @param elementSize size of each element in bytes
+     * @param compare     element comparator
+     * @return true if the range finished sorting within the move budget
+     */
+    private bool pdqPartialInsertionBytes(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (end - begin <= 1) {
+            return true;
+        }
+        bytes limit = 0;
+        for (bytes cur = begin + 1; cur < end; cur++) {
+            bytes j = cur;
+            while (j > begin && compare(j * elementSize, (j - 1) * elementSize) < 0) {
+                Sort.swapElements(values, j * elementSize, (j - 1) * elementSize, elementSize);
+                j--;
+                limit++;
+                if (limit > 8) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Recursive pattern-defeating quicksort over a byte-strided range [begin, end).
+     * @param values      target byte slice
+     * @param begin       inclusive start index
+     * @param end         exclusive end index
+     * @param elementSize size of each element in bytes
+     * @param compare     element comparator
+     * @param badAllowed  remaining unbalanced partitions before heapsort fallback
+     * @param leftmost    true when no smaller element precedes begin
+     */
+    private fn pdqLoopBytes(u8[] values, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare, bytes badAllowed, bool leftmost) {
+        while (true) {
+            bytes size = end - begin;
+            if (size <= 24) {
+                Sort.insertionSortRange(values, begin, end, elementSize, compare);
+                return;
+            }
+            bytes s2 = size / 2;
+            if (size > 128) {
+                Sort.pdqSort3Bytes(values, begin, begin + s2, end - 1, elementSize, compare);
+                Sort.pdqSort3Bytes(values, begin + 1, begin + (s2 - 1), end - 2, elementSize, compare);
+                Sort.pdqSort3Bytes(values, begin + 2, begin + (s2 + 1), end - 3, elementSize, compare);
+                Sort.pdqSort3Bytes(values, begin + (s2 - 1), begin + s2, begin + (s2 + 1), elementSize, compare);
+                Sort.swapElements(values, begin * elementSize, (begin + s2) * elementSize, elementSize);
+            } else {
+                Sort.pdqSort3Bytes(values, begin + s2, begin, end - 1, elementSize, compare);
+            }
+
+            if (!leftmost && compare((begin - 1) * elementSize, begin * elementSize) >= 0) {
+                bytes eqEnd = begin + 1;
+                bytes right = end - 1;
+                while (eqEnd <= right) {
+                    while (eqEnd <= right && compare(begin * elementSize, eqEnd * elementSize) >= 0) {
+                        eqEnd++;
+                    }
+                    while (eqEnd <= right && compare(begin * elementSize, right * elementSize) < 0) {
+                        right--;
+                    }
+                    if (eqEnd < right) {
+                        Sort.swapElements(values, eqEnd * elementSize, right * elementSize, elementSize);
+                        eqEnd++;
+                        right--;
+                    }
+                }
+                begin = eqEnd;
+                continue;
+            }
+
+            bytes lo = begin + 1;
+            bytes hi = end - 1;
+            bool alreadyPartitioned = true;
+            while (lo <= hi) {
+                while (lo <= hi && compare(lo * elementSize, begin * elementSize) < 0) {
+                    lo++;
+                }
+                while (hi >= lo && compare(hi * elementSize, begin * elementSize) >= 0) {
+                    if (hi == 0) {
+                        break;
+                    }
+                    hi--;
+                }
+                if (lo < hi) {
+                    Sort.swapElements(values, lo * elementSize, hi * elementSize, elementSize);
+                    alreadyPartitioned = false;
+                    lo++;
+                    hi--;
+                } else {
+                    break;
+                }
+            }
+            bytes pivotPos = lo - 1;
+            Sort.swapElements(values, begin * elementSize, pivotPos * elementSize, elementSize);
+
+            bytes lSize = pivotPos - begin;
+            bytes rSize = end - (pivotPos + 1);
+            bool highlyUnbalanced = lSize < size / 8 || rSize < size / 8;
+
+            if (highlyUnbalanced) {
+                if (badAllowed == 0) {
+                    Sort.heapSortRange(values, begin, end, elementSize, compare);
+                    return;
+                }
+                badAllowed--;
+                if (lSize >= 24) {
+                    Sort.swapElements(values, begin * elementSize, (begin + lSize / 4) * elementSize, elementSize);
+                    Sort.swapElements(values, (pivotPos - 1) * elementSize, (pivotPos - lSize / 4) * elementSize, elementSize);
+                }
+                if (rSize >= 24) {
+                    Sort.swapElements(values, (pivotPos + 1) * elementSize, (pivotPos + 1 + rSize / 4) * elementSize, elementSize);
+                    Sort.swapElements(values, (end - 1) * elementSize, (end - rSize / 4) * elementSize, elementSize);
+                }
+            } else {
+                if (alreadyPartitioned && Sort.pdqPartialInsertionBytes(values, begin, pivotPos, elementSize, compare) && Sort.pdqPartialInsertionBytes(values, pivotPos + 1, end, elementSize, compare)) {
+                    return;
+                }
+            }
+
+            Sort.pdqLoopBytes(values, begin, pivotPos, elementSize, compare, badAllowed, leftmost);
+            begin = pivotPos + 1;
+            leftmost = false;
+        }
+    }
+
+    /**
+     * Sorts count elements in place using Pattern-Defeating Quicksort (pdqsort).
+     *
+     * Guarantees O(n log n) worst-case time via heapsort fallback while running in O(n)
+     * on sorted, reverse-sorted, nearly-sorted, and all-equal inputs. Zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @return true on valid input, false otherwise
+     */
+    #hotcode
+    bool pdqSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        if (count <= 1) {
+            return true;
+        }
+        Sort.pdqLoopBytes(values, 0, count, elementSize, compare, Sort.pdqLog2(count), true);
+        return true;
+    }
+
+    /**
+     * Insertion sort on an i32 slice range [begin, end).
+     * @param data  i32 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn insertionI32Range(i32[] data, bytes begin, bytes end) {
+        for (bytes i = begin + 1; i < end; i++) {
+            i32 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+            }
+            data[j] = key;
+        }
+    }
+
+    /**
+     * Sift-down helper for i32 heapsort fallback.
+     * @param data  i32 slice
+     * @param begin heap start index
+     * @param root  heap-relative root
+     * @param count heap element count
+     */
+    private fn siftDownI32(i32[] data, bytes begin, bytes root, bytes count) {
+        while (root < count / 2) {
+            bytes child = root * 2 + 1;
+            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+                child++;
+            }
+            if (data[begin + root] >= data[begin + child]) {
+                return;
+            }
+            i32 tmp = data[begin + root];
+            data[begin + root] = data[begin + child];
+            data[begin + child] = tmp;
+            root = child;
+        }
+    }
+
+    /**
+     * Heapsort fallback for i32 slice range [begin, end).
+     * @param data  i32 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn heapSortI32Range(i32[] data, bytes begin, bytes end) {
+        bytes count = end - begin;
+        if (count < 2) {
+            return;
+        }
+        for (bytes p = count / 2; p > 0; p--) {
+            Sort.siftDownI32(data, begin, p - 1, count);
+        }
+        for (bytes rem = count; rem > 1; rem--) {
+            i32 tmp = data[begin];
+            data[begin] = data[begin + rem - 1];
+            data[begin + rem - 1] = tmp;
+            Sort.siftDownI32(data, begin, 0, rem - 1);
+        }
+    }
+
+    /**
+     * Partial insertion sort for i32 slice range [begin, end) capped at 8 moves.
+     * @param data  i32 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     * @return true if finished within budget
+     */
+    private bool partialInsertionI32(i32[] data, bytes begin, bytes end) {
+        bytes limit = 0;
+        for (bytes i = begin + 1; i < end; i++) {
+            i32 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+                limit++;
+                if (limit > 8) {
+                    data[j] = key;
+                    return false;
+                }
+            }
+            data[j] = key;
+        }
+        return true;
+    }
+
+    /**
+     * Sorts three indices (a, b, c) in an i32 slice.
+     * @param data i32 slice
+     * @param a    first index
+     * @param b    second index
+     * @param c    third index
+     */
+    private fn sort3I32(i32[] data, bytes a, bytes b, bytes c) {
+        if (data[b] < data[a]) { i32 t = data[a]; data[a] = data[b]; data[b] = t; }
+        if (data[c] < data[b]) {
+            i32 t = data[b]; data[b] = data[c]; data[c] = t;
+            if (data[b] < data[a]) { i32 t2 = data[a]; data[a] = data[b]; data[b] = t2; }
+        }
+    }
+
+    /**
+     * Recursive pdqsort loop for i32 slices.
+     * @param data       i32 slice
+     * @param begin      inclusive start index
+     * @param end        exclusive end index
+     * @param badAllowed remaining bad pivots before heapsort fallback
+     * @param leftmost   true if no smaller pivot precedes begin
+     */
+    private fn pdqLoopI32(i32[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+        while (true) {
+            bytes size = end - begin;
+            if (size <= 24) {
+                Sort.insertionI32Range(data, begin, end);
+                return;
+            }
+            bytes s2 = size / 2;
+            if (size > 128) {
+                Sort.sort3I32(data, begin, begin + s2, end - 1);
+                Sort.sort3I32(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3I32(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3I32(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
+                i32 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+            } else {
+                Sort.sort3I32(data, begin + s2, begin, end - 1);
+            }
+            i32 pivot = data[begin];
+            if (!leftmost && !(data[begin - 1] < pivot)) {
+                bytes eqEnd = begin + 1;
+                bytes right = end - 1;
+                while (eqEnd <= right) {
+                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && pivot < data[right]) { right--; }
+                    if (eqEnd < right) {
+                        i32 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
+                        eqEnd++;
+                        right--;
+                    }
+                }
+                begin = eqEnd;
+                continue;
+            }
+            bytes lo = begin + 1;
+            bytes hi = end - 1;
+            bool alreadyPartitioned = true;
+            while (lo <= hi) {
+                while (lo <= hi && data[lo] < pivot) { lo++; }
+                while (hi >= lo && !(data[hi] < pivot)) {
+                    if (hi == 0) { break; }
+                    hi--;
+                }
+                if (lo < hi) {
+                    i32 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
+                    alreadyPartitioned = false;
+                    lo++;
+                    hi--;
+                } else {
+                    break;
+                }
+            }
+            bytes pivotPos = lo - 1;
+            data[begin] = data[pivotPos];
+            data[pivotPos] = pivot;
+            bytes lSize = pivotPos - begin;
+            bytes rSize = end - (pivotPos + 1);
+            bool highlyUnbalanced = lSize < size / 8 || rSize < size / 8;
+            if (highlyUnbalanced) {
+                if (badAllowed == 0) {
+                    Sort.heapSortI32Range(data, begin, end);
+                    return;
+                }
+                badAllowed--;
+                if (lSize >= 24) {
+                    i32 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
+                    i32 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                }
+                if (rSize >= 24) {
+                    i32 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
+                    i32 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                }
+            } else {
+                if (alreadyPartitioned && Sort.partialInsertionI32(data, begin, pivotPos) && Sort.partialInsertionI32(data, pivotPos + 1, end)) {
+                    return;
+                }
+            }
+            Sort.pdqLoopI32(data, begin, pivotPos, badAllowed, leftmost);
+            begin = pivotPos + 1;
+            leftmost = false;
+        }
+    }
+
+    /**
+     * Sorts an `i32[]` slice in place using Pattern-Defeating Quicksort (pdqsort).
+     *
+     * O(n log n) worst-case, O(n) on already-sorted, reverse-sorted, and duplicate-heavy
+     * inputs. Zero allocations (`#hotcode`-safe).
+     *
+     * @param values i32 slice to sort in place
+     */
+    #hotcode
+    fn pdqSortI32(i32[] values) {
+        if (values.len <= 1) {
+            return;
+        }
+        Sort.pdqLoopI32(values, 0, values.len, Sort.pdqLog2(values.len), true);
+    }
+
+    /**
+     * Insertion sort on an i64 slice range [begin, end).
+     * @param data  i64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn insertionI64Range(i64[] data, bytes begin, bytes end) {
+        for (bytes i = begin + 1; i < end; i++) {
+            i64 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+            }
+            data[j] = key;
+        }
+    }
+
+    /**
+     * Sift-down helper for i64 heapsort fallback.
+     * @param data  i64 slice
+     * @param begin heap start index
+     * @param root  heap-relative root
+     * @param count heap element count
+     */
+    private fn siftDownI64(i64[] data, bytes begin, bytes root, bytes count) {
+        while (root < count / 2) {
+            bytes child = root * 2 + 1;
+            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+                child++;
+            }
+            if (data[begin + root] >= data[begin + child]) {
+                return;
+            }
+            i64 tmp = data[begin + root];
+            data[begin + root] = data[begin + child];
+            data[begin + child] = tmp;
+            root = child;
+        }
+    }
+
+    /**
+     * Heapsort fallback for i64 slice range [begin, end).
+     * @param data  i64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn heapSortI64Range(i64[] data, bytes begin, bytes end) {
+        bytes count = end - begin;
+        if (count < 2) {
+            return;
+        }
+        for (bytes p = count / 2; p > 0; p--) {
+            Sort.siftDownI64(data, begin, p - 1, count);
+        }
+        for (bytes rem = count; rem > 1; rem--) {
+            i64 tmp = data[begin];
+            data[begin] = data[begin + rem - 1];
+            data[begin + rem - 1] = tmp;
+            Sort.siftDownI64(data, begin, 0, rem - 1);
+        }
+    }
+
+    /**
+     * Partial insertion sort for i64 slice range [begin, end) capped at 8 moves.
+     * @param data  i64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     * @return true if finished within budget
+     */
+    private bool partialInsertionI64(i64[] data, bytes begin, bytes end) {
+        bytes limit = 0;
+        for (bytes i = begin + 1; i < end; i++) {
+            i64 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+                limit++;
+                if (limit > 8) {
+                    data[j] = key;
+                    return false;
+                }
+            }
+            data[j] = key;
+        }
+        return true;
+    }
+
+    /**
+     * Sorts three indices (a, b, c) in an i64 slice.
+     * @param data i64 slice
+     * @param a    first index
+     * @param b    second index
+     * @param c    third index
+     */
+    private fn sort3I64(i64[] data, bytes a, bytes b, bytes c) {
+        if (data[b] < data[a]) { i64 t = data[a]; data[a] = data[b]; data[b] = t; }
+        if (data[c] < data[b]) {
+            i64 t = data[b]; data[b] = data[c]; data[c] = t;
+            if (data[b] < data[a]) { i64 t2 = data[a]; data[a] = data[b]; data[b] = t2; }
+        }
+    }
+
+    /**
+     * Recursive pdqsort loop for i64 slices.
+     * @param data       i64 slice
+     * @param begin      inclusive start index
+     * @param end        exclusive end index
+     * @param badAllowed remaining bad pivots before heapsort fallback
+     * @param leftmost   true if no smaller pivot precedes begin
+     */
+    private fn pdqLoopI64(i64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+        while (true) {
+            bytes size = end - begin;
+            if (size <= 24) {
+                Sort.insertionI64Range(data, begin, end);
+                return;
+            }
+            bytes s2 = size / 2;
+            if (size > 128) {
+                Sort.sort3I64(data, begin, begin + s2, end - 1);
+                Sort.sort3I64(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3I64(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3I64(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
+                i64 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+            } else {
+                Sort.sort3I64(data, begin + s2, begin, end - 1);
+            }
+            i64 pivot = data[begin];
+            if (!leftmost && !(data[begin - 1] < pivot)) {
+                bytes eqEnd = begin + 1;
+                bytes right = end - 1;
+                while (eqEnd <= right) {
+                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && pivot < data[right]) { right--; }
+                    if (eqEnd < right) {
+                        i64 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
+                        eqEnd++;
+                        right--;
+                    }
+                }
+                begin = eqEnd;
+                continue;
+            }
+            bytes lo = begin + 1;
+            bytes hi = end - 1;
+            bool alreadyPartitioned = true;
+            while (lo <= hi) {
+                while (lo <= hi && data[lo] < pivot) { lo++; }
+                while (hi >= lo && !(data[hi] < pivot)) {
+                    if (hi == 0) { break; }
+                    hi--;
+                }
+                if (lo < hi) {
+                    i64 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
+                    alreadyPartitioned = false;
+                    lo++;
+                    hi--;
+                } else {
+                    break;
+                }
+            }
+            bytes pivotPos = lo - 1;
+            data[begin] = data[pivotPos];
+            data[pivotPos] = pivot;
+            bytes lSize = pivotPos - begin;
+            bytes rSize = end - (pivotPos + 1);
+            bool highlyUnbalanced = lSize < size / 8 || rSize < size / 8;
+            if (highlyUnbalanced) {
+                if (badAllowed == 0) {
+                    Sort.heapSortI64Range(data, begin, end);
+                    return;
+                }
+                badAllowed--;
+                if (lSize >= 24) {
+                    i64 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
+                    i64 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                }
+                if (rSize >= 24) {
+                    i64 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
+                    i64 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                }
+            } else {
+                if (alreadyPartitioned && Sort.partialInsertionI64(data, begin, pivotPos) && Sort.partialInsertionI64(data, pivotPos + 1, end)) {
+                    return;
+                }
+            }
+            Sort.pdqLoopI64(data, begin, pivotPos, badAllowed, leftmost);
+            begin = pivotPos + 1;
+            leftmost = false;
+        }
+    }
+
+    /**
+     * Sorts an `i64[]` slice in place using Pattern-Defeating Quicksort (pdqsort).
+     *
+     * O(n log n) worst-case, O(n) on already-sorted, reverse-sorted, and duplicate-heavy
+     * inputs. Zero allocations (`#hotcode`-safe).
+     *
+     * @param values i64 slice to sort in place
+     */
+    #hotcode
+    fn pdqSortI64(i64[] values) {
+        if (values.len <= 1) {
+            return;
+        }
+        Sort.pdqLoopI64(values, 0, values.len, Sort.pdqLog2(values.len), true);
+    }
+
+    /**
+     * Insertion sort on an f64 slice range [begin, end).
+     * @param data  f64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn insertionF64Range(f64[] data, bytes begin, bytes end) {
+        for (bytes i = begin + 1; i < end; i++) {
+            f64 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+            }
+            data[j] = key;
+        }
+    }
+
+    /**
+     * Sift-down helper for f64 heapsort fallback.
+     * @param data  f64 slice
+     * @param begin heap start index
+     * @param root  heap-relative root
+     * @param count heap element count
+     */
+    private fn siftDownF64(f64[] data, bytes begin, bytes root, bytes count) {
+        while (root < count / 2) {
+            bytes child = root * 2 + 1;
+            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+                child++;
+            }
+            if (data[begin + root] >= data[begin + child]) {
+                return;
+            }
+            f64 tmp = data[begin + root];
+            data[begin + root] = data[begin + child];
+            data[begin + child] = tmp;
+            root = child;
+        }
+    }
+
+    /**
+     * Heapsort fallback for f64 slice range [begin, end).
+     * @param data  f64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     */
+    private fn heapSortF64Range(f64[] data, bytes begin, bytes end) {
+        bytes count = end - begin;
+        if (count < 2) {
+            return;
+        }
+        for (bytes p = count / 2; p > 0; p--) {
+            Sort.siftDownF64(data, begin, p - 1, count);
+        }
+        for (bytes rem = count; rem > 1; rem--) {
+            f64 tmp = data[begin];
+            data[begin] = data[begin + rem - 1];
+            data[begin + rem - 1] = tmp;
+            Sort.siftDownF64(data, begin, 0, rem - 1);
+        }
+    }
+
+    /**
+     * Partial insertion sort for f64 slice range [begin, end) capped at 8 moves.
+     * @param data  f64 slice
+     * @param begin inclusive start index
+     * @param end   exclusive end index
+     * @return true if finished within budget
+     */
+    private bool partialInsertionF64(f64[] data, bytes begin, bytes end) {
+        bytes limit = 0;
+        for (bytes i = begin + 1; i < end; i++) {
+            f64 key = data[i];
+            bytes j = i;
+            while (j > begin && data[j - 1] > key) {
+                data[j] = data[j - 1];
+                j--;
+                limit++;
+                if (limit > 8) {
+                    data[j] = key;
+                    return false;
+                }
+            }
+            data[j] = key;
+        }
+        return true;
+    }
+
+    /**
+     * Sorts three indices (a, b, c) in an f64 slice.
+     * @param data f64 slice
+     * @param a    first index
+     * @param b    second index
+     * @param c    third index
+     */
+    private fn sort3F64(f64[] data, bytes a, bytes b, bytes c) {
+        if (data[b] < data[a]) { f64 t = data[a]; data[a] = data[b]; data[b] = t; }
+        if (data[c] < data[b]) {
+            f64 t = data[b]; data[b] = data[c]; data[c] = t;
+            if (data[b] < data[a]) { f64 t2 = data[a]; data[a] = data[b]; data[b] = t2; }
+        }
+    }
+
+    /**
+     * Recursive pdqsort loop for f64 slices.
+     * @param data       f64 slice
+     * @param begin      inclusive start index
+     * @param end        exclusive end index
+     * @param badAllowed remaining bad pivots before heapsort fallback
+     * @param leftmost   true if no smaller pivot precedes begin
+     */
+    private fn pdqLoopF64(f64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+        while (true) {
+            bytes size = end - begin;
+            if (size <= 24) {
+                Sort.insertionF64Range(data, begin, end);
+                return;
+            }
+            bytes s2 = size / 2;
+            if (size > 128) {
+                Sort.sort3F64(data, begin, begin + s2, end - 1);
+                Sort.sort3F64(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3F64(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3F64(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
+                f64 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+            } else {
+                Sort.sort3F64(data, begin + s2, begin, end - 1);
+            }
+            f64 pivot = data[begin];
+            if (!leftmost && !(data[begin - 1] < pivot)) {
+                bytes eqEnd = begin + 1;
+                bytes right = end - 1;
+                while (eqEnd <= right) {
+                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && pivot < data[right]) { right--; }
+                    if (eqEnd < right) {
+                        f64 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
+                        eqEnd++;
+                        right--;
+                    }
+                }
+                begin = eqEnd;
+                continue;
+            }
+            bytes lo = begin + 1;
+            bytes hi = end - 1;
+            bool alreadyPartitioned = true;
+            while (lo <= hi) {
+                while (lo <= hi && data[lo] < pivot) { lo++; }
+                while (hi >= lo && !(data[hi] < pivot)) {
+                    if (hi == 0) { break; }
+                    hi--;
+                }
+                if (lo < hi) {
+                    f64 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
+                    alreadyPartitioned = false;
+                    lo++;
+                    hi--;
+                } else {
+                    break;
+                }
+            }
+            bytes pivotPos = lo - 1;
+            data[begin] = data[pivotPos];
+            data[pivotPos] = pivot;
+            bytes lSize = pivotPos - begin;
+            bytes rSize = end - (pivotPos + 1);
+            bool highlyUnbalanced = lSize < size / 8 || rSize < size / 8;
+            if (highlyUnbalanced) {
+                if (badAllowed == 0) {
+                    Sort.heapSortF64Range(data, begin, end);
+                    return;
+                }
+                badAllowed--;
+                if (lSize >= 24) {
+                    f64 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
+                    f64 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                }
+                if (rSize >= 24) {
+                    f64 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
+                    f64 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                }
+            } else {
+                if (alreadyPartitioned && Sort.partialInsertionF64(data, begin, pivotPos) && Sort.partialInsertionF64(data, pivotPos + 1, end)) {
+                    return;
+                }
+            }
+            Sort.pdqLoopF64(data, begin, pivotPos, badAllowed, leftmost);
+            begin = pivotPos + 1;
+            leftmost = false;
+        }
+    }
+
+    /**
+     * Sorts a finite `f64[]` slice in place using Pattern-Defeating Quicksort (pdqsort).
+     *
+     * O(n log n) worst-case, O(n) on already-sorted, reverse-sorted, and duplicate-heavy
+     * inputs. Zero allocations (`#hotcode`-safe).
+     *
+     * @param values f64 slice to sort in place
+     */
+    #hotcode
+    fn pdqSortF64(f64[] values) {
+        if (values.len <= 1) {
+            return;
+        }
+        Sort.pdqLoopF64(values, 0, values.len, Sort.pdqLog2(values.len), true);
+    }
+
+    /**
+     * Stably merges two adjacent sorted i32 runs [left, mid) and [mid, right) using scratch.
+     * @param data    i32 slice
+     * @param scratch temporary buffer of at least (mid - left) elements
+     * @param left    start of left run
+     * @param mid     start of right run
+     * @param right   end of right run
+     */
+    private fn driftMergeI32(i32[] data, i32[] scratch, bytes left, bytes mid, bytes right) {
+        if (data[mid - 1] <= data[mid]) {
+            return;
+        }
+        bytes leftLen = mid - left;
+        for (bytes i = 0; i < leftLen; i++) {
+            scratch[i] = data[left + i];
+        }
+        bytes a = 0;
+        bytes b = mid;
+        bytes out = left;
+        while (a < leftLen && b < right) {
+            if (scratch[a] <= data[b]) {
+                data[out] = scratch[a];
+                a++;
+            } else {
+                data[out] = data[b];
+                b++;
+            }
+            out++;
+        }
+        while (a < leftLen) {
+            data[out] = scratch[a];
+            a++;
+            out++;
+        }
+    }
+
+    /**
+     * Stably sorts an `i32[]` slice using adaptive natural-run detection and merging
+     * (driftsort-style adaptive stable sort).
+     *
+     * Runs in O(n) time on already-sorted or strictly descending inputs and O(n log n)
+     * worst case while preserving equal-element order. Allocates a temporary scratch slice
+     * and frees it before returning.
+     *
+     * @param values i32 slice to sort stably in place
+     */
+    fn driftSortI32(i32[] values) {
+        bytes n = values.len;
+        if (n <= 1) {
+            return;
+        }
+        bytes[] runStarts = bytes[n + 1];
+        bytes runCount = 0;
+        bytes pos = 0;
+        while (pos < n) {
+            runStarts[runCount] = pos;
+            runCount++;
+            if (pos + 1 == n) {
+                pos = n;
+                break;
+            }
+            bytes next = pos + 1;
+            if (values[next] < values[pos]) {
+                while (next < n && values[next] < values[next - 1]) {
+                    next++;
+                }
+                bytes lo = pos;
+                bytes hi = next - 1;
+                while (lo < hi) {
+                    i32 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
+                    lo++;
+                    hi--;
+                }
+            } else {
+                while (next < n && values[next] >= values[next - 1]) {
+                    next++;
+                }
+            }
+            if (next - pos < 24) {
+                bytes minEnd = pos + 24;
+                if (minEnd > n) {
+                    minEnd = n;
+                }
+                Sort.insertionI32Range(values, pos, minEnd);
+                next = minEnd;
+            }
+            pos = next;
+        }
+        runStarts[runCount] = n;
+        if (runCount > 1) {
+            i32[] scratch = i32[n];
+            while (runCount > 1) {
+                bytes outCount = 0;
+                bytes r = 0;
+                while (r < runCount) {
+                    runStarts[outCount] = runStarts[r];
+                    outCount++;
+                    if (r + 1 < runCount) {
+                        Sort.driftMergeI32(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        r = r + 2;
+                    } else {
+                        r = r + 1;
+                    }
+                }
+                runStarts[outCount] = n;
+                runCount = outCount;
+            }
+            deconstruct(scratch);
+        }
+        deconstruct(runStarts);
+    }
+
+    /**
+     * Stably merges two adjacent sorted i64 runs [left, mid) and [mid, right) using scratch.
+     * @param data    i64 slice
+     * @param scratch temporary buffer of at least (mid - left) elements
+     * @param left    start of left run
+     * @param mid     start of right run
+     * @param right   end of right run
+     */
+    private fn driftMergeI64(i64[] data, i64[] scratch, bytes left, bytes mid, bytes right) {
+        if (data[mid - 1] <= data[mid]) {
+            return;
+        }
+        bytes leftLen = mid - left;
+        for (bytes i = 0; i < leftLen; i++) {
+            scratch[i] = data[left + i];
+        }
+        bytes a = 0;
+        bytes b = mid;
+        bytes out = left;
+        while (a < leftLen && b < right) {
+            if (scratch[a] <= data[b]) {
+                data[out] = scratch[a];
+                a++;
+            } else {
+                data[out] = data[b];
+                b++;
+            }
+            out++;
+        }
+        while (a < leftLen) {
+            data[out] = scratch[a];
+            a++;
+            out++;
+        }
+    }
+
+    /**
+     * Stably sorts an `i64[]` slice using adaptive natural-run detection and merging
+     * (driftsort-style adaptive stable sort).
+     *
+     * Runs in O(n) time on already-sorted or strictly descending inputs and O(n log n)
+     * worst case while preserving equal-element order. Allocates a temporary scratch slice
+     * and frees it before returning.
+     *
+     * @param values i64 slice to sort stably in place
+     */
+    fn driftSortI64(i64[] values) {
+        bytes n = values.len;
+        if (n <= 1) {
+            return;
+        }
+        bytes[] runStarts = bytes[n + 1];
+        bytes runCount = 0;
+        bytes pos = 0;
+        while (pos < n) {
+            runStarts[runCount] = pos;
+            runCount++;
+            if (pos + 1 == n) {
+                pos = n;
+                break;
+            }
+            bytes next = pos + 1;
+            if (values[next] < values[pos]) {
+                while (next < n && values[next] < values[next - 1]) {
+                    next++;
+                }
+                bytes lo = pos;
+                bytes hi = next - 1;
+                while (lo < hi) {
+                    i64 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
+                    lo++;
+                    hi--;
+                }
+            } else {
+                while (next < n && values[next] >= values[next - 1]) {
+                    next++;
+                }
+            }
+            if (next - pos < 24) {
+                bytes minEnd = pos + 24;
+                if (minEnd > n) {
+                    minEnd = n;
+                }
+                Sort.insertionI64Range(values, pos, minEnd);
+                next = minEnd;
+            }
+            pos = next;
+        }
+        runStarts[runCount] = n;
+        if (runCount > 1) {
+            i64[] scratch = i64[n];
+            while (runCount > 1) {
+                bytes outCount = 0;
+                bytes r = 0;
+                while (r < runCount) {
+                    runStarts[outCount] = runStarts[r];
+                    outCount++;
+                    if (r + 1 < runCount) {
+                        Sort.driftMergeI64(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        r = r + 2;
+                    } else {
+                        r = r + 1;
+                    }
+                }
+                runStarts[outCount] = n;
+                runCount = outCount;
+            }
+            deconstruct(scratch);
+        }
+        deconstruct(runStarts);
+    }
+
+    /**
+     * Stably merges two adjacent sorted f64 runs [left, mid) and [mid, right) using scratch.
+     * @param data    f64 slice
+     * @param scratch temporary buffer of at least (mid - left) elements
+     * @param left    start of left run
+     * @param mid     start of right run
+     * @param right   end of right run
+     */
+    private fn driftMergeF64(f64[] data, f64[] scratch, bytes left, bytes mid, bytes right) {
+        if (data[mid - 1] <= data[mid]) {
+            return;
+        }
+        bytes leftLen = mid - left;
+        for (bytes i = 0; i < leftLen; i++) {
+            scratch[i] = data[left + i];
+        }
+        bytes a = 0;
+        bytes b = mid;
+        bytes out = left;
+        while (a < leftLen && b < right) {
+            if (scratch[a] <= data[b]) {
+                data[out] = scratch[a];
+                a++;
+            } else {
+                data[out] = data[b];
+                b++;
+            }
+            out++;
+        }
+        while (a < leftLen) {
+            data[out] = scratch[a];
+            a++;
+            out++;
+        }
+    }
+
+    /**
+     * Stably sorts a finite `f64[]` slice using adaptive natural-run detection and merging
+     * (driftsort-style adaptive stable sort).
+     *
+     * Runs in O(n) time on already-sorted or strictly descending inputs and O(n log n)
+     * worst case while preserving equal-element order. Allocates a temporary scratch slice
+     * and frees it before returning.
+     *
+     * @param values f64 slice to sort stably in place
+     */
+    fn driftSortF64(f64[] values) {
+        bytes n = values.len;
+        if (n <= 1) {
+            return;
+        }
+        bytes[] runStarts = bytes[n + 1];
+        bytes runCount = 0;
+        bytes pos = 0;
+        while (pos < n) {
+            runStarts[runCount] = pos;
+            runCount++;
+            if (pos + 1 == n) {
+                pos = n;
+                break;
+            }
+            bytes next = pos + 1;
+            if (values[next] < values[pos]) {
+                while (next < n && values[next] < values[next - 1]) {
+                    next++;
+                }
+                bytes lo = pos;
+                bytes hi = next - 1;
+                while (lo < hi) {
+                    f64 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
+                    lo++;
+                    hi--;
+                }
+            } else {
+                while (next < n && values[next] >= values[next - 1]) {
+                    next++;
+                }
+            }
+            if (next - pos < 24) {
+                bytes minEnd = pos + 24;
+                if (minEnd > n) {
+                    minEnd = n;
+                }
+                Sort.insertionF64Range(values, pos, minEnd);
+                next = minEnd;
+            }
+            pos = next;
+        }
+        runStarts[runCount] = n;
+        if (runCount > 1) {
+            f64[] scratch = f64[n];
+            while (runCount > 1) {
+                bytes outCount = 0;
+                bytes r = 0;
+                while (r < runCount) {
+                    runStarts[outCount] = runStarts[r];
+                    outCount++;
+                    if (r + 1 < runCount) {
+                        Sort.driftMergeF64(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        r = r + 2;
+                    } else {
+                        r = r + 1;
+                    }
+                }
+                runStarts[outCount] = n;
+                runCount = outCount;
+            }
+            deconstruct(scratch);
+        }
+        deconstruct(runStarts);
+    }
+
+    /**
+     * Insertion sorts index permutation order[begin..end) using values comparator.
+     * @param order       index permutation slice
+     * @param begin       inclusive start index
+     * @param end         exclusive end index
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     */
+    private fn insertionOrderRange(bytes[] order, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        for (bytes i = begin + 1; i < end; i++) {
+            bytes key = order[i];
+            bytes j = i;
+            while (j > begin && compare(key * elementSize, order[j - 1] * elementSize) < 0) {
+                order[j] = order[j - 1];
+                j--;
+            }
+            order[j] = key;
+        }
+    }
+
+    /**
+     * Stably sorts count byte-strided elements using adaptive natural-run detection and
+     * merging (driftsort-style adaptive stable sort) with caller scratch space.
+     *
+     * Detects ascending and strictly descending runs (reversing descending runs in place
+     * to preserve stability), extends short runs with insertion sort, and merges runs
+     * stably before permuting into caller scratch.
+     *
+     * @param values      target byte slice
+     * @param count       number of elements
+     * @param elementSize size of each element in bytes
+     * @param compare     comparator taking (offsetA, offsetB) in bytes
+     * @param scratch     caller-owned scratch byte slice of at least count * elementSize bytes
+     * @return true on valid input, false otherwise
+     */
+    bool driftSort(u8[] values, bytes count, bytes elementSize, i32 fn(bytes, bytes) compare, u8[] scratch) {
+        if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
+            return false;
+        }
+        if (count <= 1) {
+            return true;
+        }
+        if (scratch.len / elementSize < count) {
+            return false;
+        }
+        bytes[] order = bytes[count];
+        bytes[] orderScratch = bytes[count];
+        bytes[] runStarts = bytes[count + 1];
+        for (bytes i = 0; i < count; i++) {
+            order[i] = i;
+        }
+        bytes runCount = 0;
+        bytes pos = 0;
+        while (pos < count) {
+            runStarts[runCount] = pos;
+            runCount++;
+            if (pos + 1 == count) {
+                pos = count;
+                break;
+            }
+            bytes next = pos + 1;
+            if (compare(order[next] * elementSize, order[pos] * elementSize) < 0) {
+                while (next < count && compare(order[next] * elementSize, order[next - 1] * elementSize) < 0) {
+                    next++;
+                }
+                bytes lo = pos;
+                bytes hi = next - 1;
+                while (lo < hi) {
+                    bytes tmp = order[lo]; order[lo] = order[hi]; order[hi] = tmp;
+                    lo++;
+                    hi--;
+                }
+            } else {
+                while (next < count && compare(order[next] * elementSize, order[next - 1] * elementSize) >= 0) {
+                    next++;
+                }
+            }
+            if (next - pos < 24) {
+                bytes minEnd = pos + 24;
+                if (minEnd > count) {
+                    minEnd = count;
+                }
+                Sort.insertionOrderRange(order, pos, minEnd, elementSize, compare);
+                next = minEnd;
+            }
+            pos = next;
+        }
+        runStarts[runCount] = count;
+        while (runCount > 1) {
+            bytes outCount = 0;
+            bytes r = 0;
+            while (r < runCount) {
+                runStarts[outCount] = runStarts[r];
+                outCount++;
+                if (r + 1 < runCount) {
+                    bytes left = runStarts[r];
+                    bytes mid = runStarts[r + 1];
+                    bytes right = runStarts[r + 2];
+                    if (compare(order[mid - 1] * elementSize, order[mid] * elementSize) > 0) {
+                        bytes leftLen = mid - left;
+                        for (bytes i = 0; i < leftLen; i++) {
+                            orderScratch[i] = order[left + i];
+                        }
+                        bytes a = 0;
+                        bytes b = mid;
+                        bytes out = left;
+                        while (a < leftLen && b < right) {
+                            if (compare(orderScratch[a] * elementSize, order[b] * elementSize) <= 0) {
+                                order[out] = orderScratch[a];
+                                a++;
+                            } else {
+                                order[out] = order[b];
+                                b++;
+                            }
+                            out++;
+                        }
+                        while (a < leftLen) {
+                            order[out] = orderScratch[a];
+                            a++;
+                            out++;
+                        }
+                    }
+                    r = r + 2;
+                } else {
+                    r = r + 1;
+                }
+            }
+            runStarts[outCount] = count;
+            runCount = outCount;
+        }
+        for (bytes i = 0; i < count; i++) {
+            Sort.copyElement(scratch, i * elementSize, values, order[i] * elementSize, elementSize);
+        }
+        bytes byteCount = count * elementSize;
+        for (bytes i = 0; i < byteCount; i++) {
+            values[i] = scratch[i];
+        }
+        deconstruct(order);
+        deconstruct(orderScratch);
+        deconstruct(runStarts);
         return true;
     }
 }
