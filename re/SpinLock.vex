@@ -74,7 +74,7 @@ class SpinLock {
         u64 limit = (maxSpins == 0) ? 1000000 : maxSpins;
         u64 ticket = self.nextTicket++;
         for (u64 i = 0; i < limit; i++) {
-            if ((u64) self.serving == ticket) {
+            if (self.serving == ticket) {
                 return true;
             }
         }
