@@ -19,28 +19,27 @@
 #package core.lang
 
 /**
- * Unified `#discrete` mathematics facade combining IEEE-754 exact functions
- * (`StrictMath`) and branchless fast approximations (`FastMath`) in one class.
+ * Unified mathematics facade providing overloaded `#intrinsic` hardware-lowered
+ * operations (`f16`, `f32`, `b16`, `f64`) and host-only `FastMath` software
+ * approximations (`fsin`, `fcos`, ...).
  *
- * Naming convention:
- * - Unsuffixed methods (`sin`, `cos`, `pow`, `clamp`, ...) default to `f64` (`StrictMath`).
- * - Add `f` for `f32` (`sinf`, `cosf`, `clampf`) or `d` for explicit `f64` (`sind`, `cosd`, `clampd`).
- * - Prefix with `f` for `FastMath` approximations: `fsin` (default `f64`), `fsinf` (`f32`), `fsind` (`f64`).
- *
- * Memory & `#discrete`: stateless utility class; every method performs zero allocations,
- * is `#discrete` (GPU-lowerable), and implies `#hotcode`.
+ * Overload rules:
+ * - `f16` and `f32` overloads are `#discrete #intrinsic`: they lower directly to
+ *   native GPU hardware instructions (Metal / Vulkan) and C `<math.h>` on CPU.
+ * - `b16` and `f64` overloads are `#intrinsic` (host CPU only, not `#discrete`).
+ * - `f*` methods (`fsin`, `fcos`, `finvSqrt`, ...) are host-CPU software approximations
+ *   delegating to `FastMath` (not `#discrete` and not `#intrinsic`).
  *
  * Example:
  * ```vex
- * f64 exact = Math.sin(1.0d);
- * f32 fast = Math.fsinf(1.0f);
- * f32 c = Math.clampf(1.5f, 0.0f, 1.0f);
+ * f32 s = Math.sin(1.0f);
+ * f64 d = Math.sin(1.0d);
+ * f32 c = Math.clamp(1.5f, 0.0f, 1.0f);
+ * f32 fast = Math.fsin(1.0f);
  * ```
  *
- * @see core.lang.StrictMath
  * @see core.lang.FastMath
  */
-#import core.lang.StrictMath
 #import core.lang.FastMath
 
 class Math {
@@ -57,7 +56,6 @@ class Math {
      *
      * @return 3.14159265358979323846d
      */
-    #discrete
     f64 pi() {
         return PI;
     }
@@ -67,7 +65,6 @@ class Math {
      *
      * @return 6.28318530717958647692d
      */
-    #discrete
     f64 tau() {
         return TAU;
     }
@@ -77,7 +74,6 @@ class Math {
      *
      * @return 2.71828182845904523536d
      */
-    #discrete
     f64 e() {
         return E;
     }
@@ -89,9 +85,8 @@ class Math {
      * @return nearest i32
      */
     #discrete
-    i32 roundi(f32 v) {
-        return StrictMath.roundi(v);
-    }
+    #intrinsic
+    i32 roundi(f32 v);
 
     /**
      * Rounds a double-precision float to the nearest 64-bit signed integer.
@@ -99,1526 +94,1598 @@ class Math {
      * @param v input double
      * @return nearest i64
      */
-    #discrete
-    i64 roundl(f64 v) {
-        return StrictMath.roundl(v);
-    }
+    #intrinsic
+    i64 roundl(f64 v);
 
     /**
-     * Computes exact `f64` sine via `StrictMath.sind`.
+     * Computes `f16` sine.
      *
      * @param x angle in radians
      * @return sin(x)
      */
     #discrete
-    f64 sin(f64 x) {
-        return StrictMath.sind(x);
-    }
+    #intrinsic
+    f16 sin(f16 x);
 
     /**
-     * Computes exact `f32` sine via `StrictMath.sinf`.
+     * Computes `f32` sine.
      *
      * @param x angle in radians
      * @return sin(x)
      */
     #discrete
-    f32 sinf(f32 x) {
-        return StrictMath.sinf(x);
-    }
+    #intrinsic
+    f32 sin(f32 x);
 
     /**
-     * Computes exact `f64` sine via `StrictMath.sind`.
+     * Computes `b16` sine.
      *
      * @param x angle in radians
      * @return sin(x)
      */
-    #discrete
-    f64 sind(f64 x) {
-        return StrictMath.sind(x);
-    }
+    #intrinsic
+    b16 sin(b16 x);
 
     /**
-     * Computes exact `f64` cosine via `StrictMath.cosd`.
+     * Computes `f64` sine.
+     *
+     * @param x angle in radians
+     * @return sin(x)
+     */
+    #intrinsic
+    f64 sin(f64 x);
+
+    /**
+     * Computes `f16` cosine.
      *
      * @param x angle in radians
      * @return cos(x)
      */
     #discrete
-    f64 cos(f64 x) {
-        return StrictMath.cosd(x);
-    }
+    #intrinsic
+    f16 cos(f16 x);
 
     /**
-     * Computes exact `f32` cosine via `StrictMath.cosf`.
+     * Computes `f32` cosine.
      *
      * @param x angle in radians
      * @return cos(x)
      */
     #discrete
-    f32 cosf(f32 x) {
-        return StrictMath.cosf(x);
-    }
+    #intrinsic
+    f32 cos(f32 x);
 
     /**
-     * Computes exact `f64` cosine via `StrictMath.cosd`.
+     * Computes `b16` cosine.
      *
      * @param x angle in radians
      * @return cos(x)
      */
-    #discrete
-    f64 cosd(f64 x) {
-        return StrictMath.cosd(x);
-    }
+    #intrinsic
+    b16 cos(b16 x);
 
     /**
-     * Computes exact `f64` tangent via `StrictMath.tand`.
+     * Computes `f64` cosine.
+     *
+     * @param x angle in radians
+     * @return cos(x)
+     */
+    #intrinsic
+    f64 cos(f64 x);
+
+    /**
+     * Computes `f16` tangent.
      *
      * @param x angle in radians
      * @return tan(x)
      */
     #discrete
-    f64 tan(f64 x) {
-        return StrictMath.tand(x);
-    }
+    #intrinsic
+    f16 tan(f16 x);
 
     /**
-     * Computes exact `f32` tangent via `StrictMath.tanf`.
+     * Computes `f32` tangent.
      *
      * @param x angle in radians
      * @return tan(x)
      */
     #discrete
-    f32 tanf(f32 x) {
-        return StrictMath.tanf(x);
-    }
+    #intrinsic
+    f32 tan(f32 x);
 
     /**
-     * Computes exact `f64` tangent via `StrictMath.tand`.
+     * Computes `b16` tangent.
      *
      * @param x angle in radians
      * @return tan(x)
      */
-    #discrete
-    f64 tand(f64 x) {
-        return StrictMath.tand(x);
-    }
+    #intrinsic
+    b16 tan(b16 x);
 
     /**
-     * Computes exact `f64` hyperbolic tangent via `StrictMath.tanhd`.
+     * Computes `f64` tangent.
+     *
+     * @param x angle in radians
+     * @return tan(x)
+     */
+    #intrinsic
+    f64 tan(f64 x);
+
+    /**
+     * Computes `f16` hyperbolic tangent.
      *
      * @param x input value
      * @return tanh(x)
      */
     #discrete
-    f64 tanh(f64 x) {
-        return StrictMath.tanhd(x);
-    }
+    #intrinsic
+    f16 tanh(f16 x);
 
     /**
-     * Computes exact `f32` hyperbolic tangent via `StrictMath.tanhf`.
+     * Computes `f32` hyperbolic tangent.
      *
      * @param x input value
      * @return tanh(x)
      */
     #discrete
-    f32 tanhf(f32 x) {
-        return StrictMath.tanhf(x);
-    }
+    #intrinsic
+    f32 tanh(f32 x);
 
     /**
-     * Computes exact `f64` hyperbolic tangent via `StrictMath.tanhd`.
+     * Computes `b16` hyperbolic tangent.
      *
      * @param x input value
      * @return tanh(x)
      */
-    #discrete
-    f64 tanhd(f64 x) {
-        return StrictMath.tanhd(x);
-    }
+    #intrinsic
+    b16 tanh(b16 x);
 
     /**
-     * Computes exact `f64` arc sine via `StrictMath.asind`.
+     * Computes `f64` hyperbolic tangent.
+     *
+     * @param x input value
+     * @return tanh(x)
+     */
+    #intrinsic
+    f64 tanh(f64 x);
+
+    /**
+     * Computes `f16` arc sine.
      *
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
     #discrete
-    f64 asin(f64 x) {
-        return StrictMath.asind(x);
-    }
+    #intrinsic
+    f16 asin(f16 x);
 
     /**
-     * Computes exact `f32` arc sine via `StrictMath.asinf`.
+     * Computes `f32` arc sine.
      *
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
     #discrete
-    f32 asinf(f32 x) {
-        return StrictMath.asinf(x);
-    }
+    #intrinsic
+    f32 asin(f32 x);
 
     /**
-     * Computes exact `f64` arc sine via `StrictMath.asind`.
+     * Computes `b16` arc sine.
      *
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
-    #discrete
-    f64 asind(f64 x) {
-        return StrictMath.asind(x);
-    }
+    #intrinsic
+    b16 asin(b16 x);
 
     /**
-     * Computes exact `f64` arc cosine via `StrictMath.acosd`.
+     * Computes `f64` arc sine.
+     *
+     * @param x value in [-1, 1]
+     * @return asin(x) in radians
+     */
+    #intrinsic
+    f64 asin(f64 x);
+
+    /**
+     * Computes `f16` arc cosine.
      *
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
     #discrete
-    f64 acos(f64 x) {
-        return StrictMath.acosd(x);
-    }
+    #intrinsic
+    f16 acos(f16 x);
 
     /**
-     * Computes exact `f32` arc cosine via `StrictMath.acosf`.
+     * Computes `f32` arc cosine.
      *
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
     #discrete
-    f32 acosf(f32 x) {
-        return StrictMath.acosf(x);
-    }
+    #intrinsic
+    f32 acos(f32 x);
 
     /**
-     * Computes exact `f64` arc cosine via `StrictMath.acosd`.
+     * Computes `b16` arc cosine.
      *
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
-    #discrete
-    f64 acosd(f64 x) {
-        return StrictMath.acosd(x);
-    }
+    #intrinsic
+    b16 acos(b16 x);
 
     /**
-     * Computes exact `f64` arc tangent via `StrictMath.atand`.
+     * Computes `f64` arc cosine.
+     *
+     * @param x value in [-1, 1]
+     * @return acos(x) in radians
+     */
+    #intrinsic
+    f64 acos(f64 x);
+
+    /**
+     * Computes `f16` arc tangent.
      *
      * @param x input value
      * @return atan(x) in radians
      */
     #discrete
-    f64 atan(f64 x) {
-        return StrictMath.atand(x);
-    }
+    #intrinsic
+    f16 atan(f16 x);
 
     /**
-     * Computes exact `f32` arc tangent via `StrictMath.atanf`.
+     * Computes `f32` arc tangent.
      *
      * @param x input value
      * @return atan(x) in radians
      */
     #discrete
-    f32 atanf(f32 x) {
-        return StrictMath.atanf(x);
-    }
+    #intrinsic
+    f32 atan(f32 x);
 
     /**
-     * Computes exact `f64` arc tangent via `StrictMath.atand`.
+     * Computes `b16` arc tangent.
      *
      * @param x input value
      * @return atan(x) in radians
      */
-    #discrete
-    f64 atand(f64 x) {
-        return StrictMath.atand(x);
-    }
+    #intrinsic
+    b16 atan(b16 x);
 
     /**
-     * Computes exact `f64` two-argument arc tangent via `StrictMath.atan2d`.
+     * Computes `f64` arc tangent.
+     *
+     * @param x input value
+     * @return atan(x) in radians
+     */
+    #intrinsic
+    f64 atan(f64 x);
+
+    /**
+     * Computes `f16` two-argument arc tangent.
      *
      * @param y vertical component
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
     #discrete
-    f64 atan2(f64 y, f64 x) {
-        return StrictMath.atan2d(y, x);
-    }
+    #intrinsic
+    f16 atan2(f16 y, f16 x);
 
     /**
-     * Computes exact `f32` two-argument arc tangent via `StrictMath.atan2f`.
+     * Computes `f32` two-argument arc tangent.
      *
      * @param y vertical component
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
     #discrete
-    f32 atan2f(f32 y, f32 x) {
-        return StrictMath.atan2f(y, x);
-    }
+    #intrinsic
+    f32 atan2(f32 y, f32 x);
 
     /**
-     * Computes exact `f64` two-argument arc tangent via `StrictMath.atan2d`.
+     * Computes `b16` two-argument arc tangent.
      *
      * @param y vertical component
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
-    #discrete
-    f64 atan2d(f64 y, f64 x) {
-        return StrictMath.atan2d(y, x);
-    }
+    #intrinsic
+    b16 atan2(b16 y, b16 x);
 
     /**
-     * Computes exact `f64` square root via `StrictMath.sqrtd`.
+     * Computes `f64` two-argument arc tangent.
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return angle in [-PI, PI]
+     */
+    #intrinsic
+    f64 atan2(f64 y, f64 x);
+
+    /**
+     * Computes `f16` square root.
      *
      * @param x non-negative input
      * @return sqrt(x)
      */
     #discrete
-    f64 sqrt(f64 x) {
-        return StrictMath.sqrtd(x);
-    }
+    #intrinsic
+    f16 sqrt(f16 x);
 
     /**
-     * Computes exact `f32` square root via `StrictMath.sqrtf`.
+     * Computes `f32` square root.
      *
      * @param x non-negative input
      * @return sqrt(x)
      */
     #discrete
-    f32 sqrtf(f32 x) {
-        return StrictMath.sqrtf(x);
-    }
+    #intrinsic
+    f32 sqrt(f32 x);
 
     /**
-     * Computes exact `f64` square root via `StrictMath.sqrtd`.
+     * Computes `b16` square root.
      *
      * @param x non-negative input
      * @return sqrt(x)
      */
-    #discrete
-    f64 sqrtd(f64 x) {
-        return StrictMath.sqrtd(x);
-    }
+    #intrinsic
+    b16 sqrt(b16 x);
 
     /**
-     * Computes exact `f64` reciprocal square root via `StrictMath.invSqrtd`.
+     * Computes `f64` square root.
+     *
+     * @param x non-negative input
+     * @return sqrt(x)
+     */
+    #intrinsic
+    f64 sqrt(f64 x);
+
+    /**
+     * Computes `f16` reciprocal square root.
      *
      * @param x input value
-     * @return 1 / sqrt(x), or 0.0d if x <= 0
+     * @return 1 / sqrt(x), or 0 if x <= 0
      */
     #discrete
-    f64 invSqrt(f64 x) {
-        return StrictMath.invSqrtd(x);
-    }
+    #intrinsic
+    f16 invSqrt(f16 x);
 
     /**
-     * Computes exact `f32` reciprocal square root via `StrictMath.invSqrtf`.
+     * Computes `f32` reciprocal square root.
      *
      * @param x input value
-     * @return 1 / sqrt(x), or 0.0f if x <= 0
+     * @return 1 / sqrt(x), or 0 if x <= 0
      */
     #discrete
-    f32 invSqrtf(f32 x) {
-        return StrictMath.invSqrtf(x);
-    }
+    #intrinsic
+    f32 invSqrt(f32 x);
 
     /**
-     * Computes exact `f64` reciprocal square root via `StrictMath.invSqrtd`.
+     * Computes `b16` reciprocal square root.
      *
      * @param x input value
-     * @return 1 / sqrt(x), or 0.0d if x <= 0
+     * @return 1 / sqrt(x), or 0 if x <= 0
      */
-    #discrete
-    f64 invSqrtd(f64 x) {
-        return StrictMath.invSqrtd(x);
-    }
+    #intrinsic
+    b16 invSqrt(b16 x);
 
     /**
-     * Computes exact `f64` exponentiation via `StrictMath.powd`.
+     * Computes `f64` reciprocal square root.
+     *
+     * @param x input value
+     * @return 1 / sqrt(x), or 0 if x <= 0
+     */
+    #intrinsic
+    f64 invSqrt(f64 x);
+
+    /**
+     * Computes `f16` exponentiation.
      *
      * @param base base value
-     * @param exp  exponent value
+     * @param exp exponent value
      * @return base raised to exp
      */
     #discrete
-    f64 pow(f64 base, f64 exp) {
-        return StrictMath.powd(base, exp);
-    }
+    #intrinsic
+    f16 pow(f16 base, f16 exp);
 
     /**
-     * Computes exact `f32` exponentiation via `StrictMath.powf`.
+     * Computes `f32` exponentiation.
      *
      * @param base base value
-     * @param exp  exponent value
+     * @param exp exponent value
      * @return base raised to exp
      */
     #discrete
-    f32 powf(f32 base, f32 exp) {
-        return StrictMath.powf(base, exp);
-    }
+    #intrinsic
+    f32 pow(f32 base, f32 exp);
 
     /**
-     * Computes exact `f64` exponentiation via `StrictMath.powd`.
+     * Computes `b16` exponentiation.
      *
      * @param base base value
-     * @param exp  exponent value
+     * @param exp exponent value
      * @return base raised to exp
      */
-    #discrete
-    f64 powd(f64 base, f64 exp) {
-        return StrictMath.powd(base, exp);
-    }
+    #intrinsic
+    b16 pow(b16 base, b16 exp);
 
     /**
-     * Computes exact `f64` natural exponential e^x via `StrictMath.expd`.
+     * Computes `f64` exponentiation.
+     *
+     * @param base base value
+     * @param exp exponent value
+     * @return base raised to exp
+     */
+    #intrinsic
+    f64 pow(f64 base, f64 exp);
+
+    /**
+     * Computes `f16` natural exponential.
      *
      * @param x exponent
      * @return e^x
      */
     #discrete
-    f64 exp(f64 x) {
-        return StrictMath.expd(x);
-    }
+    #intrinsic
+    f16 exp(f16 x);
 
     /**
-     * Computes exact `f32` natural exponential e^x via `StrictMath.expf`.
+     * Computes `f32` natural exponential.
      *
      * @param x exponent
      * @return e^x
      */
     #discrete
-    f32 expf(f32 x) {
-        return StrictMath.expf(x);
-    }
+    #intrinsic
+    f32 exp(f32 x);
 
     /**
-     * Computes exact `f64` natural exponential e^x via `StrictMath.expd`.
+     * Computes `b16` natural exponential.
      *
      * @param x exponent
      * @return e^x
      */
-    #discrete
-    f64 expd(f64 x) {
-        return StrictMath.expd(x);
-    }
+    #intrinsic
+    b16 exp(b16 x);
 
     /**
-     * Computes exact `f64` natural logarithm via `StrictMath.logd`.
+     * Computes `f64` natural exponential.
+     *
+     * @param x exponent
+     * @return e^x
+     */
+    #intrinsic
+    f64 exp(f64 x);
+
+    /**
+     * Computes `f16` natural logarithm.
      *
      * @param x positive input
      * @return ln(x)
      */
     #discrete
-    f64 log(f64 x) {
-        return StrictMath.logd(x);
-    }
+    #intrinsic
+    f16 log(f16 x);
 
     /**
-     * Computes exact `f32` natural logarithm via `StrictMath.logf`.
+     * Computes `f32` natural logarithm.
      *
      * @param x positive input
      * @return ln(x)
      */
     #discrete
-    f32 logf(f32 x) {
-        return StrictMath.logf(x);
-    }
+    #intrinsic
+    f32 log(f32 x);
 
     /**
-     * Computes exact `f64` natural logarithm via `StrictMath.logd`.
+     * Computes `b16` natural logarithm.
      *
      * @param x positive input
      * @return ln(x)
      */
-    #discrete
-    f64 logd(f64 x) {
-        return StrictMath.logd(x);
-    }
+    #intrinsic
+    b16 log(b16 x);
 
     /**
-     * Computes exact `f64` absolute value via `StrictMath.absd`.
+     * Computes `f64` natural logarithm.
+     *
+     * @param x positive input
+     * @return ln(x)
+     */
+    #intrinsic
+    f64 log(f64 x);
+
+    /**
+     * Computes `f16` absolute value.
      *
      * @param x input value
      * @return |x|
      */
     #discrete
-    f64 abs(f64 x) {
-        return StrictMath.absd(x);
-    }
+    #intrinsic
+    f16 abs(f16 x);
 
     /**
-     * Computes exact `f32` absolute value via `StrictMath.absf`.
+     * Computes `f32` absolute value.
      *
      * @param x input value
      * @return |x|
      */
     #discrete
-    f32 absf(f32 x) {
-        return StrictMath.absf(x);
-    }
+    #intrinsic
+    f32 abs(f32 x);
 
     /**
-     * Computes exact `f64` absolute value via `StrictMath.absd`.
+     * Computes `b16` absolute value.
      *
      * @param x input value
      * @return |x|
      */
-    #discrete
-    f64 absd(f64 x) {
-        return StrictMath.absd(x);
-    }
+    #intrinsic
+    b16 abs(b16 x);
 
     /**
-     * Computes exact `f64` floor via `StrictMath.floord`.
+     * Computes `f64` absolute value.
+     *
+     * @param x input value
+     * @return |x|
+     */
+    #intrinsic
+    f64 abs(f64 x);
+
+    /**
+     * Computes `f16` floor.
      *
      * @param x input value
      * @return largest integer <= x
      */
     #discrete
-    f64 floor(f64 x) {
-        return StrictMath.floord(x);
-    }
+    #intrinsic
+    f16 floor(f16 x);
 
     /**
-     * Computes exact `f32` floor via `StrictMath.floorf`.
+     * Computes `f32` floor.
      *
      * @param x input value
      * @return largest integer <= x
      */
     #discrete
-    f32 floorf(f32 x) {
-        return StrictMath.floorf(x);
-    }
+    #intrinsic
+    f32 floor(f32 x);
 
     /**
-     * Computes exact `f64` floor via `StrictMath.floord`.
+     * Computes `b16` floor.
      *
      * @param x input value
      * @return largest integer <= x
      */
-    #discrete
-    f64 floord(f64 x) {
-        return StrictMath.floord(x);
-    }
+    #intrinsic
+    b16 floor(b16 x);
 
     /**
-     * Computes exact `f64` ceiling via `StrictMath.ceild`.
+     * Computes `f64` floor.
+     *
+     * @param x input value
+     * @return largest integer <= x
+     */
+    #intrinsic
+    f64 floor(f64 x);
+
+    /**
+     * Computes `f16` ceiling.
      *
      * @param x input value
      * @return smallest integer >= x
      */
     #discrete
-    f64 ceil(f64 x) {
-        return StrictMath.ceild(x);
-    }
+    #intrinsic
+    f16 ceil(f16 x);
 
     /**
-     * Computes exact `f32` ceiling via `StrictMath.ceilf`.
+     * Computes `f32` ceiling.
      *
      * @param x input value
      * @return smallest integer >= x
      */
     #discrete
-    f32 ceilf(f32 x) {
-        return StrictMath.ceilf(x);
-    }
+    #intrinsic
+    f32 ceil(f32 x);
 
     /**
-     * Computes exact `f64` ceiling via `StrictMath.ceild`.
+     * Computes `b16` ceiling.
      *
      * @param x input value
      * @return smallest integer >= x
      */
-    #discrete
-    f64 ceild(f64 x) {
-        return StrictMath.ceild(x);
-    }
+    #intrinsic
+    b16 ceil(b16 x);
 
     /**
-     * Computes exact `f64` rounding via `StrictMath.roundd`.
+     * Computes `f64` ceiling.
      *
      * @param x input value
-     * @return rounded f64
+     * @return smallest integer >= x
      */
-    #discrete
-    f64 round(f64 x) {
-        return StrictMath.roundd(x);
-    }
+    #intrinsic
+    f64 ceil(f64 x);
 
     /**
-     * Computes exact `f32` rounding via `StrictMath.roundf`.
+     * Computes `f16` rounding.
      *
      * @param x input value
-     * @return rounded f32
+     * @return rounded value
      */
     #discrete
-    f32 roundf(f32 x) {
-        return StrictMath.roundf(x);
-    }
+    #intrinsic
+    f16 round(f16 x);
 
     /**
-     * Computes exact `f64` rounding via `StrictMath.roundd`.
+     * Computes `f32` rounding.
      *
      * @param x input value
-     * @return rounded f64
+     * @return rounded value
      */
     #discrete
-    f64 roundd(f64 x) {
-        return StrictMath.roundd(x);
-    }
+    #intrinsic
+    f32 round(f32 x);
 
     /**
-     * Computes exact `f64` truncation toward zero via `StrictMath.truncd`.
+     * Computes `b16` rounding.
      *
      * @param x input value
-     * @return truncated f64
+     * @return rounded value
      */
-    #discrete
-    f64 trunc(f64 x) {
-        return StrictMath.truncd(x);
-    }
+    #intrinsic
+    b16 round(b16 x);
 
     /**
-     * Computes exact `f32` truncation toward zero via `StrictMath.truncf`.
+     * Computes `f64` rounding.
      *
      * @param x input value
-     * @return truncated f32
+     * @return rounded value
      */
-    #discrete
-    f32 truncf(f32 x) {
-        return StrictMath.truncf(x);
-    }
+    #intrinsic
+    f64 round(f64 x);
 
     /**
-     * Computes exact `f64` truncation toward zero via `StrictMath.truncd`.
+     * Computes `f16` truncation toward zero.
      *
      * @param x input value
-     * @return truncated f64
+     * @return truncated value
      */
     #discrete
-    f64 truncd(f64 x) {
-        return StrictMath.truncd(x);
-    }
+    #intrinsic
+    f16 trunc(f16 x);
 
     /**
-     * Returns the smaller of two double-precision floats (default `f64`).
+     * Computes `f32` truncation toward zero.
+     *
+     * @param x input value
+     * @return truncated value
+     */
+    #discrete
+    #intrinsic
+    f32 trunc(f32 x);
+
+    /**
+     * Computes `b16` truncation toward zero.
+     *
+     * @param x input value
+     * @return truncated value
+     */
+    #intrinsic
+    b16 trunc(b16 x);
+
+    /**
+     * Computes `f64` truncation toward zero.
+     *
+     * @param x input value
+     * @return truncated value
+     */
+    #intrinsic
+    f64 trunc(f64 x);
+
+    /**
+     * Computes `f16` minimum.
      *
      * @param a first operand
      * @param b second operand
      * @return minimum of a and b
      */
     #discrete
-    f64 min(f64 a, f64 b) {
-        return (a < b) ? a : b;
-    }
+    #intrinsic
+    f16 min(f16 a, f16 b);
 
     /**
-     * Returns the smaller of two single-precision floats.
+     * Computes `f32` minimum.
      *
      * @param a first operand
      * @param b second operand
      * @return minimum of a and b
      */
     #discrete
-    f32 minf(f32 a, f32 b) {
-        return (a < b) ? a : b;
-    }
+    #intrinsic
+    f32 min(f32 a, f32 b);
 
     /**
-     * Returns the smaller of two double-precision floats.
+     * Computes `b16` minimum.
      *
      * @param a first operand
      * @param b second operand
      * @return minimum of a and b
      */
-    #discrete
-    f64 mind(f64 a, f64 b) {
-        return (a < b) ? a : b;
-    }
+    #intrinsic
+    b16 min(b16 a, b16 b);
 
     /**
-     * Returns the larger of two double-precision floats (default `f64`).
+     * Computes `f64` minimum.
+     *
+     * @param a first operand
+     * @param b second operand
+     * @return minimum of a and b
+     */
+    #intrinsic
+    f64 min(f64 a, f64 b);
+
+    /**
+     * Computes `f16` maximum.
      *
      * @param a first operand
      * @param b second operand
      * @return maximum of a and b
      */
     #discrete
-    f64 max(f64 a, f64 b) {
-        return (a > b) ? a : b;
-    }
+    #intrinsic
+    f16 max(f16 a, f16 b);
 
     /**
-     * Returns the larger of two single-precision floats.
+     * Computes `f32` maximum.
      *
      * @param a first operand
      * @param b second operand
      * @return maximum of a and b
      */
     #discrete
-    f32 maxf(f32 a, f32 b) {
-        return (a > b) ? a : b;
-    }
+    #intrinsic
+    f32 max(f32 a, f32 b);
 
     /**
-     * Returns the larger of two double-precision floats.
+     * Computes `b16` maximum.
      *
      * @param a first operand
      * @param b second operand
      * @return maximum of a and b
      */
-    #discrete
-    f64 maxd(f64 a, f64 b) {
-        return (a > b) ? a : b;
-    }
+    #intrinsic
+    b16 max(b16 a, b16 b);
 
     /**
-     * Clamps a double-precision float into [lo, hi] (default `f64`).
+     * Computes `f64` maximum.
      *
-     * @param v  input value
+     * @param a first operand
+     * @param b second operand
+     * @return maximum of a and b
+     */
+    #intrinsic
+    f64 max(f64 a, f64 b);
+
+    /**
+     * Computes `f16` clamp.
+     *
+     * @param v input value
      * @param lo inclusive lower bound
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
     #discrete
-    f64 clamp(f64 v, f64 lo, f64 hi) {
-        return StrictMath.clampd(v, lo, hi);
-    }
+    #intrinsic
+    f16 clamp(f16 v, f16 lo, f16 hi);
 
     /**
-     * Clamps a single-precision float into [lo, hi].
+     * Computes `f32` clamp.
      *
-     * @param v  input value
+     * @param v input value
      * @param lo inclusive lower bound
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
     #discrete
-    f32 clampf(f32 v, f32 lo, f32 hi) {
-        return StrictMath.clampf(v, lo, hi);
-    }
+    #intrinsic
+    f32 clamp(f32 v, f32 lo, f32 hi);
 
     /**
-     * Clamps a double-precision float into [lo, hi].
+     * Computes `b16` clamp.
      *
-     * @param v  input value
+     * @param v input value
      * @param lo inclusive lower bound
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
-    #discrete
-    f64 clampd(f64 v, f64 lo, f64 hi) {
-        return StrictMath.clampd(v, lo, hi);
-    }
+    #intrinsic
+    b16 clamp(b16 v, b16 lo, b16 hi);
 
     /**
-     * Linearly interpolates between two double-precision floats (default `f64`).
+     * Computes `f64` clamp.
+     *
+     * @param v input value
+     * @param lo inclusive lower bound
+     * @param hi inclusive upper bound
+     * @return v constrained to [lo, hi]
+     */
+    #intrinsic
+    f64 clamp(f64 v, f64 lo, f64 hi);
+
+    /**
+     * Computes `f16` linear interpolation.
      *
      * @param a start value (t = 0)
      * @param b end value (t = 1)
      * @param t interpolation factor
-     * @return a + (b - a) * t
+     * @return a + t * (b - a)
      */
     #discrete
-    f64 lerp(f64 a, f64 b, f64 t) {
-        return StrictMath.lerpd(a, b, t);
-    }
+    #intrinsic
+    f16 lerp(f16 a, f16 b, f16 t);
 
     /**
-     * Linearly interpolates between two single-precision floats.
+     * Computes `f32` linear interpolation.
      *
      * @param a start value (t = 0)
      * @param b end value (t = 1)
      * @param t interpolation factor
-     * @return a + (b - a) * t
+     * @return a + t * (b - a)
      */
     #discrete
-    f32 lerpf(f32 a, f32 b, f32 t) {
-        return StrictMath.lerpf(a, b, t);
-    }
+    #intrinsic
+    f32 lerp(f32 a, f32 b, f32 t);
 
     /**
-     * Linearly interpolates between two double-precision floats.
+     * Computes `b16` linear interpolation.
      *
      * @param a start value (t = 0)
      * @param b end value (t = 1)
      * @param t interpolation factor
-     * @return a + (b - a) * t
+     * @return a + t * (b - a)
      */
-    #discrete
-    f64 lerpd(f64 a, f64 b, f64 t) {
-        return StrictMath.lerpd(a, b, t);
-    }
+    #intrinsic
+    b16 lerp(b16 a, b16 b, b16 t);
 
     /**
-     * Returns -1.0d for negative inputs, 1.0d for positive inputs, and 0.0d for zero.
+     * Computes `f64` linear interpolation.
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    #intrinsic
+    f64 lerp(f64 a, f64 b, f64 t);
+
+    /**
+     * Computes `f16` sign.
      *
      * @param v input value
-     * @return unit sign of v
+     * @return unit sign of v (-1, 0, or 1)
      */
     #discrete
-    f64 sign(f64 v) {
-        if (v < 0.0d) {
-            return -1.0d;
-        } else if (v > 0.0d) {
-            return 1.0d;
-        }
-        return 0.0d;
-    }
+    #intrinsic
+    f16 sign(f16 v);
 
     /**
-     * Returns -1.0f for negative inputs, 1.0f for positive inputs, and 0.0f for zero.
+     * Computes `f32` sign.
      *
      * @param v input value
-     * @return unit sign of v
+     * @return unit sign of v (-1, 0, or 1)
      */
     #discrete
-    f32 signf(f32 v) {
-        if (v < 0.0f) {
-            return -1.0f;
-        } else if (v > 0.0f) {
-            return 1.0f;
-        }
-        return 0.0f;
-    }
+    #intrinsic
+    f32 sign(f32 v);
 
     /**
-     * Returns -1.0d for negative inputs, 1.0d for positive inputs, and 0.0d for zero.
+     * Computes `b16` sign.
      *
      * @param v input value
-     * @return unit sign of v
+     * @return unit sign of v (-1, 0, or 1)
      */
-    #discrete
-    f64 signd(f64 v) {
-        return Math.sign(v);
-    }
+    #intrinsic
+    b16 sign(b16 v);
 
     /**
-     * Hermite smoothstep interpolation in `f64` between edge0 and edge1 (default `f64`).
+     * Computes `f64` sign.
+     *
+     * @param v input value
+     * @return unit sign of v (-1, 0, or 1)
+     */
+    #intrinsic
+    f64 sign(f64 v);
+
+    /**
+     * Computes `f16` Hermite smoothstep.
      *
      * @param edge0 lower edge
      * @param edge1 upper edge
-     * @param x     sample position
+     * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
     #discrete
-    f64 smoothstep(f64 edge0, f64 edge1, f64 x) {
-        f64 t = StrictMath.clampd((x - edge0) / (edge1 - edge0), 0.0d, 1.0d);
-        return t * t * (3.0d - (2.0d * t));
-    }
+    #intrinsic
+    f16 smoothstep(f16 edge0, f16 edge1, f16 x);
 
     /**
-     * Hermite smoothstep interpolation in `f32` between edge0 and edge1.
+     * Computes `f32` Hermite smoothstep.
      *
      * @param edge0 lower edge
      * @param edge1 upper edge
-     * @param x     sample position
+     * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
     #discrete
-    f32 smoothstepf(f32 edge0, f32 edge1, f32 x) {
-        f32 t = StrictMath.clampf((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-        return t * t * (3.0f - (2.0f * t));
-    }
+    #intrinsic
+    f32 smoothstep(f32 edge0, f32 edge1, f32 x);
 
     /**
-     * Hermite smoothstep interpolation in `f64` between edge0 and edge1.
+     * Computes `b16` Hermite smoothstep.
      *
      * @param edge0 lower edge
      * @param edge1 upper edge
-     * @param x     sample position
+     * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
-    #discrete
-    f64 smoothstepd(f64 edge0, f64 edge1, f64 x) {
-        return Math.smoothstep(edge0, edge1, x);
-    }
+    #intrinsic
+    b16 smoothstep(b16 edge0, b16 edge1, b16 x);
 
     /**
-     * Converts double-precision degrees to radians via `StrictMath.toRadiansd`.
+     * Computes `f64` Hermite smoothstep.
+     *
+     * @param edge0 lower edge
+     * @param edge1 upper edge
+     * @param x sample position
+     * @return smoothly interpolated value in [0, 1]
+     */
+    #intrinsic
+    f64 smoothstep(f64 edge0, f64 edge1, f64 x);
+
+    /**
+     * Computes `f16` degrees-to-radians conversion.
      *
      * @param deg angle in degrees
      * @return angle in radians
      */
     #discrete
-    f64 toRadians(f64 deg) {
-        return StrictMath.toRadiansd(deg);
-    }
+    #intrinsic
+    f16 toRadians(f16 deg);
 
     /**
-     * Converts single-precision degrees to radians via `StrictMath.toRadiansf`.
+     * Computes `f32` degrees-to-radians conversion.
      *
      * @param deg angle in degrees
      * @return angle in radians
      */
     #discrete
-    f32 toRadiansf(f32 deg) {
-        return StrictMath.toRadiansf(deg);
-    }
+    #intrinsic
+    f32 toRadians(f32 deg);
 
     /**
-     * Converts double-precision degrees to radians via `StrictMath.toRadiansd`.
+     * Computes `b16` degrees-to-radians conversion.
      *
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #discrete
-    f64 toRadiansd(f64 deg) {
-        return StrictMath.toRadiansd(deg);
-    }
+    #intrinsic
+    b16 toRadians(b16 deg);
 
     /**
-     * Converts double-precision radians to degrees via `StrictMath.toDegreesd`.
+     * Computes `f64` degrees-to-radians conversion.
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    #intrinsic
+    f64 toRadians(f64 deg);
+
+    /**
+     * Computes `f16` radians-to-degrees conversion.
      *
      * @param rad angle in radians
      * @return angle in degrees
      */
     #discrete
-    f64 toDegrees(f64 rad) {
-        return StrictMath.toDegreesd(rad);
-    }
+    #intrinsic
+    f16 toDegrees(f16 rad);
 
     /**
-     * Converts single-precision radians to degrees via `StrictMath.toDegreesf`.
+     * Computes `f32` radians-to-degrees conversion.
      *
      * @param rad angle in radians
      * @return angle in degrees
      */
     #discrete
-    f32 toDegreesf(f32 rad) {
-        return StrictMath.toDegreesf(rad);
-    }
+    #intrinsic
+    f32 toDegrees(f32 rad);
 
     /**
-     * Converts double-precision radians to degrees via `StrictMath.toDegreesd`.
+     * Computes `b16` radians-to-degrees conversion.
      *
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #discrete
-    f64 toDegreesd(f64 rad) {
-        return StrictMath.toDegreesd(rad);
-    }
+    #intrinsic
+    b16 toDegrees(b16 rad);
 
     /**
-     * Computes fast approximate `f64` sine via `FastMath.sind`.
+     * Computes `f64` radians-to-degrees conversion.
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    #intrinsic
+    f64 toDegrees(f64 rad);
+
+    /**
+     * Computes host-CPU fast approximate `f16` sine via `FastMath.sin`.
      *
      * @param x angle in radians
      * @return approximate sin(x)
      */
-    #discrete
+    f16 fsin(f16 x) {
+        return FastMath.sin(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` sine via `FastMath.sin`.
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
+    f32 fsin(f32 x) {
+        return FastMath.sin(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` sine via `FastMath.sin`.
+     *
+     * @param x angle in radians
+     * @return approximate sin(x)
+     */
     f64 fsin(f64 x) {
-        return FastMath.sind(x);
+        return FastMath.sin(x);
     }
 
     /**
-     * Computes fast approximate `f32` sine via `FastMath.sinf`.
-     *
-     * @param x angle in radians
-     * @return approximate sin(x)
-     */
-    #discrete
-    f32 fsinf(f32 x) {
-        return FastMath.sinf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` sine via `FastMath.sind`.
-     *
-     * @param x angle in radians
-     * @return approximate sin(x)
-     */
-    #discrete
-    f64 fsind(f64 x) {
-        return FastMath.sind(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` cosine via `FastMath.cosd`.
+     * Computes host-CPU fast approximate `f16` cosine via `FastMath.cos`.
      *
      * @param x angle in radians
      * @return approximate cos(x)
      */
-    #discrete
+    f16 fcos(f16 x) {
+        return FastMath.cos(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` cosine via `FastMath.cos`.
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
+    f32 fcos(f32 x) {
+        return FastMath.cos(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` cosine via `FastMath.cos`.
+     *
+     * @param x angle in radians
+     * @return approximate cos(x)
+     */
     f64 fcos(f64 x) {
-        return FastMath.cosd(x);
+        return FastMath.cos(x);
     }
 
     /**
-     * Computes fast approximate `f32` cosine via `FastMath.cosf`.
-     *
-     * @param x angle in radians
-     * @return approximate cos(x)
-     */
-    #discrete
-    f32 fcosf(f32 x) {
-        return FastMath.cosf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` cosine via `FastMath.cosd`.
-     *
-     * @param x angle in radians
-     * @return approximate cos(x)
-     */
-    #discrete
-    f64 fcosd(f64 x) {
-        return FastMath.cosd(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` tangent via `FastMath.tand`.
+     * Computes host-CPU fast approximate `f16` tangent via `FastMath.tan`.
      *
      * @param x angle in radians
      * @return approximate tan(x)
      */
-    #discrete
+    f16 ftan(f16 x) {
+        return FastMath.tan(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` tangent via `FastMath.tan`.
+     *
+     * @param x angle in radians
+     * @return approximate tan(x)
+     */
+    f32 ftan(f32 x) {
+        return FastMath.tan(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` tangent via `FastMath.tan`.
+     *
+     * @param x angle in radians
+     * @return approximate tan(x)
+     */
     f64 ftan(f64 x) {
-        return FastMath.tand(x);
+        return FastMath.tan(x);
     }
 
     /**
-     * Computes fast approximate `f32` tangent via `FastMath.tanf`.
-     *
-     * @param x angle in radians
-     * @return approximate tan(x)
-     */
-    #discrete
-    f32 ftanf(f32 x) {
-        return FastMath.tanf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` tangent via `FastMath.tand`.
-     *
-     * @param x angle in radians
-     * @return approximate tan(x)
-     */
-    #discrete
-    f64 ftand(f64 x) {
-        return FastMath.tand(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` arc tangent via `FastMath.atand`.
+     * Computes host-CPU fast approximate `f16` arc tangent via `FastMath.atan`.
      *
      * @param x input value
      * @return approximate atan(x) in radians
      */
-    #discrete
+    f16 fatan(f16 x) {
+        return FastMath.atan(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` arc tangent via `FastMath.atan`.
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
+    f32 fatan(f32 x) {
+        return FastMath.atan(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` arc tangent via `FastMath.atan`.
+     *
+     * @param x input value
+     * @return approximate atan(x) in radians
+     */
     f64 fatan(f64 x) {
-        return FastMath.atand(x);
+        return FastMath.atan(x);
     }
 
     /**
-     * Computes fast approximate `f32` arc tangent via `FastMath.atanf`.
-     *
-     * @param x input value
-     * @return approximate atan(x) in radians
-     */
-    #discrete
-    f32 fatanf(f32 x) {
-        return FastMath.atanf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` arc tangent via `FastMath.atand`.
-     *
-     * @param x input value
-     * @return approximate atan(x) in radians
-     */
-    #discrete
-    f64 fatand(f64 x) {
-        return FastMath.atand(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` two-argument arc tangent via `FastMath.atan2d`.
+     * Computes host-CPU fast approximate `f16` two-argument arc tangent via `FastMath.atan2`.
      *
      * @param y vertical component
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
-    #discrete
+    f16 fatan2(f16 y, f16 x) {
+        return FastMath.atan2(y, x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` two-argument arc tangent via `FastMath.atan2`.
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI, PI]
+     */
+    f32 fatan2(f32 y, f32 x) {
+        return FastMath.atan2(y, x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` two-argument arc tangent via `FastMath.atan2`.
+     *
+     * @param y vertical component
+     * @param x horizontal component
+     * @return approximate angle in [-PI, PI]
+     */
     f64 fatan2(f64 y, f64 x) {
-        return FastMath.atan2d(y, x);
+        return FastMath.atan2(y, x);
     }
 
     /**
-     * Computes fast approximate `f32` two-argument arc tangent via `FastMath.atan2f`.
-     *
-     * @param y vertical component
-     * @param x horizontal component
-     * @return approximate angle in [-PI, PI]
-     */
-    #discrete
-    f32 fatan2f(f32 y, f32 x) {
-        return FastMath.atan2f(y, x);
-    }
-
-    /**
-     * Computes fast approximate `f64` two-argument arc tangent via `FastMath.atan2d`.
-     *
-     * @param y vertical component
-     * @param x horizontal component
-     * @return approximate angle in [-PI, PI]
-     */
-    #discrete
-    f64 fatan2d(f64 y, f64 x) {
-        return FastMath.atan2d(y, x);
-    }
-
-    /**
-     * Computes fast approximate `f64` reciprocal square root via `FastMath.invSqrtd`.
+     * Computes host-CPU fast approximate `f16` reciprocal square root via `FastMath.invSqrt`.
      *
      * @param x input value
-     * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
+     * @return approximate 1 / sqrt(x)
      */
-    #discrete
+    f16 finvSqrt(f16 x) {
+        return FastMath.invSqrt(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` reciprocal square root via `FastMath.invSqrt`.
+     *
+     * @param x input value
+     * @return approximate 1 / sqrt(x)
+     */
+    f32 finvSqrt(f32 x) {
+        return FastMath.invSqrt(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` reciprocal square root via `FastMath.invSqrt`.
+     *
+     * @param x input value
+     * @return approximate 1 / sqrt(x)
+     */
     f64 finvSqrt(f64 x) {
-        return FastMath.invSqrtd(x);
+        return FastMath.invSqrt(x);
     }
 
     /**
-     * Computes fast approximate `f32` reciprocal square root via `FastMath.invSqrtf`.
+     * Computes host-CPU fast approximate `f16` reciprocal via `FastMath.inv`.
      *
      * @param x input value
-     * @return approximate 1 / sqrt(x), or 0.0f if x <= 0
+     * @return 1 / x, or 0 if x == 0
      */
-    #discrete
-    f32 finvSqrtf(f32 x) {
-        return FastMath.invSqrtf(x);
+    f16 finv(f16 x) {
+        return FastMath.inv(x);
     }
 
     /**
-     * Computes fast approximate `f64` reciprocal square root via `FastMath.invSqrtd`.
+     * Computes host-CPU fast approximate `f32` reciprocal via `FastMath.inv`.
      *
      * @param x input value
-     * @return approximate 1 / sqrt(x), or 0.0d if x <= 0
+     * @return 1 / x, or 0 if x == 0
      */
-    #discrete
-    f64 finvSqrtd(f64 x) {
-        return FastMath.invSqrtd(x);
+    f32 finv(f32 x) {
+        return FastMath.inv(x);
     }
 
     /**
-     * Computes fast `f64` reciprocal via `FastMath.invd`.
+     * Computes host-CPU fast approximate `f64` reciprocal via `FastMath.inv`.
      *
      * @param x input value
-     * @return 1 / x, or 0.0d if x == 0
+     * @return 1 / x, or 0 if x == 0
      */
-    #discrete
     f64 finv(f64 x) {
-        return FastMath.invd(x);
+        return FastMath.inv(x);
     }
 
     /**
-     * Computes fast `f32` reciprocal via `FastMath.invf`.
-     *
-     * @param x input value
-     * @return 1 / x, or 0.0f if x == 0
-     */
-    #discrete
-    f32 finvf(f32 x) {
-        return FastMath.invf(x);
-    }
-
-    /**
-     * Computes fast `f64` reciprocal via `FastMath.invd`.
-     *
-     * @param x input value
-     * @return 1 / x, or 0.0d if x == 0
-     */
-    #discrete
-    f64 finvd(f64 x) {
-        return FastMath.invd(x);
-    }
-
-    /**
-     * Computes fast `f64` absolute value via `FastMath.absd`.
+     * Computes host-CPU fast approximate `f16` absolute value via `FastMath.abs`.
      *
      * @param x input value
      * @return |x|
      */
-    #discrete
+    f16 fabs(f16 x) {
+        return FastMath.abs(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` absolute value via `FastMath.abs`.
+     *
+     * @param x input value
+     * @return |x|
+     */
+    f32 fabs(f32 x) {
+        return FastMath.abs(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` absolute value via `FastMath.abs`.
+     *
+     * @param x input value
+     * @return |x|
+     */
     f64 fabs(f64 x) {
-        return FastMath.absd(x);
+        return FastMath.abs(x);
     }
 
     /**
-     * Computes fast `f32` absolute value via `FastMath.absf`.
+     * Computes host-CPU fast approximate `f16` rounding via `FastMath.round`.
      *
      * @param x input value
-     * @return |x|
+     * @return rounded value
      */
-    #discrete
-    f32 fabsf(f32 x) {
-        return FastMath.absf(x);
+    f16 fround(f16 x) {
+        return FastMath.round(x);
     }
 
     /**
-     * Computes fast `f64` absolute value via `FastMath.absd`.
+     * Computes host-CPU fast approximate `f32` rounding via `FastMath.round`.
      *
      * @param x input value
-     * @return |x|
+     * @return rounded value
      */
-    #discrete
-    f64 fabsd(f64 x) {
-        return FastMath.absd(x);
+    f32 fround(f32 x) {
+        return FastMath.round(x);
     }
 
     /**
-     * Computes fast `f64` rounding via `FastMath.roundd`.
+     * Computes host-CPU fast approximate `f64` rounding via `FastMath.round`.
      *
      * @param x input value
-     * @return rounded f64
+     * @return rounded value
      */
-    #discrete
     f64 fround(f64 x) {
-        return FastMath.roundd(x);
+        return FastMath.round(x);
     }
 
     /**
-     * Computes fast `f32` rounding via `FastMath.roundf`.
-     *
-     * @param x input value
-     * @return rounded f32
-     */
-    #discrete
-    f32 froundf(f32 x) {
-        return FastMath.roundf(x);
-    }
-
-    /**
-     * Computes fast `f64` rounding via `FastMath.roundd`.
-     *
-     * @param x input value
-     * @return rounded f64
-     */
-    #discrete
-    f64 froundd(f64 x) {
-        return FastMath.roundd(x);
-    }
-
-    /**
-     * Clamps an `f64` into [min, max] via `FastMath.clampd`.
+     * Computes host-CPU fast approximate `f16` clamp via `FastMath.clamp`.
      *
      * @param val input value
      * @param min inclusive lower bound
      * @param max inclusive upper bound
      * @return clamped value
      */
-    #discrete
+    f16 fclamp(f16 val, f16 min, f16 max) {
+        return FastMath.clamp(val, min, max);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` clamp via `FastMath.clamp`.
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return clamped value
+     */
+    f32 fclamp(f32 val, f32 min, f32 max) {
+        return FastMath.clamp(val, min, max);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` clamp via `FastMath.clamp`.
+     *
+     * @param val input value
+     * @param min inclusive lower bound
+     * @param max inclusive upper bound
+     * @return clamped value
+     */
     f64 fclamp(f64 val, f64 min, f64 max) {
-        return FastMath.clampd(val, min, max);
+        return FastMath.clamp(val, min, max);
     }
 
     /**
-     * Clamps an `f32` into [min, max] via `FastMath.clampf`.
-     *
-     * @param val input value
-     * @param min inclusive lower bound
-     * @param max inclusive upper bound
-     * @return clamped value
-     */
-    #discrete
-    f32 fclampf(f32 val, f32 min, f32 max) {
-        return FastMath.clampf(val, min, max);
-    }
-
-    /**
-     * Clamps an `f64` into [min, max] via `FastMath.clampd`.
-     *
-     * @param val input value
-     * @param min inclusive lower bound
-     * @param max inclusive upper bound
-     * @return clamped value
-     */
-    #discrete
-    f64 fclampd(f64 val, f64 min, f64 max) {
-        return FastMath.clampd(val, min, max);
-    }
-
-    /**
-     * Linearly interpolates two `f64` values via `FastMath.lerpd`.
+     * Computes host-CPU fast approximate `f16` linear interpolation via `FastMath.lerp`.
      *
      * @param a start value (t = 0)
      * @param b end value (t = 1)
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #discrete
+    f16 flerp(f16 a, f16 b, f16 t) {
+        return FastMath.lerp(a, b, t);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` linear interpolation via `FastMath.lerp`.
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
+    f32 flerp(f32 a, f32 b, f32 t) {
+        return FastMath.lerp(a, b, t);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` linear interpolation via `FastMath.lerp`.
+     *
+     * @param a start value (t = 0)
+     * @param b end value (t = 1)
+     * @param t interpolation factor
+     * @return a + t * (b - a)
+     */
     f64 flerp(f64 a, f64 b, f64 t) {
-        return FastMath.lerpd(a, b, t);
+        return FastMath.lerp(a, b, t);
     }
 
     /**
-     * Linearly interpolates two `f32` values via `FastMath.lerpf`.
+     * Computes host-CPU fast approximate `f16` approximate equality via `FastMath.approxEqual`.
      *
-     * @param a start value (t = 0)
-     * @param b end value (t = 1)
-     * @param t interpolation factor
-     * @return a + t * (b - a)
-     */
-    #discrete
-    f32 flerpf(f32 a, f32 b, f32 t) {
-        return FastMath.lerpf(a, b, t);
-    }
-
-    /**
-     * Linearly interpolates two `f64` values via `FastMath.lerpd`.
-     *
-     * @param a start value (t = 0)
-     * @param b end value (t = 1)
-     * @param t interpolation factor
-     * @return a + t * (b - a)
-     */
-    #discrete
-    f64 flerpd(f64 a, f64 b, f64 t) {
-        return FastMath.lerpd(a, b, t);
-    }
-
-    /**
-     * Tests approximate `f64` equality within epsilon via `FastMath.approxEquald`.
-     *
-     * @param a       first value
-     * @param b       second value
+     * @param a first value
+     * @param b second value
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
-    #discrete
+    bool fapproxEqual(f16 a, f16 b, f16 epsilon) {
+        return FastMath.approxEqual(a, b, epsilon);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` approximate equality via `FastMath.approxEqual`.
+     *
+     * @param a first value
+     * @param b second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
+    bool fapproxEqual(f32 a, f32 b, f32 epsilon) {
+        return FastMath.approxEqual(a, b, epsilon);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` approximate equality via `FastMath.approxEqual`.
+     *
+     * @param a first value
+     * @param b second value
+     * @param epsilon maximum allowed difference
+     * @return true if |a - b| <= epsilon
+     */
     bool fapproxEqual(f64 a, f64 b, f64 epsilon) {
-        return FastMath.approxEquald(a, b, epsilon);
+        return FastMath.approxEqual(a, b, epsilon);
     }
 
     /**
-     * Tests approximate `f32` equality within epsilon via `FastMath.approxEqualf`.
-     *
-     * @param a       first value
-     * @param b       second value
-     * @param epsilon maximum allowed difference
-     * @return true if |a - b| <= epsilon
-     */
-    #discrete
-    bool fapproxEqualf(f32 a, f32 b, f32 epsilon) {
-        return FastMath.approxEqualf(a, b, epsilon);
-    }
-
-    /**
-     * Tests approximate `f64` equality within epsilon via `FastMath.approxEquald`.
-     *
-     * @param a       first value
-     * @param b       second value
-     * @param epsilon maximum allowed difference
-     * @return true if |a - b| <= epsilon
-     */
-    #discrete
-    bool fapproxEquald(f64 a, f64 b, f64 epsilon) {
-        return FastMath.approxEquald(a, b, epsilon);
-    }
-
-    /**
-     * Converts `f64` degrees to radians via `FastMath.toRadiansd`.
+     * Computes host-CPU fast approximate `f16` degrees-to-radians conversion via `FastMath.toRadians`.
      *
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #discrete
+    f16 ftoRadians(f16 deg) {
+        return FastMath.toRadians(deg);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` degrees-to-radians conversion via `FastMath.toRadians`.
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
+    f32 ftoRadians(f32 deg) {
+        return FastMath.toRadians(deg);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` degrees-to-radians conversion via `FastMath.toRadians`.
+     *
+     * @param deg angle in degrees
+     * @return angle in radians
+     */
     f64 ftoRadians(f64 deg) {
-        return FastMath.toRadiansd(deg);
+        return FastMath.toRadians(deg);
     }
 
     /**
-     * Converts `f32` degrees to radians via `FastMath.toRadiansf`.
-     *
-     * @param deg angle in degrees
-     * @return angle in radians
-     */
-    #discrete
-    f32 ftoRadiansf(f32 deg) {
-        return FastMath.toRadiansf(deg);
-    }
-
-    /**
-     * Converts `f64` degrees to radians via `FastMath.toRadiansd`.
-     *
-     * @param deg angle in degrees
-     * @return angle in radians
-     */
-    #discrete
-    f64 ftoRadiansd(f64 deg) {
-        return FastMath.toRadiansd(deg);
-    }
-
-    /**
-     * Converts `f64` radians to degrees via `FastMath.toDegreesd`.
+     * Computes host-CPU fast approximate `f16` radians-to-degrees conversion via `FastMath.toDegrees`.
      *
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #discrete
+    f16 ftoDegrees(f16 rad) {
+        return FastMath.toDegrees(rad);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` radians-to-degrees conversion via `FastMath.toDegrees`.
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
+    f32 ftoDegrees(f32 rad) {
+        return FastMath.toDegrees(rad);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` radians-to-degrees conversion via `FastMath.toDegrees`.
+     *
+     * @param rad angle in radians
+     * @return angle in degrees
+     */
     f64 ftoDegrees(f64 rad) {
-        return FastMath.toDegreesd(rad);
+        return FastMath.toDegrees(rad);
     }
 
     /**
-     * Converts `f32` radians to degrees via `FastMath.toDegreesf`.
-     *
-     * @param rad angle in radians
-     * @return angle in degrees
-     */
-    #discrete
-    f32 ftoDegreesf(f32 rad) {
-        return FastMath.toDegreesf(rad);
-    }
-
-    /**
-     * Computes fast approximate `f64` square root via `FastMath.sqrtd`.
+     * Computes host-CPU fast approximate `f16` square root via `FastMath.sqrt`.
      *
      * @param x input value
-     * @return approximate sqrt(x), or 0.0d if x <= 0
+     * @return approximate sqrt(x)
      */
-    #discrete
+    f16 fsqrt(f16 x) {
+        return FastMath.sqrt(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` square root via `FastMath.sqrt`.
+     *
+     * @param x input value
+     * @return approximate sqrt(x)
+     */
+    f32 fsqrt(f32 x) {
+        return FastMath.sqrt(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` square root via `FastMath.sqrt`.
+     *
+     * @param x input value
+     * @return approximate sqrt(x)
+     */
     f64 fsqrt(f64 x) {
-        return FastMath.sqrtd(x);
+        return FastMath.sqrt(x);
     }
 
     /**
-     * Computes fast approximate `f32` square root via `FastMath.sqrtf`.
-     *
-     * @param x input value
-     * @return approximate sqrt(x), or 0.0f if x <= 0
-     */
-    #discrete
-    f32 fsqrtf(f32 x) {
-        return FastMath.sqrtf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` square root via `FastMath.sqrtd`.
-     *
-     * @param x input value
-     * @return approximate sqrt(x), or 0.0d if x <= 0
-     */
-    #discrete
-    f64 fsqrtd(f64 x) {
-        return FastMath.sqrtd(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` natural logarithm via `FastMath.logd`.
+     * Computes host-CPU fast approximate `f16` natural logarithm via `FastMath.log`.
      *
      * @param x positive input value
-     * @return approximate ln(x), or 0.0d if x <= 0
+     * @return approximate ln(x)
      */
-    #discrete
+    f16 flog(f16 x) {
+        return FastMath.log(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` natural logarithm via `FastMath.log`.
+     *
+     * @param x positive input value
+     * @return approximate ln(x)
+     */
+    f32 flog(f32 x) {
+        return FastMath.log(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` natural logarithm via `FastMath.log`.
+     *
+     * @param x positive input value
+     * @return approximate ln(x)
+     */
     f64 flog(f64 x) {
-        return FastMath.logd(x);
+        return FastMath.log(x);
     }
 
     /**
-     * Computes fast approximate `f32` natural logarithm via `FastMath.logf`.
-     *
-     * @param x positive input value
-     * @return approximate ln(x), or 0.0f if x <= 0
-     */
-    #discrete
-    f32 flogf(f32 x) {
-        return FastMath.logf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` natural logarithm via `FastMath.logd`.
-     *
-     * @param x positive input value
-     * @return approximate ln(x), or 0.0d if x <= 0
-     */
-    #discrete
-    f64 flogd(f64 x) {
-        return FastMath.logd(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` natural exponential e^x via `FastMath.expd`.
+     * Computes host-CPU fast approximate `f16` natural exponential via `FastMath.exp`.
      *
      * @param x exponent value
      * @return approximate e^x
      */
-    #discrete
+    f16 fexp(f16 x) {
+        return FastMath.exp(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` natural exponential via `FastMath.exp`.
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
+    f32 fexp(f32 x) {
+        return FastMath.exp(x);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` natural exponential via `FastMath.exp`.
+     *
+     * @param x exponent value
+     * @return approximate e^x
+     */
     f64 fexp(f64 x) {
-        return FastMath.expd(x);
+        return FastMath.exp(x);
     }
 
     /**
-     * Computes fast approximate `f32` natural exponential e^x via `FastMath.expf`.
-     *
-     * @param x exponent value
-     * @return approximate e^x
-     */
-    #discrete
-    f32 fexpf(f32 x) {
-        return FastMath.expf(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` natural exponential e^x via `FastMath.expd`.
-     *
-     * @param x exponent value
-     * @return approximate e^x
-     */
-    #discrete
-    f64 fexpd(f64 x) {
-        return FastMath.expd(x);
-    }
-
-    /**
-     * Computes fast approximate `f64` exponentiation via `FastMath.powd`.
+     * Computes host-CPU fast approximate `f16` exponentiation via `FastMath.pow`.
      *
      * @param base base value
-     * @param exp  exponent value
+     * @param exp exponent value
      * @return approximate base raised to exp
      */
-    #discrete
+    f16 fpow(f16 base, f16 exp) {
+        return FastMath.pow(base, exp);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f32` exponentiation via `FastMath.pow`.
+     *
+     * @param base base value
+     * @param exp exponent value
+     * @return approximate base raised to exp
+     */
+    f32 fpow(f32 base, f32 exp) {
+        return FastMath.pow(base, exp);
+    }
+
+    /**
+     * Computes host-CPU fast approximate `f64` exponentiation via `FastMath.pow`.
+     *
+     * @param base base value
+     * @param exp exponent value
+     * @return approximate base raised to exp
+     */
     f64 fpow(f64 base, f64 exp) {
-        return FastMath.powd(base, exp);
-    }
-
-    /**
-     * Computes fast approximate `f32` exponentiation via `FastMath.powf`.
-     *
-     * @param base base value
-     * @param exp  exponent value
-     * @return approximate base raised to exp
-     */
-    #discrete
-    f32 fpowf(f32 base, f32 exp) {
-        return FastMath.powf(base, exp);
-    }
-
-    /**
-     * Computes fast approximate `f64` exponentiation via `FastMath.powd`.
-     *
-     * @param base base value
-     * @param exp  exponent value
-     * @return approximate base raised to exp
-     */
-    #discrete
-    f64 fpowd(f64 base, f64 exp) {
-        return FastMath.powd(base, exp);
-    }
-
-    /**
-     * Converts `f64` radians to degrees via `FastMath.toDegreesd`.
-     *
-     * @param rad angle in radians
-     * @return angle in degrees
-     */
-    #discrete
-    f64 ftoDegreesd(f64 rad) {
-        return FastMath.toDegreesd(rad);
+        return FastMath.pow(base, exp);
     }
 }
