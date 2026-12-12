@@ -201,8 +201,8 @@ class Turntable {
             self.playheadSeconds = self.playheadSeconds + (speedRatio * deltaSeconds);
         } else if (!self.isPlaying && !self.platterTouched) {
             self.currentAngularVelocityRadPerSec =
-                self.currentAngularVelocityRadPerSec * Math.powf(0.05, deltaSeconds);
-            if (Math.absf(self.currentAngularVelocityRadPerSec) < 0.01) {
+                self.currentAngularVelocityRadPerSec * Math.pow(0.05f, deltaSeconds);
+            if (Math.abs(self.currentAngularVelocityRadPerSec) < 0.01f) {
                 self.currentAngularVelocityRadPerSec = 0.0;
             }
         }
@@ -239,8 +239,8 @@ class Turntable {
             self.crossfadeRight = (pos <= -0.95) ? 0.0 : 1.0;
         } else {
             f32 angle = t * (3.14159265 * 0.5);
-            self.crossfadeLeft = Math.cosf(angle);
-            self.crossfadeRight = Math.sinf(angle);
+            self.crossfadeLeft = Math.cos(angle);
+            self.crossfadeRight = Math.sin(angle);
         }
     }
 }
