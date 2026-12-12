@@ -1,0 +1,731 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+#import core.lang.StrictMath
+
+/**
+ * Numerically stable descriptive and online statistics utility over `f64[]` and `f32[]` slices.
+ *
+ * Use `Stats` for compensated summation (Kahan-Babuska-Neumaier), single-pass Welford
+ * variance/standard deviation, covariance/correlation, skewness/kurtosis, and order
+ * statistics (`median`, `percentile`, `iqr`, `mad`). Prefer `core.lang.Math` for scalar
+ * elementary math and `core.lang.StrictMath` for IEEE-754 transcendentals.
+ *
+ * Memory & `#hotcode`: every reduction (`sum`, `mean`, `variance`, `stdDev`, `min`, `max`,
+ * `covariance`, `correlation`, `rms`, `zScore`, `medianInPlace`, `percentileInPlace`)
+ * performs zero allocations (`#hotcode`-safe). Non-mutating order statistics (`median`,
+ * `percentile`, `iqr`, `mad`) allocate one temporary sorted copy and free it before returning.
+ *
+ * Example:
+ * ```vex
+ * f64[] xs = f64[5];
+ * xs[0] = 2.0d; xs[1] = 4.0d; xs[2] = 4.0d; xs[3] = 4.0d; xs[4] = 5.0d;
+ * f64 avg = Stats.mean(xs);
+ * f64 sd = Stats.stdDev(xs);
+ * f64 med = Stats.median(xs);
+ * deconstruct(xs);
+ * ```
+ *
+ * @see core.lang.StrictMath
+ * @see core.lang.Array
+ */
+class Stats {
+    /**
+     * Computes the compensated Kahan-Babuska-Neumaier sum of `values`.
+     *
+     * Reduces catastrophic cancellation when summing large slices or mixed magnitudes.
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return compensated sum
+     */
+    #hotcode
+    f64 sum(f64[] values) {
+        f64 total = 0.0d;
+        f64 comp = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 x = values[i];
+            f64 t = total + x;
+            if (StrictMath.abs(total) >= StrictMath.abs(x)) {
+                comp = comp + ((total - t) + x);
+            } else {
+                comp = comp + ((x - t) + total);
+            }
+            total = t;
+        }
+        return total + comp;
+    }
+
+    /**
+     * Computes the compensated Kahan-Babuska-Neumaier sum of `values` in `f64` precision.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f32 slice
+     * @return compensated sum as f64
+     */
+    #hotcode
+    f64 sumf(f32[] values) {
+        f64 total = 0.0d;
+        f64 comp = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 x = (f64) values[i];
+            f64 t = total + x;
+            if (StrictMath.abs(total) >= StrictMath.abs(x)) {
+                comp = comp + ((total - t) + x);
+            } else {
+                comp = comp + ((x - t) + total);
+            }
+            total = t;
+        }
+        return total + comp;
+    }
+
+    /**
+     * Computes the arithmetic mean using Neumaier-compensated summation.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return arithmetic mean, or 0.0d when empty
+     */
+    #hotcode
+    f64 mean(f64[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        return Stats.sum(values) / (f64) values.len;
+    }
+
+    /**
+     * Computes the arithmetic mean of an `f32[]` slice in `f64` precision.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f32 slice
+     * @return arithmetic mean, or 0.0d when empty
+     */
+    #hotcode
+    f64 meanf(f32[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        return Stats.sumf(values) / (f64) values.len;
+    }
+
+    /**
+     * Computes the weighted arithmetic mean of `values` with corresponding `weights`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when slices
+     * are empty, mismatched in length, or have zero total weight.
+     *
+     * @param values  sample values
+     * @param weights per-sample weights (same length as values)
+     * @return weighted mean, or 0.0d on invalid input
+     */
+    #hotcode
+    f64 weightedMean(f64[] values, f64[] weights) {
+        if (values.len == 0 || values.len != weights.len) {
+            return 0.0d;
+        }
+        f64 wSum = 0.0d;
+        f64 vwSum = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 w = weights[i];
+            wSum = wSum + w;
+            vwSum = vwSum + (values[i] * w);
+        }
+        if (wSum == 0.0d) {
+            return 0.0d;
+        }
+        return vwSum / wSum;
+    }
+
+    /**
+     * Computes the minimum value in `values`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return minimum element, or 0.0d when empty
+     */
+    #hotcode
+    f64 min(f64[] values) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64 m = values[0];
+        for (bytes i = 1; i < values.len; i++) {
+            if (values[i] < m) {
+                m = values[i];
+            }
+        }
+        return m;
+    }
+
+    /**
+     * Computes the maximum value in `values`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return maximum element, or 0.0d when empty
+     */
+    #hotcode
+    f64 max(f64[] values) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64 m = values[0];
+        for (bytes i = 1; i < values.len; i++) {
+            if (values[i] > m) {
+                m = values[i];
+            }
+        }
+        return m;
+    }
+
+    /**
+     * Computes `max(values) - min(values)` in a single pass.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return peak-to-peak range, or 0.0d when empty
+     */
+    #hotcode
+    f64 range(f64[] values) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64 lo = values[0];
+        f64 hi = values[0];
+        for (bytes i = 1; i < values.len; i++) {
+            f64 x = values[i];
+            if (x < lo) {
+                lo = x;
+            }
+            if (x > hi) {
+                hi = x;
+            }
+        }
+        return hi - lo;
+    }
+
+    /**
+     * Computes Welford's sum of squared deviations M2 = sum((x_i - mean)^2) in one pass.
+     *
+     * @param values input f64 slice
+     * @return Welford M2 accumulator
+     */
+    private f64 welfordM2(f64[] values) {
+        f64 avg = 0.0d;
+        f64 m2 = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 x = values[i];
+            f64 delta = x - avg;
+            avg = avg + (delta / (f64) (i + 1));
+            f64 delta2 = x - avg;
+            m2 = m2 + (delta * delta2);
+        }
+        return m2;
+    }
+
+    /**
+     * Computes population variance (dividing by N) via Welford's single-pass algorithm.
+     *
+     * Avoids catastrophic cancellation on large-offset datasets. Runs in O(n) time with
+     * zero allocations (`#hotcode`-safe). Returns `0.0d` when `values.len == 0`.
+     *
+     * @param values input f64 slice
+     * @return population variance
+     */
+    #hotcode
+    f64 variance(f64[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        return Stats.welfordM2(values) / (f64) values.len;
+    }
+
+    /**
+     * Computes unbiased sample variance (Bessel's correction, dividing by N - 1) via
+     * Welford's single-pass algorithm.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when
+     * `values.len < 2`.
+     *
+     * @param values input f64 slice
+     * @return sample variance, or 0.0d when fewer than 2 samples
+     */
+    #hotcode
+    f64 sampleVariance(f64[] values) {
+        if (values.len < 2) {
+            return 0.0d;
+        }
+        return Stats.welfordM2(values) / (f64) (values.len - 1);
+    }
+
+    /**
+     * Computes population standard deviation via Welford's algorithm.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe).
+     *
+     * @param values input f64 slice
+     * @return population standard deviation
+     */
+    #hotcode
+    f64 stdDev(f64[] values) {
+        f64 v = Stats.variance(values);
+        if (v <= 0.0d) {
+            return 0.0d;
+        }
+        return StrictMath.sqrt(v);
+    }
+
+    /**
+     * Computes unbiased sample standard deviation via Welford's algorithm.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when
+     * `values.len < 2`.
+     *
+     * @param values input f64 slice
+     * @return sample standard deviation
+     */
+    #hotcode
+    f64 sampleStdDev(f64[] values) {
+        f64 v = Stats.sampleVariance(values);
+        if (v <= 0.0d) {
+            return 0.0d;
+        }
+        return StrictMath.sqrt(v);
+    }
+
+    /**
+     * Computes sample covariance between `xs` and `ys` (dividing by N - 1) via online
+     * co-moment updates.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when
+     * lengths differ or fewer than 2 pairs exist.
+     *
+     * @param xs first sample slice
+     * @param ys second sample slice (same length as xs)
+     * @return sample covariance
+     */
+    #hotcode
+    f64 covariance(f64[] xs, f64[] ys) {
+        if (xs.len < 2 || xs.len != ys.len) {
+            return 0.0d;
+        }
+        f64 mx = 0.0d;
+        f64 my = 0.0d;
+        f64 c = 0.0d;
+        for (bytes i = 0; i < xs.len; i++) {
+            f64 n = (f64) (i + 1);
+            f64 dx = xs[i] - mx;
+            mx = mx + (dx / n);
+            f64 dy = ys[i] - my;
+            my = my + (dy / n);
+            c = c + (dx * (ys[i] - my));
+        }
+        return c / (f64) (xs.len - 1);
+    }
+
+    /**
+     * Computes Pearson product-moment correlation coefficient in `[-1.0, 1.0]`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when
+     * lengths differ, fewer than 2 pairs exist, or either series has zero variance.
+     *
+     * @param xs first sample slice
+     * @param ys second sample slice (same length as xs)
+     * @return Pearson correlation coefficient
+     */
+    #hotcode
+    f64 correlation(f64[] xs, f64[] ys) {
+        if (xs.len < 2 || xs.len != ys.len) {
+            return 0.0d;
+        }
+        f64 mx = 0.0d;
+        f64 my = 0.0d;
+        f64 m2x = 0.0d;
+        f64 m2y = 0.0d;
+        f64 c = 0.0d;
+        for (bytes i = 0; i < xs.len; i++) {
+            f64 n = (f64) (i + 1);
+            f64 dx = xs[i] - mx;
+            mx = mx + (dx / n);
+            f64 dy = ys[i] - my;
+            my = my + (dy / n);
+            f64 dx2 = xs[i] - mx;
+            f64 dy2 = ys[i] - my;
+            m2x = m2x + (dx * dx2);
+            m2y = m2y + (dy * dy2);
+            c = c + (dx * dy2);
+        }
+        f64 denom = StrictMath.sqrt(m2x * m2y);
+        if (denom <= 0.0d) {
+            return 0.0d;
+        }
+        return c / denom;
+    }
+
+    /**
+     * Computes population skewness (standardized third central moment).
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when
+     * `values.len < 3` or standard deviation is zero.
+     *
+     * @param values input f64 slice
+     * @return population skewness
+     */
+    #hotcode
+    f64 skewness(f64[] values) {
+        if (values.len < 3) {
+            return 0.0d;
+        }
+        f64 avg = Stats.mean(values);
+        f64 m2 = 0.0d;
+        f64 m3 = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 d = values[i] - avg;
+            f64 d2 = d * d;
+            m2 = m2 + d2;
+            m3 = m3 + (d2 * d);
+        }
+        f64 n = (f64) values.len;
+        f64 v = m2 / n;
+        if (v <= 0.0d) {
+            return 0.0d;
+        }
+        f64 sd = StrictMath.sqrt(v);
+        return (m3 / n) / (sd * sd * sd);
+    }
+
+    /**
+     * Computes population excess kurtosis (fourth central moment / var^2 - 3.0).
+     *
+     * A normal distribution has excess kurtosis `0.0d`. Runs in O(n) time with zero
+     * allocations (`#hotcode`-safe). Returns `0.0d` when `values.len < 4` or variance is zero.
+     *
+     * @param values input f64 slice
+     * @return excess kurtosis
+     */
+    #hotcode
+    f64 kurtosis(f64[] values) {
+        if (values.len < 4) {
+            return 0.0d;
+        }
+        f64 avg = Stats.mean(values);
+        f64 m2 = 0.0d;
+        f64 m4 = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 d = values[i] - avg;
+            f64 d2 = d * d;
+            m2 = m2 + d2;
+            m4 = m4 + (d2 * d2);
+        }
+        f64 n = (f64) values.len;
+        f64 v = m2 / n;
+        if (v <= 0.0d) {
+            return 0.0d;
+        }
+        return ((m4 / n) / (v * v)) - 3.0d;
+    }
+
+    /**
+     * Computes the root-mean-square (quadratic mean) of `values`.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` on empty input.
+     *
+     * @param values input f64 slice
+     * @return root-mean-square value
+     */
+    #hotcode
+    f64 rms(f64[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        f64 sq = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            f64 x = values[i];
+            sq = sq + (x * x);
+        }
+        return StrictMath.sqrt(sq / (f64) values.len);
+    }
+
+    /**
+     * Computes the geometric mean `exp(mean(ln(x_i)))` for strictly positive inputs.
+     *
+     * Uses log-space summation to avoid product overflow/underflow. Runs in O(n) time
+     * with zero allocations (`#hotcode`-safe). Returns `0.0d` if empty or any value <= 0.
+     *
+     * @param values strictly positive f64 slice
+     * @return geometric mean, or 0.0d on empty or non-positive input
+     */
+    #hotcode
+    f64 geometricMean(f64[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        f64 logSum = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            if (values[i] <= 0.0d) {
+                return 0.0d;
+            }
+            logSum = logSum + StrictMath.log(values[i]);
+        }
+        return StrictMath.exp(logSum / (f64) values.len);
+    }
+
+    /**
+     * Computes the harmonic mean `n / sum(1 / x_i)` for non-zero inputs.
+     *
+     * Runs in O(n) time with zero allocations (`#hotcode`-safe). Returns `0.0d` if empty
+     * or any element is zero.
+     *
+     * @param values non-zero f64 slice
+     * @return harmonic mean, or 0.0d on invalid input
+     */
+    #hotcode
+    f64 harmonicMean(f64[] values) {
+        if (values.len == 0) {
+            return 0.0d;
+        }
+        f64 invSum = 0.0d;
+        for (bytes i = 0; i < values.len; i++) {
+            if (values[i] == 0.0d) {
+                return 0.0d;
+            }
+            invSum = invSum + (1.0d / values[i]);
+        }
+        if (invSum == 0.0d) {
+            return 0.0d;
+        }
+        return (f64) values.len / invSum;
+    }
+
+    /**
+     * Computes the standardized z-score `(x - avg) / sd`.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe). Returns `0.0d` when `sd <= 0.0d`.
+     *
+     * @param x   sample value
+     * @param avg distribution mean
+     * @param sd  distribution standard deviation
+     * @return z-score, or 0.0d when sd <= 0
+     */
+    #hotcode
+    f64 zScore(f64 x, f64 avg, f64 sd) {
+        if (sd <= 0.0d) {
+            return 0.0d;
+        }
+        return (x - avg) / sd;
+    }
+
+    /**
+     * Evaluates linear-interpolated percentile `p` in `[0.0, 100.0]` on an already-sorted
+     * ascending slice.
+     *
+     * Precondition: `sorted` is sorted ascending. Runs in O(1) time (`#hotcode`-safe).
+     *
+     * @param sorted ascending sorted f64 slice
+     * @param p      percentile in [0.0, 100.0]
+     * @return interpolated percentile value, or 0.0d when empty
+     */
+    #hotcode
+    f64 percentileSorted(f64[] sorted, f64 p) {
+        if (sorted.len < 1) {
+            return 0.0d;
+        }
+        if (sorted.len < 2) {
+            return sorted[0];
+        }
+        f64 clamped = StrictMath.clamp(p, 0.0d, 100.0d);
+        f64 rank = (clamped / 100.0d) * (f64) (sorted.len - 1);
+        bytes lo = (bytes) StrictMath.floor(rank);
+        bytes lastIdx = sorted.len - 1;
+        if (lastIdx >= sorted.len) {
+            return 0.0d;
+        }
+        if (lo >= lastIdx || lo >= sorted.len) {
+            return sorted[lastIdx];
+        }
+        bytes hi = lo + 1;
+        if (hi >= sorted.len) {
+            return sorted[lastIdx];
+        }
+        f64 frac = rank - (f64) lo;
+        return sorted[lo] + (frac * (sorted[hi] - sorted[lo]));
+    }
+
+    /**
+     * Proof-checked in-place Shell sort over an f64 slice for order statistics.
+     *
+     * @param data f64 slice to sort ascending in place
+     */
+    private fn sortF64InPlace(f64[] data) {
+        bytes n = data.len;
+        if (n < 2) {
+            return;
+        }
+        bytes gap = n / 2;
+        while (gap > 0) {
+            for (bytes i = gap; i < data.len; i++) {
+                f64 temp = data[i];
+                bytes j = i;
+                while (j >= gap) {
+                    bytes prev = j - gap;
+                    if (prev >= data.len || j >= data.len) {
+                        break;
+                    }
+                    if (data[prev] <= temp) {
+                        break;
+                    }
+                    data[j] = data[prev];
+                    j = prev;
+                }
+                if (j < data.len) {
+                    data[j] = temp;
+                }
+            }
+            gap = gap / 2;
+        }
+    }
+
+    /**
+     * Computes percentile `p` in `[0.0, 100.0]` by sorting `values` in place.
+     *
+     * Mutates `values` to ascending order. Runs in O(n log n) time with zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param values f64 slice (sorted in place)
+     * @param p      percentile in [0.0, 100.0]
+     * @return interpolated percentile value, or 0.0d when empty
+     */
+    #hotcode
+    f64 percentileInPlace(f64[] values, f64 p) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        Stats.sortF64InPlace(values);
+        return Stats.percentileSorted(values, p);
+    }
+
+    /**
+     * Computes the median (50th percentile) by sorting `values` in place.
+     *
+     * Mutates `values` to ascending order. Runs in O(n log n) time with zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param values f64 slice (sorted in place)
+     * @return median value, or 0.0d when empty
+     */
+    #hotcode
+    f64 medianInPlace(f64[] values) {
+        return Stats.percentileInPlace(values, 50.0d);
+    }
+
+    /**
+     * Computes percentile `p` in `[0.0, 100.0]` without mutating `values`.
+     *
+     * Allocates a temporary sorted copy in the active arena and frees it before returning
+     * (not `#hotcode`-safe).
+     *
+     * @param values input f64 slice (left unmodified)
+     * @param p      percentile in [0.0, 100.0]
+     * @return interpolated percentile value, or 0.0d when empty
+     */
+    f64 percentile(f64[] values, f64 p) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64[] copy = f64[values.len];
+        for (bytes i = 0; i < values.len && i < copy.len; i++) {
+            copy[i] = values[i];
+        }
+        Stats.sortF64InPlace(copy);
+        f64 res = Stats.percentileSorted(copy, p);
+        deconstruct(copy);
+        return res;
+    }
+
+    /**
+     * Computes the median (50th percentile) without mutating `values`.
+     *
+     * Allocates a temporary sorted copy in the active arena and frees it before returning
+     * (not `#hotcode`-safe).
+     *
+     * @param values input f64 slice (left unmodified)
+     * @return median value, or 0.0d when empty
+     */
+    f64 median(f64[] values) {
+        return Stats.percentile(values, 50.0d);
+    }
+
+    /**
+     * Computes the interquartile range `Q3 - Q1` (`P75 - P25`) without mutating `values`.
+     *
+     * Allocates a temporary sorted copy in the active arena and frees it before returning
+     * (not `#hotcode`-safe).
+     *
+     * @param values input f64 slice (left unmodified)
+     * @return interquartile range, or 0.0d when empty
+     */
+    f64 iqr(f64[] values) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64[] copy = f64[values.len];
+        for (bytes i = 0; i < values.len && i < copy.len; i++) {
+            copy[i] = values[i];
+        }
+        Stats.sortF64InPlace(copy);
+        f64 q1 = Stats.percentileSorted(copy, 25.0d);
+        f64 q3 = Stats.percentileSorted(copy, 75.0d);
+        deconstruct(copy);
+        return q3 - q1;
+    }
+
+    /**
+     * Computes the median absolute deviation `median(|x_i - median(x)|)` without mutating
+     * `values`.
+     *
+     * Allocates temporary scratch storage in the active arena and frees it before returning
+     * (not `#hotcode`-safe).
+     *
+     * @param values input f64 slice (left unmodified)
+     * @return median absolute deviation, or 0.0d when empty
+     */
+    f64 mad(f64[] values) {
+        if (values.len < 1) {
+            return 0.0d;
+        }
+        f64 med = Stats.median(values);
+        f64[] devs = f64[values.len];
+        for (bytes i = 0; i < values.len && i < devs.len; i++) {
+            devs[i] = StrictMath.abs(values[i] - med);
+        }
+        Stats.sortF64InPlace(devs);
+        f64 res = Stats.percentileSorted(devs, 50.0d);
+        deconstruct(devs);
+        return res;
+    }
+}
