@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Utility library for variadic short-circuit boolean logic.
+ *
+ * Direct calls to `Bool.or(...)`, `Bool.and(...)`, `Bool.none(...)`, and
+ * `Bool.xor(a, b)` are lowered by the compiler into zero-allocation
+ * short-circuit branches so later arguments are never evaluated once the
+ * outcome is decided.
+ *
+ * Memory & `#hotcode`: every method in `Bool` is pure, never allocates, and
+ * is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * if (Bool.or(isReady, isCached, fallbackAvailable())) {
+ *     runFastPath();
+ * }
+ * if (Bool.and(ptr != null, len > 0, isValid(ptr))) {
+ *     consume(ptr);
+ * }
+ * ```
+ */
+class Bool {
+    /**
+     * Returns true if any argument is true, short-circuiting on the first true
+     * value. Returns false when called with zero arguments.
+     *
+     * @param args variadic boolean conditions
+     * @return true when at least one condition is true
+     */
+    #hotcode
+    bool or(bool... args) {
+        for (bytes i = 0; i < args.len; i++) {
+            if (args[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if every argument is true, short-circuiting on the first
+     * false value. Returns true when called with zero arguments.
+     *
+     * @param args variadic boolean conditions
+     * @return true when all conditions are true
+     */
+    #hotcode
+    bool and(bool... args) {
+        for (bytes i = 0; i < args.len; i++) {
+            if (!args[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if no argument is true, short-circuiting on the first true
+     * value. Returns true when called with zero arguments.
+     *
+     * @param args variadic boolean conditions
+     * @return true when every condition is false
+     */
+    #hotcode
+    bool none(bool... args) {
+        for (bytes i = 0; i < args.len; i++) {
+            if (args[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when exactly one of a and b is true.
+     *
+     * @param a first boolean value
+     * @param b second boolean value
+     * @return logical exclusive-or of a and b
+     */
+    #hotcode
+    bool xor(bool a, bool b) {
+        return a != b;
+    }
+}
