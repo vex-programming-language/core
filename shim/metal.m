@@ -1,10 +1,12 @@
 #if defined(__APPLE__)
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurface.h>
 #endif
 
 #include "shim/metal.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -64,7 +66,7 @@ static MTLPixelFormat MetalShim_toMtlFormat(u32 fmt)
 
 bool metal_is_available(void)
 {
-#if defined(VEX_SOFTWARE_ONLY)
+#if defined(VEX_SOFTWARE_ONLY) || defined(VEX_FORCE_VULKAN)
     return false;
 #else
     @autoreleasepool {
@@ -80,7 +82,7 @@ bool metal_is_available(void)
 
 u64 metal_device_create(void)
 {
-#if defined(VEX_SOFTWARE_ONLY)
+#if defined(VEX_SOFTWARE_ONLY) || defined(VEX_FORCE_VULKAN)
     return 0u;
 #else
     @autoreleasepool {
@@ -455,18 +457,23 @@ bool metal_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1
             return false;
         }
         [enc setComputePipelineState:(*comp).pipeline];
+        u64 bufSizes[3] = { 0u, 0u, 0u };
         if (buf0 != 0u) {
             MetalShimBuffer *b0 = (MetalShimBuffer*) (uintptr_t) buf0;
             [enc setBuffer:(*b0).buffer offset:0u atIndex:0u];
+            bufSizes[0] = (u64) (*b0).sizeBytes;
         }
         if (buf1 != 0u) {
             MetalShimBuffer *b1 = (MetalShimBuffer*) (uintptr_t) buf1;
             [enc setBuffer:(*b1).buffer offset:0u atIndex:1u];
+            bufSizes[1] = (u64) (*b1).sizeBytes;
         }
         if (buf2 != 0u) {
             MetalShimBuffer *b2 = (MetalShimBuffer*) (uintptr_t) buf2;
             [enc setBuffer:(*b2).buffer offset:0u atIndex:2u];
+            bufSizes[2] = (u64) (*b2).sizeBytes;
         }
+        [enc setBytes:bufSizes length:sizeof(bufSizes) atIndex:30u];
         NSUInteger maxTg = [(*comp).pipeline maxTotalThreadsPerThreadgroup];
         if (maxTg == 0u) {
             maxTg = 1u;
@@ -592,4 +599,580 @@ fn vex_virtual_free(u64 device, u64 gpuBuf)
         return;
     }
     free((void*) (uintptr_t) gpuBuf);
+}
+
+/**
+ * Internal OS backing handle wrapping IOSurfaceRef (macOS) or aligned CPU fallback.
+ */
+typedef struct MetalShimIOSurface {
+#if defined(__APPLE__)
+    IOSurfaceRef surface;
+#endif
+    u8 *cpuFallback;
+    u32 width;
+    u32 height;
+    u32 strideBytes;
+    u32 bytesPerPixel;
+} MetalShimIOSurface;
+
+static u32 MetalShim_align16(u32 n)
+{
+    return (n + 15u) & ~15u;
+}
+
+u64 metal_iosurface_create(u32 width, u32 height, u32 bytesPerPixel)
+{
+    if (width == 0u || height == 0u || bytesPerPixel == 0u) {
+        return 0u;
+    }
+    u32 stride = MetalShim_align16(width * bytesPerPixel);
+    bytes allocSize = ((bytes) stride) * ((bytes) height);
+    MetalShimIOSurface *st = (MetalShimIOSurface*) calloc(1u, sizeof(MetalShimIOSurface));
+    if (st == NULL) {
+        return 0u;
+    }
+    (*st).width = width;
+    (*st).height = height;
+    (*st).strideBytes = stride;
+    (*st).bytesPerPixel = bytesPerPixel;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    @autoreleasepool {
+        NSDictionary *props = @{
+            (NSString*) kIOSurfaceWidth: @(width),
+            (NSString*) kIOSurfaceHeight: @(height),
+            (NSString*) kIOSurfaceBytesPerElement: @(bytesPerPixel),
+            (NSString*) kIOSurfaceBytesPerRow: @(stride),
+            (NSString*) kIOSurfaceAllocSize: @((unsigned long long) allocSize),
+            (NSString*) kIOSurfacePixelFormat: @(0x52474241u)
+        };
+        IOSurfaceRef surf = IOSurfaceCreate((__bridge CFDictionaryRef) props);
+        if (surf != NULL) {
+            (*st).surface = surf;
+            (*st).strideBytes = (u32) IOSurfaceGetBytesPerRow(surf);
+            return (u64) (uintptr_t) st;
+        }
+    }
+#endif
+    (*st).cpuFallback = (u8*) calloc(1u, allocSize);
+    if ((*st).cpuFallback == NULL) {
+        free(st);
+        return 0u;
+    }
+    return (u64) (uintptr_t) st;
+}
+
+u32 metal_iosurface_stride(u64 surfHandle)
+{
+    if (surfHandle == 0u) {
+        return 0u;
+    }
+    MetalShimIOSurface *st = (MetalShimIOSurface*) (uintptr_t) surfHandle;
+    return (*st).strideBytes;
+}
+
+bool metal_iosurface_upload_rgba(u64 surfHandle, VexSlice_u8 pixels, bytes rowStrideBytes)
+{
+    if (surfHandle == 0u || pixels.ptr == NULL || rowStrideBytes == 0u) {
+        return false;
+    }
+    MetalShimIOSurface *st = (MetalShimIOSurface*) (uintptr_t) surfHandle;
+    bytes rowBytes = ((bytes) (*st).width) * ((bytes) (*st).bytesPerPixel);
+    if (rowStrideBytes < rowBytes || pixels.len < rowStrideBytes * ((bytes) (*st).height)) {
+        return false;
+    }
+#if defined(__APPLE__)
+    if ((*st).surface != NULL) {
+        if (IOSurfaceLock((*st).surface, 0u, NULL) != kIOReturnSuccess) {
+            return false;
+        }
+        u8 *dst = (u8*) IOSurfaceGetBaseAddress((*st).surface);
+        if (dst == NULL) {
+            IOSurfaceUnlock((*st).surface, 0u, NULL);
+            return false;
+        }
+        for (u32 y = 0u; y < (*st).height; y++) {
+            memcpy(dst + (((bytes) y) * ((bytes) (*st).strideBytes)),
+                   pixels.ptr + (((bytes) y) * rowStrideBytes),
+                   rowBytes);
+        }
+        IOSurfaceUnlock((*st).surface, 0u, NULL);
+        return true;
+    }
+#endif
+    if ((*st).cpuFallback == NULL) {
+        return false;
+    }
+    for (u32 y = 0u; y < (*st).height; y++) {
+        memcpy((*st).cpuFallback + (((bytes) y) * ((bytes) (*st).strideBytes)),
+               pixels.ptr + (((bytes) y) * rowStrideBytes),
+               rowBytes);
+    }
+    return true;
+}
+
+bool metal_iosurface_read_rgba(u64 surfHandle, VexSlice_u8 outPixels, bytes rowStrideBytes)
+{
+    if (surfHandle == 0u || outPixels.ptr == NULL || rowStrideBytes == 0u) {
+        return false;
+    }
+    MetalShimIOSurface *st = (MetalShimIOSurface*) (uintptr_t) surfHandle;
+    bytes rowBytes = ((bytes) (*st).width) * ((bytes) (*st).bytesPerPixel);
+    if (rowStrideBytes < rowBytes || outPixels.len < rowStrideBytes * ((bytes) (*st).height)) {
+        return false;
+    }
+#if defined(__APPLE__)
+    if ((*st).surface != NULL) {
+        if (IOSurfaceLock((*st).surface, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) {
+            return false;
+        }
+        const u8 *src = (const u8*) IOSurfaceGetBaseAddress((*st).surface);
+        if (src == NULL) {
+            IOSurfaceUnlock((*st).surface, kIOSurfaceLockReadOnly, NULL);
+            return false;
+        }
+        for (u32 y = 0u; y < (*st).height; y++) {
+            memcpy(outPixels.ptr + (((bytes) y) * rowStrideBytes),
+                   src + (((bytes) y) * ((bytes) (*st).strideBytes)),
+                   rowBytes);
+        }
+        IOSurfaceUnlock((*st).surface, kIOSurfaceLockReadOnly, NULL);
+        return true;
+    }
+#endif
+    if ((*st).cpuFallback == NULL) {
+        return false;
+    }
+    for (u32 y = 0u; y < (*st).height; y++) {
+        memcpy(outPixels.ptr + (((bytes) y) * rowStrideBytes),
+               (*st).cpuFallback + (((bytes) y) * ((bytes) (*st).strideBytes)),
+               rowBytes);
+    }
+    return true;
+}
+
+fn metal_iosurface_free(u64 surfHandle)
+{
+    if (surfHandle == 0u) {
+        return;
+    }
+    MetalShimIOSurface *st = (MetalShimIOSurface*) (uintptr_t) surfHandle;
+#if defined(__APPLE__)
+    if ((*st).surface != NULL) {
+        CFRelease((*st).surface);
+        (*st).surface = NULL;
+    }
+#endif
+    if ((*st).cpuFallback != NULL) {
+        free((*st).cpuFallback);
+        (*st).cpuFallback = NULL;
+    }
+    free(st);
+}
+
+#define VEX_BINDLESS_MAX_SLOTS 4096u
+#define VEX_BINDLESS_RETIRE_FRAMES 3u
+#define VEX_BINDLESS_RETIRE_CAP 256u
+
+/**
+ * Runtime-owned bindless texture table with dummy white slot 0, free-list,
+ * and 3-frame deferred GPU retirement ring.
+ */
+typedef struct MetalBindlessTable {
+    bool initialized;
+    u64 device;
+    u64 tableBufHandle;
+    u64 resourceIds[VEX_BINDLESS_MAX_SLOTS];
+    bool occupied[VEX_BINDLESS_MAX_SLOTS];
+    u32 freeStack[VEX_BINDLESS_MAX_SLOTS];
+    u32 freeTop;
+    u32 nextFresh;
+    u32 activeCount;
+    u64 genCounter;
+    u64 frameIndex;
+#if defined(__APPLE__)
+    id<MTLTexture> textures[VEX_BINDLESS_MAX_SLOTS];
+    id<MTLTexture> dummyTex;
+    id<MTLTexture> retireRing[VEX_BINDLESS_RETIRE_FRAMES][VEX_BINDLESS_RETIRE_CAP];
+    u32 retireCounts[VEX_BINDLESS_RETIRE_FRAMES];
+#endif
+} MetalBindlessTable;
+
+static MetalBindlessTable g_vex_bindless;
+static atomic_flag g_vex_bindless_lock = ATOMIC_FLAG_INIT;
+
+static fn MetalBindless_lock(void)
+{
+    while (atomic_flag_test_and_set_explicit(&g_vex_bindless_lock, memory_order_acquire)) {
+    }
+}
+
+static fn MetalBindless_unlock(void)
+{
+    atomic_flag_clear_explicit(&g_vex_bindless_lock, memory_order_release);
+}
+
+static fn MetalBindless_writeSlotId(u32 slot, u64 resId)
+{
+    g_vex_bindless.resourceIds[slot] = resId;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    if (g_vex_bindless.tableBufHandle != 0u) {
+        MetalShimBuffer *tb = (MetalShimBuffer*) (uintptr_t) g_vex_bindless.tableBufHandle;
+        u64 *gpuIds = (u64*) [(*tb).buffer contents];
+        if (gpuIds != NULL) {
+            gpuIds[slot] = resId;
+        }
+    }
+#endif
+}
+
+static fn MetalBindless_ensureInit(void)
+{
+    if (g_vex_bindless.initialized) {
+        return;
+    }
+    memset(&g_vex_bindless, 0, sizeof(g_vex_bindless));
+    g_vex_bindless.initialized = true;
+    g_vex_bindless.nextFresh = 1u;
+    g_vex_bindless.genCounter = 1u;
+    g_vex_bindless.occupied[0] = true;
+    u64 dummyId = 0x5645580000000001ULL;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    u64 dev = vex_virtual_default_device();
+    g_vex_bindless.device = dev;
+    if (dev != 0u) {
+        g_vex_bindless.tableBufHandle = metal_buffer_alloc(dev, (bytes) VEX_BINDLESS_MAX_SLOTS * sizeof(u64));
+        @autoreleasepool {
+            MetalShimDevice *d = (MetalShimDevice*) (uintptr_t) dev;
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                            width:1u
+                                                                                           height:1u
+                                                                                        mipmapped:NO];
+            [desc setStorageMode:MTLStorageModeShared];
+            [desc setUsage:MTLTextureUsageShaderRead];
+            id<MTLTexture> whiteTex = [(*d).device newTextureWithDescriptor:desc];
+            if (whiteTex != nil) {
+                u8 whitePx[4] = { 255u, 255u, 255u, 255u };
+                MTLRegion r = MTLRegionMake2D(0u, 0u, 1u, 1u);
+                [whiteTex replaceRegion:r mipmapLevel:0u withBytes:whitePx bytesPerRow:4u];
+                g_vex_bindless.dummyTex = whiteTex;
+                g_vex_bindless.textures[0] = whiteTex;
+                dummyId = [whiteTex gpuResourceID]._impl;
+            }
+        }
+    }
+#endif
+    for (u32 i = 0u; i < VEX_BINDLESS_MAX_SLOTS; i++) {
+        MetalBindless_writeSlotId(i, dummyId);
+    }
+}
+
+static u32 MetalBindless_allocSlot(void)
+{
+    if (g_vex_bindless.freeTop > 0u) {
+        g_vex_bindless.freeTop = g_vex_bindless.freeTop - 1u;
+        u32 slot = g_vex_bindless.freeStack[g_vex_bindless.freeTop];
+        g_vex_bindless.occupied[slot] = true;
+        g_vex_bindless.activeCount = g_vex_bindless.activeCount + 1u;
+        return slot;
+    }
+    if (g_vex_bindless.nextFresh >= VEX_BINDLESS_MAX_SLOTS) {
+        return 0u;
+    }
+    u32 slot = g_vex_bindless.nextFresh;
+    g_vex_bindless.nextFresh = g_vex_bindless.nextFresh + 1u;
+    g_vex_bindless.occupied[slot] = true;
+    g_vex_bindless.activeCount = g_vex_bindless.activeCount + 1u;
+    return slot;
+}
+
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+static fn MetalBindless_retireTexture(id<MTLTexture> tex)
+{
+    if (tex == nil || tex == g_vex_bindless.dummyTex) {
+        return;
+    }
+    u32 bucket = (u32) (g_vex_bindless.frameIndex % VEX_BINDLESS_RETIRE_FRAMES);
+    u32 cnt = g_vex_bindless.retireCounts[bucket];
+    if (cnt < VEX_BINDLESS_RETIRE_CAP) {
+        g_vex_bindless.retireRing[bucket][cnt] = tex;
+        g_vex_bindless.retireCounts[bucket] = cnt + 1u;
+    } else {
+        [tex release];
+    }
+}
+
+static id<MTLTexture> MetalBindless_createRgbaTexture(VexSlice_u8 pixels, u32 width, u32 height,
+                                                      bytes rowStrideBytes, u32 pixelFormat)
+{
+    if (g_vex_bindless.device == 0u || pixels.ptr == NULL || width == 0u || height == 0u || rowStrideBytes == 0u) {
+        return nil;
+    }
+    if (pixels.len < rowStrideBytes * ((bytes) height)) {
+        return nil;
+    }
+    @autoreleasepool {
+        MetalShimDevice *d = (MetalShimDevice*) (uintptr_t) g_vex_bindless.device;
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MetalShim_toMtlFormat(pixelFormat)
+                                                                                        width:(NSUInteger) width
+                                                                                       height:(NSUInteger) height
+                                                                                    mipmapped:NO];
+        if (desc == nil) {
+            return nil;
+        }
+        [desc setStorageMode:MTLStorageModeShared];
+        [desc setUsage:MTLTextureUsageShaderRead];
+        id<MTLTexture> tex = [(*d).device newTextureWithDescriptor:desc];
+        if (tex == nil) {
+            return nil;
+        }
+        MTLRegion region = MTLRegionMake2D(0u, 0u, (NSUInteger) width, (NSUInteger) height);
+        [tex replaceRegion:region mipmapLevel:0u withBytes:pixels.ptr bytesPerRow:(NSUInteger) rowStrideBytes];
+        return tex;
+    }
+}
+
+static id<MTLTexture> MetalBindless_createIOSurfaceTexture(u64 surfHandle, u32 width, u32 height, u32 pixelFormat)
+{
+    if (g_vex_bindless.device == 0u || surfHandle == 0u || width == 0u || height == 0u) {
+        return nil;
+    }
+    MetalShimIOSurface *st = (MetalShimIOSurface*) (uintptr_t) surfHandle;
+    if ((*st).surface == NULL) {
+        return nil;
+    }
+    @autoreleasepool {
+        MetalShimDevice *d = (MetalShimDevice*) (uintptr_t) g_vex_bindless.device;
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MetalShim_toMtlFormat(pixelFormat)
+                                                                                        width:(NSUInteger) width
+                                                                                       height:(NSUInteger) height
+                                                                                    mipmapped:NO];
+        if (desc == nil) {
+            return nil;
+        }
+        [desc setStorageMode:MTLStorageModeShared];
+        [desc setUsage:MTLTextureUsageShaderRead];
+        return [(*d).device newTextureWithDescriptor:desc iosurface:(*st).surface plane:0u];
+    }
+}
+#endif
+
+u32 metal_bindless_register_rgba(VexSlice_u8 pixels, u32 width, u32 height,
+                                 bytes rowStrideBytes, u32 pixelFormat)
+{
+    if (pixels.ptr == NULL || width == 0u || height == 0u || rowStrideBytes == 0u) {
+        return 0u;
+    }
+    if (pixels.len < rowStrideBytes * ((bytes) height)) {
+        return 0u;
+    }
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    u32 slot = MetalBindless_allocSlot();
+    if (slot == 0u) {
+        MetalBindless_unlock();
+        return 0u;
+    }
+    g_vex_bindless.genCounter = g_vex_bindless.genCounter + 1u;
+    u64 resId = 0x5645580000000000ULL | ((g_vex_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    if (g_vex_bindless.device != 0u) {
+        id<MTLTexture> tex = MetalBindless_createRgbaTexture(pixels, width, height, rowStrideBytes, pixelFormat);
+        if (tex == nil) {
+            g_vex_bindless.occupied[slot] = false;
+            g_vex_bindless.activeCount = g_vex_bindless.activeCount - 1u;
+            g_vex_bindless.freeStack[g_vex_bindless.freeTop] = slot;
+            g_vex_bindless.freeTop = g_vex_bindless.freeTop + 1u;
+            MetalBindless_unlock();
+            return 0u;
+        }
+        g_vex_bindless.textures[slot] = tex;
+        resId = [tex gpuResourceID]._impl;
+    }
+#else
+    (void) pixelFormat;
+#endif
+    MetalBindless_writeSlotId(slot, resId);
+    MetalBindless_unlock();
+    return slot;
+}
+
+u32 metal_bindless_register_iosurface(u64 surfHandle, u32 width, u32 height, u32 pixelFormat)
+{
+    if (surfHandle == 0u || width == 0u || height == 0u) {
+        return 0u;
+    }
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    u32 slot = MetalBindless_allocSlot();
+    if (slot == 0u) {
+        MetalBindless_unlock();
+        return 0u;
+    }
+    g_vex_bindless.genCounter = g_vex_bindless.genCounter + 1u;
+    u64 resId = 0x5645580000000000ULL | ((g_vex_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    if (g_vex_bindless.device != 0u) {
+        id<MTLTexture> tex = MetalBindless_createIOSurfaceTexture(surfHandle, width, height, pixelFormat);
+        if (tex != nil) {
+            g_vex_bindless.textures[slot] = tex;
+            resId = [tex gpuResourceID]._impl;
+        }
+    }
+#else
+    (void) pixelFormat;
+#endif
+    MetalBindless_writeSlotId(slot, resId);
+    MetalBindless_unlock();
+    return slot;
+}
+
+bool metal_bindless_replace_rgba(u32 slot, VexSlice_u8 pixels, u32 width, u32 height,
+                                 bytes rowStrideBytes, u32 pixelFormat)
+{
+    if (slot == 0u || slot >= VEX_BINDLESS_MAX_SLOTS || pixels.ptr == NULL || width == 0u || height == 0u || rowStrideBytes == 0u) {
+        return false;
+    }
+    if (pixels.len < rowStrideBytes * ((bytes) height)) {
+        return false;
+    }
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    if (!g_vex_bindless.occupied[slot]) {
+        MetalBindless_unlock();
+        return false;
+    }
+    g_vex_bindless.genCounter = g_vex_bindless.genCounter + 1u;
+    u64 resId = 0x5645580000000000ULL | ((g_vex_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    if (g_vex_bindless.device != 0u) {
+        id<MTLTexture> newTex = MetalBindless_createRgbaTexture(pixels, width, height, rowStrideBytes, pixelFormat);
+        if (newTex == nil) {
+            MetalBindless_unlock();
+            return false;
+        }
+        id<MTLTexture> oldTex = g_vex_bindless.textures[slot];
+        g_vex_bindless.textures[slot] = newTex;
+        resId = [newTex gpuResourceID]._impl;
+        MetalBindless_writeSlotId(slot, resId);
+        MetalBindless_retireTexture(oldTex);
+        MetalBindless_unlock();
+        return true;
+    }
+#else
+    (void) pixelFormat;
+#endif
+    MetalBindless_writeSlotId(slot, resId);
+    MetalBindless_unlock();
+    return true;
+}
+
+bool metal_bindless_replace_iosurface(u32 slot, u64 surfHandle, u32 width, u32 height,
+                                      u32 pixelFormat)
+{
+    if (slot == 0u || slot >= VEX_BINDLESS_MAX_SLOTS || surfHandle == 0u || width == 0u || height == 0u) {
+        return false;
+    }
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    if (!g_vex_bindless.occupied[slot]) {
+        MetalBindless_unlock();
+        return false;
+    }
+    g_vex_bindless.genCounter = g_vex_bindless.genCounter + 1u;
+    u64 resId = 0x5645580000000000ULL | ((g_vex_bindless.genCounter & 0xFFFFULL) << 32) | (u64) slot;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    if (g_vex_bindless.device != 0u) {
+        id<MTLTexture> newTex = MetalBindless_createIOSurfaceTexture(surfHandle, width, height, pixelFormat);
+        if (newTex != nil) {
+            id<MTLTexture> oldTex = g_vex_bindless.textures[slot];
+            g_vex_bindless.textures[slot] = newTex;
+            resId = [newTex gpuResourceID]._impl;
+            MetalBindless_writeSlotId(slot, resId);
+            MetalBindless_retireTexture(oldTex);
+            MetalBindless_unlock();
+            return true;
+        }
+    }
+#else
+    (void) pixelFormat;
+#endif
+    MetalBindless_writeSlotId(slot, resId);
+    MetalBindless_unlock();
+    return true;
+}
+
+fn metal_bindless_unregister(u32 slot)
+{
+    if (slot == 0u || slot >= VEX_BINDLESS_MAX_SLOTS) {
+        return;
+    }
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    if (!g_vex_bindless.occupied[slot]) {
+        MetalBindless_unlock();
+        return;
+    }
+    MetalBindless_writeSlotId(slot, g_vex_bindless.resourceIds[0]);
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    id<MTLTexture> oldTex = g_vex_bindless.textures[slot];
+    g_vex_bindless.textures[slot] = nil;
+    MetalBindless_retireTexture(oldTex);
+#endif
+    g_vex_bindless.occupied[slot] = false;
+    if (g_vex_bindless.activeCount > 0u) {
+        g_vex_bindless.activeCount = g_vex_bindless.activeCount - 1u;
+    }
+    g_vex_bindless.freeStack[g_vex_bindless.freeTop] = slot;
+    g_vex_bindless.freeTop = g_vex_bindless.freeTop + 1u;
+    MetalBindless_unlock();
+}
+
+fn metal_bindless_advance_frame(void)
+{
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    g_vex_bindless.frameIndex = g_vex_bindless.frameIndex + 1u;
+#if defined(__APPLE__) && !defined(VEX_SOFTWARE_ONLY)
+    u32 bucket = (u32) (g_vex_bindless.frameIndex % VEX_BINDLESS_RETIRE_FRAMES);
+    u32 cnt = g_vex_bindless.retireCounts[bucket];
+    if (cnt > 0u) {
+        @autoreleasepool {
+            for (u32 i = 0u; i < cnt; i++) {
+                if (g_vex_bindless.retireRing[bucket][i] != nil) {
+                    [g_vex_bindless.retireRing[bucket][i] release];
+                    g_vex_bindless.retireRing[bucket][i] = nil;
+                }
+            }
+        }
+        g_vex_bindless.retireCounts[bucket] = 0u;
+    }
+#endif
+    MetalBindless_unlock();
+}
+
+u64 metal_bindless_slot_resource_id(u32 slot)
+{
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    u64 id = (slot < VEX_BINDLESS_MAX_SLOTS) ? g_vex_bindless.resourceIds[slot] : g_vex_bindless.resourceIds[0];
+    MetalBindless_unlock();
+    return id;
+}
+
+u64 metal_bindless_table_buffer(void)
+{
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    u64 buf = g_vex_bindless.tableBufHandle;
+    MetalBindless_unlock();
+    return buf;
+}
+
+u32 metal_bindless_slot_count(void)
+{
+    MetalBindless_lock();
+    MetalBindless_ensureInit();
+    u32 cnt = g_vex_bindless.activeCount;
+    MetalBindless_unlock();
+    return cnt;
 }
