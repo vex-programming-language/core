@@ -70,7 +70,7 @@ class String {
         for (bytes i = 0; i < parts.len; i++) {
             string p = parts[i];
             if (p != null) {
-                for (bytes j = 0; j < p.len; j++) {
+                for (bytes j = 0; j < p.len && pos < out.len; j++) {
                     out[pos] = p[j];
                     pos = pos + 1;
                 }
@@ -108,14 +108,14 @@ class String {
         bytes pos = 0;
         for (bytes i = 0; i < parts.len; i++) {
             if (i > 0 && sep != null) {
-                for (bytes s = 0; s < sepLen; s++) {
+                for (bytes s = 0; s < sep.len && pos < out.len; s++) {
                     out[pos] = sep[s];
                     pos = pos + 1;
                 }
             }
             string p = parts[i];
             if (p != null) {
-                for (bytes j = 0; j < p.len; j++) {
+                for (bytes j = 0; j < p.len && pos < out.len; j++) {
                     out[pos] = p[j];
                     pos = pos + 1;
                 }
@@ -147,11 +147,12 @@ class String {
         bytes start = 0;
         for (bytes i = 0; i <= n; i++) {
             if (i == n || text[i] == delim) {
-                bytes segLen = i - start;
-                if (segLen == 0) {
-                    out[segIdx] = "";
-                } else {
-                    out[segIdx] = text[start, i];
+                if (segIdx < out.len) {
+                    if (start >= i) {
+                        out[segIdx] = "";
+                    } else {
+                        out[segIdx] = text[start, i];
+                    }
                 }
                 segIdx = segIdx + 1;
                 start = i + 1;
@@ -187,13 +188,15 @@ class String {
         for (bytes i = 0; i <= n; i++) {
             if (i == n || text[i] == '\n') {
                 bytes end = i;
-                if (end > start && text[end - 1] == '\r') {
+                if (end > start && end <= text.len && text[end - 1] == '\r') {
                     end = end - 1;
                 }
-                if (end <= start) {
-                    out[lineIdx] = "";
-                } else {
-                    out[lineIdx] = text[start, end];
+                if (lineIdx < out.len) {
+                    if (end <= start || end > text.len) {
+                        out[lineIdx] = "";
+                    } else {
+                        out[lineIdx] = text[start, end];
+                    }
                 }
                 lineIdx = lineIdx + 1;
                 start = i + 1;
@@ -254,6 +257,60 @@ class String {
     }
 
     /**
+     * Returns true if text equals any of the candidate strings, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param text       source string to test
+     * @param candidates variadic candidate strings
+     * @return true when text matches at least one candidate
+     */
+    #hotcode
+    bool are(string text, string... candidates) {
+        for (bytes i = 0; i < candidates.len; i++) {
+            if (equals(text, candidates[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if text matches none of the candidate strings, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param text       source string to test
+     * @param candidates variadic candidate strings
+     * @return true when text does not match any candidate
+     */
+    #hotcode
+    bool none(string text, string... candidates) {
+        for (bytes i = 0; i < candidates.len; i++) {
+            if (equals(text, candidates[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true if text equals any of the candidate strings ignoring ASCII
+     * letter case, short-circuiting on the first match with zero allocations.
+     *
+     * @param text       source string to test
+     * @param candidates variadic candidate strings
+     * @return true when text matches at least one candidate ignoring ASCII case
+     */
+    #hotcode
+    bool areIgnoreCase(string text, string... candidates) {
+        for (bytes i = 0; i < candidates.len; i++) {
+            if (equalsIgnoreCase(text, candidates[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns true if text begins with prefix.
      *
      * @param text   source string
@@ -285,7 +342,7 @@ class String {
         }
         bytes off = text.len - suffix.len;
         for (bytes i = 0; i < suffix.len; i++) {
-            if (text[off + i] != suffix[i]) {
+            if (off + i >= text.len || text[off + i] != suffix[i]) {
                 return false;
             }
         }
@@ -310,7 +367,7 @@ class String {
         for (bytes i = 0; i <= limit; i++) {
             bool match = true;
             for (bytes j = 0; j < needle.len; j++) {
-                if (text[i + j] != needle[j]) {
+                if (i + j >= text.len || text[i + j] != needle[j]) {
                     match = false;
                     break;
                 }
@@ -416,7 +473,7 @@ class String {
         utf8[] out = utf8[total];
         bytes pos = 0;
         for (bytes c = 0; c < count; c++) {
-            for (bytes i = 0; i < text.len; i++) {
+            for (bytes i = 0; i < text.len && pos < out.len; i++) {
                 out[pos] = text[i];
                 pos = pos + 1;
             }
@@ -434,6 +491,12 @@ class String {
      */
     string sub(string text, bytes start, bytes end) {
         if (text == null || start >= end) {
+            return "";
+        }
+        if (end > text.len) {
+            end = text.len;
+        }
+        if (start >= end) {
             return "";
         }
         return text[start, end];
