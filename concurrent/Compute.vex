@@ -70,13 +70,13 @@ class Compute {
      * with `deconstruct(...)`.
      */
     construct() {
-        self.tag = (u64) 0;
+        self.tag = 0;
         self.runFn = null;
-        self.ctx = (any) 0;
+        self.ctx = 0;
         self.onDone = null;
         self.pool = VexThread[COMPUTE_POOL_MAX];
         self.poolCount = 0;
-        self.rr = (atomic) ((bytes) 0);
+        self.rr = (atomic) 0;
         self.closed = false;
     }
 
