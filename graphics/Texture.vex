@@ -1,0 +1,311 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.graphics
+
+#import core.graphics.GraphicsBackend
+#import core.graphics.PixelFormat
+
+/**
+ * Statically typed bindless texture table and OS/GPU backing interface.
+ *
+ * `Texture` exposes the runtime-owned bindless GPU texture table without requiring
+ * user code to instantiate or thread a registry object. It routes automatically to
+ * Metal (IOSurface + MTLTexture) when Metal is active, or to Vulkan (host-coherent
+ * VkBuffer + Vulkan bindless table) when built with `--vulkan` or on non-Apple hosts.
+ *
+ * Slot `0` is permanently reserved for a 1x1 opaque white dummy texture. Arbitrary
+ * non-power-of-two (NPOT) dimensions and orientations are supported natively via
+ * explicit row strides. Replaced and unregistered GPU textures are retired through
+ * a 3-frame deferred ring; call `Texture.advanceFrame()` once per frame.
+ *
+ * Example:
+ * ```vex
+ * u32 slot = Texture.registerRgba(pixels, 37, 83, (bytes) 148, PixelFormat.RGBA8_UNORM);
+ * u64 rid = Texture.resourceId(slot);
+ * Texture.unregister(slot);
+ * Texture.advanceFrame();
+ * ```
+ *
+ * @see core.graphics.GraphicsBackend
+ * @see core.graphics.PixelFormat
+ * @see core.graphics.GpuImage
+ */
+class Texture {
+    extern "shim/metal.h" {
+        bool metal_is_available();
+        u64 metal_iosurface_create(u32 width, u32 height, u32 bytesPerPixel);
+        u32 metal_iosurface_stride(u64 surfHandle);
+        bool metal_iosurface_upload_rgba(u64 surfHandle, u8[] pixels, bytes rowStrideBytes);
+        bool metal_iosurface_read_rgba(u64 surfHandle, u8[] outPixels, bytes rowStrideBytes);
+        fn metal_iosurface_free(u64 surfHandle);
+        u32 metal_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        u32 metal_bindless_register_iosurface(u64 surfHandle, u32 width, u32 height, u32 pixelFormat);
+        bool metal_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        bool metal_bindless_replace_iosurface(u32 slot, u64 surfHandle, u32 width, u32 height, u32 pixelFormat);
+        fn metal_bindless_unregister(u32 slot);
+        fn metal_bindless_advance_frame();
+        u64 metal_bindless_slot_resource_id(u32 slot);
+        u64 metal_bindless_table_buffer();
+        u32 metal_bindless_slot_count();
+    }
+
+    extern "shim/vulkan.h" {
+        bool vulkan_is_available();
+        u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
+        u32 vulkan_backing_stride(u64 backingHandle);
+        bool vulkan_backing_upload_rgba(u64 backingHandle, u8[] pixels, bytes rowStrideBytes);
+        bool vulkan_backing_read_rgba(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes);
+        fn vulkan_backing_free(u64 backingHandle);
+        u32 vulkan_bindless_register_rgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        bool vulkan_bindless_replace_rgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, u32 pixelFormat);
+        bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+        fn vulkan_bindless_unregister(u32 slot);
+        fn vulkan_bindless_advance_frame();
+        u64 vulkan_bindless_slot_resource_id(u32 slot);
+        u64 vulkan_bindless_table_buffer();
+        u32 vulkan_bindless_slot_count();
+    }
+
+    /**
+     * Dummy white fallback slot index (always 0).
+     */
+    #final u32 DUMMY_SLOT = (u32) 0;
+
+    /**
+     * Returns the active GPU backend selected for the runtime bindless table.
+     *
+     * @return `GraphicsBackend.METAL`, `GraphicsBackend.VULKAN`, or `GraphicsBackend.NONE`
+     */
+    enum activeBackend() {
+        if (metal_is_available()) {
+            return GraphicsBackend.METAL;
+        }
+        if (vulkan_is_available()) {
+            return GraphicsBackend.VULKAN;
+        }
+        return GraphicsBackend.NONE;
+    }
+
+    /**
+     * Allocates an OS/GPU backing surface (IOSurface on Metal, host-coherent VkBuffer
+     * on Vulkan, or 16-byte-aligned CPU fallback) for arbitrary width and height.
+     *
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param bytesPerPixel bytes per pixel (e.g. 4 for RGBA8)
+     * @return opaque non-zero backing handle, or 0 on failure
+     */
+    u64 createBacking(u32 width, u32 height, u32 bytesPerPixel) {
+        if (metal_is_available()) {
+            return metal_iosurface_create(width, height, bytesPerPixel);
+        }
+        return vulkan_backing_create(width, height, bytesPerPixel);
+    }
+
+    /**
+     * Returns the aligned row stride in bytes for a backing handle.
+     *
+     * @param backingHandle handle returned by `createBacking`
+     * @return aligned row stride in bytes, or 0 if invalid
+     */
+    u32 backingStride(u64 backingHandle) {
+        if (metal_is_available()) {
+            return metal_iosurface_stride(backingHandle);
+        }
+        return vulkan_backing_stride(backingHandle);
+    }
+
+    /**
+     * Uploads CPU pixel rows into a backing handle.
+     *
+     * @param backingHandle  target backing handle
+     * @param pixels         source CPU pixel slice
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @return true on success
+     */
+    bool uploadBacking(u64 backingHandle, u8[] pixels, bytes rowStrideBytes) {
+        if (metal_is_available()) {
+            return metal_iosurface_upload_rgba(backingHandle, pixels, rowStrideBytes);
+        }
+        return vulkan_backing_upload_rgba(backingHandle, pixels, rowStrideBytes);
+    }
+
+    /**
+     * Reads pixel rows out of a backing handle into a CPU pixel slice.
+     *
+     * @param backingHandle  source backing handle
+     * @param outPixels      destination CPU pixel slice
+     * @param rowStrideBytes bytes per row in `outPixels`
+     * @return true on success
+     */
+    bool readBacking(u64 backingHandle, u8[] outPixels, bytes rowStrideBytes) {
+        if (metal_is_available()) {
+            return metal_iosurface_read_rgba(backingHandle, outPixels, rowStrideBytes);
+        }
+        return vulkan_backing_read_rgba(backingHandle, outPixels, rowStrideBytes);
+    }
+
+    /**
+     * Releases a backing handle idempotently.
+     *
+     * @param backingHandle handle returned by `createBacking`
+     */
+    fn freeBacking(u64 backingHandle) {
+        if (metal_is_available()) {
+            metal_iosurface_free(backingHandle);
+            return;
+        }
+        vulkan_backing_free(backingHandle);
+    }
+
+    /**
+     * Registers an arbitrary-dimension CPU pixel buffer into the runtime bindless table.
+     *
+     * @param pixels         source CPU pixel slice
+     * @param width          image width in pixels (> 0)
+     * @param height         image height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerRgba(u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, enum format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (metal_is_available()) {
+            return metal_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+        }
+        return vulkan_bindless_register_rgba(pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy registers a backing handle into the runtime bindless table.
+     *
+     * @param backingHandle backing handle returned by `createBacking`
+     * @param width         image width in pixels (> 0)
+     * @param height        image height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return non-zero bindless slot index, or 0 on failure
+     */
+    u32 registerBacking(u64 backingHandle, u32 width, u32 height, enum format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (metal_is_available()) {
+            return metal_bindless_register_iosurface(backingHandle, width, height, ord);
+        }
+        return vulkan_bindless_register_backing(backingHandle, width, height, ord);
+    }
+
+    /**
+     * Replaces an existing bindless slot with a new CPU pixel buffer (any size/orientation).
+     *
+     * @param slot           existing bindless slot (> 0)
+     * @param pixels         new CPU pixel slice
+     * @param width          new width in pixels (> 0)
+     * @param height         new height in pixels (> 0)
+     * @param rowStrideBytes bytes per row in `pixels`
+     * @param format         pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceRgba(u32 slot, u8[] pixels, u32 width, u32 height, bytes rowStrideBytes, enum format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (metal_is_available()) {
+            return metal_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+        }
+        return vulkan_bindless_replace_rgba(slot, pixels, width, height, rowStrideBytes, ord);
+    }
+
+    /**
+     * Zero-copy replaces an existing bindless slot with a new backing handle.
+     *
+     * @param slot          existing bindless slot (> 0)
+     * @param backingHandle new backing handle
+     * @param width         new width in pixels (> 0)
+     * @param height        new height in pixels (> 0)
+     * @param format        pixel storage layout (`PixelFormat`)
+     * @return true on success
+     */
+    bool replaceBacking(u32 slot, u64 backingHandle, u32 width, u32 height, enum format) {
+        u32 ord = PixelFormat.ordinal(format);
+        if (metal_is_available()) {
+            return metal_bindless_replace_iosurface(slot, backingHandle, width, height, ord);
+        }
+        return vulkan_bindless_replace_backing(slot, backingHandle, width, height, ord);
+    }
+
+    /**
+     * Unregisters a bindless slot, pointing it back to the dummy white texture at slot 0
+     * and deferring GPU resource release for 3 frames.
+     *
+     * @param slot bindless slot index to release
+     */
+    fn unregister(u32 slot) {
+        if (metal_is_available()) {
+            metal_bindless_unregister(slot);
+            return;
+        }
+        vulkan_bindless_unregister(slot);
+    }
+
+    /**
+     * Advances the 3-frame deferred retirement ring by one frame.
+     */
+    fn advanceFrame() {
+        if (metal_is_available()) {
+            metal_bindless_advance_frame();
+            return;
+        }
+        vulkan_bindless_advance_frame();
+    }
+
+    /**
+     * Returns the 64-bit GPU resource ID stored at a bindless slot.
+     *
+     * @param slot bindless slot index
+     * @return 64-bit GPU resource ID (dummy white ID when `slot == 0`)
+     */
+    u64 resourceId(u32 slot) {
+        if (metal_is_available()) {
+            return metal_bindless_slot_resource_id(slot);
+        }
+        return vulkan_bindless_slot_resource_id(slot);
+    }
+
+    /**
+     * Returns the opaque GPU buffer handle backing the bindless resource ID table.
+     *
+     * @return opaque GPU buffer handle, or 0 in software-only mode
+     */
+    u64 tableBuffer() {
+        if (metal_is_available()) {
+            return metal_bindless_table_buffer();
+        }
+        return vulkan_bindless_table_buffer();
+    }
+
+    /**
+     * Returns the number of currently active (non-dummy) bindless texture slots.
+     *
+     * @return active slot count
+     */
+    u32 slotCount() {
+        if (metal_is_available()) {
+            return metal_bindless_slot_count();
+        }
+        return vulkan_bindless_slot_count();
+    }
+}
