@@ -182,4 +182,135 @@ fn vulkan_compute_pipeline_destroy(u64 pipeHandle);
  */
 bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads);
 
+/**
+ * Allocates a Vulkan host-coherent backing storage (or 16-byte-aligned CPU fallback)
+ * for arbitrary width and height in any orientation.
+ *
+ * @param width         image width in pixels (> 0)
+ * @param height        image height in pixels (> 0)
+ * @param bytesPerPixel bytes per pixel (e.g. 4 for RGBA8)
+ * @return opaque non-zero backing handle, or 0 on failure
+ */
+u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
+
+/**
+ * Returns the 16-byte-aligned row stride in bytes for a Vulkan backing handle.
+ *
+ * @param backingHandle handle returned by vulkan_backing_create
+ * @return aligned row stride in bytes, or 0 if invalid
+ */
+u32 vulkan_backing_stride(u64 backingHandle);
+
+/**
+ * Uploads CPU pixel rows into a Vulkan backing handle.
+ *
+ * @param backingHandle  target backing handle
+ * @param pixels         source pixel slice
+ * @param rowStrideBytes bytes per row in pixels
+ * @return true on success
+ */
+bool vulkan_backing_upload_rgba(u64 backingHandle, VexSlice_u8 pixels, bytes rowStrideBytes);
+
+/**
+ * Reads pixel rows out of a Vulkan backing handle into a CPU pixel slice.
+ *
+ * @param backingHandle  source backing handle
+ * @param outPixels      destination pixel slice
+ * @param rowStrideBytes bytes per row in outPixels
+ * @return true on success
+ */
+bool vulkan_backing_read_rgba(u64 backingHandle, VexSlice_u8 outPixels, bytes rowStrideBytes);
+
+/**
+ * Releases a Vulkan backing handle idempotently.
+ *
+ * @param backingHandle handle returned by vulkan_backing_create
+ */
+fn vulkan_backing_free(u64 backingHandle);
+
+/**
+ * Registers an arbitrary-dimension CPU pixel buffer into the Vulkan bindless texture table.
+ *
+ * @param pixels         source CPU pixel slice
+ * @param width          image width in pixels (> 0)
+ * @param height         image height in pixels (> 0)
+ * @param rowStrideBytes bytes per row in pixels
+ * @param pixelFormat    PixelFormat ordinal
+ * @return non-zero bindless slot index, or 0 on failure
+ */
+u32 vulkan_bindless_register_rgba(VexSlice_u8 pixels, u32 width, u32 height,
+                                  bytes rowStrideBytes, u32 pixelFormat);
+
+/**
+ * Registers a Vulkan backing handle into the runtime bindless texture table.
+ *
+ * @param backingHandle handle returned by vulkan_backing_create
+ * @param width         image width in pixels (> 0)
+ * @param height        image height in pixels (> 0)
+ * @param pixelFormat   PixelFormat ordinal
+ * @return non-zero bindless slot index, or 0 on failure
+ */
+u32 vulkan_bindless_register_backing(u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+
+/**
+ * Replaces an existing Vulkan bindless slot with a new CPU pixel buffer (any size/orientation).
+ *
+ * @param slot           existing bindless slot (> 0)
+ * @param pixels         new CPU pixel slice
+ * @param width          new width in pixels (> 0)
+ * @param height         new height in pixels (> 0)
+ * @param rowStrideBytes bytes per row in pixels
+ * @param pixelFormat    PixelFormat ordinal
+ * @return true on success
+ */
+bool vulkan_bindless_replace_rgba(u32 slot, VexSlice_u8 pixels, u32 width, u32 height,
+                                  bytes rowStrideBytes, u32 pixelFormat);
+
+/**
+ * Replaces an existing Vulkan bindless slot with a new Vulkan backing handle.
+ *
+ * @param slot          existing bindless slot (> 0)
+ * @param backingHandle new handle returned by vulkan_backing_create
+ * @param width         new width in pixels (> 0)
+ * @param height        new height in pixels (> 0)
+ * @param pixelFormat   PixelFormat ordinal
+ * @return true on success
+ */
+bool vulkan_bindless_replace_backing(u32 slot, u64 backingHandle, u32 width, u32 height, u32 pixelFormat);
+
+/**
+ * Unregisters a Vulkan bindless slot, pointing it back to dummy white slot 0
+ * and deferring GPU buffer release for 3 frames.
+ *
+ * @param slot bindless slot index to release
+ */
+fn vulkan_bindless_unregister(u32 slot);
+
+/**
+ * Advances the 3-frame deferred Vulkan retirement ring by one frame.
+ */
+fn vulkan_bindless_advance_frame(void);
+
+/**
+ * Returns the 64-bit resource ID stored at a Vulkan bindless slot.
+ *
+ * @param slot bindless slot index
+ * @return 64-bit resource ID (dummy white ID when slot == 0)
+ */
+u64 vulkan_bindless_slot_resource_id(u32 slot);
+
+/**
+ * Returns the opaque Vulkan storage buffer handle backing the bindless resource ID table.
+ *
+ * @return opaque Vulkan buffer handle, or 0 when Vulkan is unavailable
+ */
+u64 vulkan_bindless_table_buffer(void);
+
+/**
+ * Returns the number of currently active (non-dummy) Vulkan bindless texture slots.
+ *
+ * @return active slot count
+ */
+u32 vulkan_bindless_slot_count(void);
+
 #endif
