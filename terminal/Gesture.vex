@@ -117,10 +117,10 @@ class Gesture {
         self.focalY = focalY;
 
         if (phase == Gesture.PHASE_BEGAN) {
-            if (Math.absf(magnificationDelta) > 0.0001) {
+            if (Math.abs(magnificationDelta) > 0.0001f) {
                 self.isPinching = true;
             }
-            if (Math.absf(rotationDeltaRad) > 0.0001) {
+            if (Math.abs(rotationDeltaRad) > 0.0001f) {
                 self.isRotating = true;
             }
         } else if (phase == Gesture.PHASE_CHANGED) {
@@ -156,13 +156,13 @@ class Gesture {
         if (deltaSeconds <= 0.0) {
             return;
         }
-        f32 friction = Math.powf(0.1, deltaSeconds);
+        f32 friction = Math.pow(0.1f, deltaSeconds);
         f32 vx = self.scrollVelX * friction;
         f32 vy = self.scrollVelY * friction;
-        if (Math.absf(vx) < 0.001) {
-            vx = 0.0;
+        if (Math.abs(vx) < 0.001f) {
+            vx = 0.0f;
         }
-        if (Math.absf(vy) < 0.001) {
+        if (Math.abs(vy) < 0.001f) {
             vy = 0.0;
         }
         self.scrollVelX = vx;
