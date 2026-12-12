@@ -142,7 +142,7 @@ class PianoKey {
     f32 frequency(u8 note) {
         u8 n = (note >= 128) ? (u8) 127 : note;
         f32 semitoneOffset = (f32) ((i32) n - PianoKey.A4_NOTE);
-        return PianoKey.A4_FREQ * Math.powf(2.0, semitoneOffset / 12.0);
+        return PianoKey.A4_FREQ * Math.pow(2.0f, semitoneOffset / 12.0f);
     }
 
     /**
