@@ -1,0 +1,189 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.security
+
+/**
+ * Cryptographically secure OS-backed random generator (CSPRNG).
+ *
+ * Use `SecureRandom` for keys, nonces, salts, session tokens, and unbiased security-sensitive
+ * draws. Backed directly by `arc4random_buf` on macOS, `getrandom` on Linux, and
+ * `BCryptGenRandom` on Windows via `vex_os_shim.h`. Use `core.structures.Random` instead
+ * when you want a fast, seedable, reproducible stream for simulations or procedural content.
+ *
+ * Memory & `#hotcode`: stateless utility class; every method operates in place with zero
+ * arena allocations (`#hotcode`-safe). Fails closed (returns `false` or `0`) if the host
+ * entropy source is unavailable.
+ *
+ * Example:
+ * ```vex
+ * u8[] key = u8[32];
+ * bool ok = SecureRandom.fillBytes(key);
+ * u64 token = SecureRandom.nextU64();
+ * u64 roll = SecureRandom.nextRange(6);
+ * deconstruct(key);
+ * ```
+ *
+ * @see core.structures.Random
+ */
+class SecureRandom {
+    extern "vex_os_shim.h" {
+        u64 vex_os_random_u64();
+        bool vex_os_random_bytes(u8[] buf);
+    }
+
+    /**
+     * Fills `out` with cryptographically secure random bytes from the host OS CSPRNG.
+     *
+     * Runs in O(out.len) time with zero allocations (`#hotcode`-safe).
+     *
+     * @param out destination byte slice to overwrite with OS entropy
+     * @return true when all bytes were filled, or false if the OS CSPRNG failed
+     */
+    #hotcode
+    bool fillBytes(u8[] out) {
+        return vex_os_random_bytes(out);
+    }
+
+    /**
+     * Draws a cryptographically secure 64-bit unsigned integer.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return 64-bit OS-random unsigned integer
+     */
+    #hotcode
+    u64 nextU64() {
+        return vex_os_random_u64();
+    }
+
+    /**
+     * Draws a cryptographically secure 32-bit unsigned integer.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return 32-bit OS-random unsigned integer
+     */
+    #hotcode
+    u32 nextU32() {
+        return (u32) vex_os_random_u64();
+    }
+
+    /**
+     * Draws a cryptographically secure 32-bit signed integer.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return 32-bit OS-random signed integer
+     */
+    #hotcode
+    i32 nextInt() {
+        return (i32) vex_os_random_u64();
+    }
+
+    /**
+     * Draws an unbiased uniform unsigned integer in `[0, bound)` using rejection sampling
+     * to eliminate modulo bias.
+     *
+     * Returns `0` when `bound <= 1`. Runs in expected O(1) time with zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param bound exclusive upper bound
+     * @return unbiased integer in [0, bound), or 0 when bound <= 1
+     */
+    #hotcode
+    u64 nextRange(u64 bound) {
+        if (bound <= 1) {
+            return 0;
+        }
+        u64 threshold = (0 - bound) % bound;
+        while (true) {
+            u64 r = vex_os_random_u64();
+            if (r >= threshold) {
+                return r % bound;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Draws a cryptographically secure uniform double in `[0.0, 1.0)` with 53 bits of
+     * significand entropy.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return uniform f64 in [0.0, 1.0)
+     */
+    #hotcode
+    f64 nextDouble() {
+        u64 bits = vex_os_random_u64() >> 11;
+        return (f64) bits / 9007199254740992.0d;
+    }
+
+    /**
+     * Draws a cryptographically secure uniform float in `[0.0, 1.0)` with 24 bits of
+     * significand entropy.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return uniform f32 in [0.0, 1.0)
+     */
+    #hotcode
+    f32 nextFloat() {
+        u64 bits = vex_os_random_u64() >> 40;
+        return (f32) ((f64) bits / 16777216.0d);
+    }
+
+    /**
+     * Draws a cryptographically secure unbiased boolean.
+     *
+     * Runs in O(1) time with zero allocations (`#hotcode`-safe).
+     *
+     * @return true or false with equal probability
+     */
+    #hotcode
+    bool nextBool() {
+        u64 bit = vex_os_random_u64() & 1;
+        return bit != 0;
+    }
+
+    /**
+     * Encodes `src` bytes as lowercase ASCII hexadecimal into `outHex`.
+     *
+     * Requires `outHex.len >= src.len * 2`. Runs in O(src.len) time with zero
+     * allocations (`#hotcode`-safe).
+     *
+     * @param src    input raw bytes
+     * @param outHex destination slice receiving two lowercase hex bytes per input byte
+     * @return true when encoded, or false if outHex is too small
+     */
+    #hotcode
+    bool encodeHex(u8[] src, u8[] outHex) {
+        if (outHex.len < src.len * 2) {
+            return false;
+        }
+        for (bytes i = 0; i < src.len; i++) {
+            u8 b = src[i];
+            u8 hi = (b >> 4) & 0x0F;
+            u8 lo = b & 0x0F;
+            outHex[i * 2] = hi < 10 ? 48 + hi : 87 + hi;
+            outHex[i * 2 + 1] = lo < 10 ? 48 + lo : 87 + lo;
+        }
+        return true;
+    }
+}
