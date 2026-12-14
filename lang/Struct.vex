@@ -1,0 +1,792 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Relational and Structure-of-Arrays (SoA) database join operations over key columns.
+ *
+ * Join methods (`innerJoin`, `join`, `leftJoin`, `rightJoin`, `fullJoin`) return
+ * a newly allocated `i64[]` containing packed `(leftIdx, rightIdx)` index pairs
+ * with length `2 * pairCount`. Unmatched rows use `(i64) -1` as the sentinel
+ * index. `semiJoin` and `antiJoin` return a 1D `i64[]` of matching or unmatched
+ * left row indices.
+ *
+ * Ownership: every join method allocates a caller-owned `i64[]` slice that
+ * should be released with `deconstruct(...)`. Accessor and counting helpers
+ * (`pairCount`, `leftAt`, `rightAt`, `hasLeft`, `hasRight`, `groupCount`,
+ * `distinctCount`) never allocate and are `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * i64[] pairs = Struct.innerJoin(userIds, orderUserIds);
+ * bytes n = Struct.pairCount(pairs);
+ * for (bytes i = 0; i < n; i++) {
+ *     i64 l = Struct.leftAt(pairs, i);
+ *     i64 r = Struct.rightAt(pairs, i);
+ * }
+ * deconstruct(pairs);
+ *
+ * i64[] leftPairs = Struct.leftJoin(userIds, orderUserIds);
+ * deconstruct(leftPairs);
+ * ```
+ *
+ * @see core.lang.Array
+ */
+class Struct {
+    /**
+     * Performs an inner join between `leftKeys` and `rightKeys`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] innerJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                }
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Alias for `Struct.innerJoin(leftKeys, rightKeys)`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] join(i64[] leftKeys, i64[] rightKeys) {
+        return innerJoin(leftKeys, rightKeys);
+    }
+
+    /**
+     * Performs a left outer join between `leftKeys` and `rightKeys`.
+     *
+     * Unmatched left rows are emitted with right index `(i64) -1`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] leftJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a right outer join between `leftKeys` and `rightKeys`.
+     *
+     * Unmatched right rows are emitted with left index `(i64) -1`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] rightJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) j;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a full outer join between `leftKeys` and `rightKeys`.
+     *
+     * Unmatched left rows use right index `(i64) -1`; unmatched right rows use
+     * left index `(i64) -1`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] fullJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+            }
+        }
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) j;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a left semi-join, returning each left row index that matches at
+     * least one key in `rightKeys`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return matching left row indices in a caller-owned `i64[]`
+     */
+    i64[] semiJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    break;
+                }
+            }
+        }
+        i64[] out = i64[count];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a left anti-join, returning each left row index that has no
+     * matching key in `rightKeys`.
+     *
+     * @param leftKeys  left-side key column
+     * @param rightKeys right-side key column
+     * @return unmatched left row indices in a caller-owned `i64[]`
+     */
+    i64[] antiJoin(i64[] leftKeys, i64[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs an inner join between `string[]` key columns.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] innerJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                }
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Alias for `Struct.innerJoin(string[], string[])`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] join(string[] leftKeys, string[] rightKeys) {
+        return innerJoin(leftKeys, rightKeys);
+    }
+
+    /**
+     * Performs a left outer join between `string[]` key columns.
+     *
+     * Unmatched left rows are emitted with right index `(i64) -1`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] leftJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a right outer join between `string[]` key columns.
+     *
+     * Unmatched right rows are emitted with left index `(i64) -1`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] rightJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) j;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a full outer join between `string[]` key columns.
+     *
+     * Unmatched left rows use right index `(i64) -1`; unmatched right rows use
+     * left index `(i64) -1`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
+     */
+    i64[] fullJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count * 2];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    if (pos < out.len) {
+                        out[pos] = (i64) j;
+                    }
+                    pos = pos + 1;
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+            }
+        }
+        for (bytes j = 0; j < rightKeys.len; j++) {
+            bool matched = false;
+            for (bytes i = 0; i < leftKeys.len; i++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) -1;
+                }
+                pos = pos + 1;
+                if (pos < out.len) {
+                    out[pos] = (i64) j;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a left semi-join over `string[]` key columns, returning each left
+     * row index that matches at least one key in `rightKeys`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return matching left row indices in a caller-owned `i64[]`
+     */
+    i64[] semiJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    count = count + 1;
+                    break;
+                }
+            }
+        }
+        i64[] out = i64[count];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    if (pos < out.len) {
+                        out[pos] = (i64) i;
+                    }
+                    pos = pos + 1;
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Performs a left anti-join over `string[]` key columns, returning each left
+     * row index that has no matching key in `rightKeys`.
+     *
+     * @param leftKeys  left-side string key column
+     * @param rightKeys right-side string key column
+     * @return unmatched left row indices in a caller-owned `i64[]`
+     */
+    i64[] antiJoin(string[] leftKeys, string[] rightKeys) {
+        bytes count = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                count = count + 1;
+            }
+        }
+        i64[] out = i64[count];
+        bytes pos = 0;
+        for (bytes i = 0; i < leftKeys.len; i++) {
+            bool matched = false;
+            for (bytes j = 0; j < rightKeys.len; j++) {
+                if (leftKeys[i] == rightKeys[j]) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                if (pos < out.len) {
+                    out[pos] = (i64) i;
+                }
+                pos = pos + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Returns the number of packed `(leftIdx, rightIdx)` pairs in `pairs`.
+     *
+     * @param pairs packed join result slice
+     * @return `pairs.len / 2`
+     */
+    #hotcode
+    bytes pairCount(i64[] pairs) {
+        return pairs.len / (bytes) 2;
+    }
+
+    /**
+     * Returns the left row index stored at `pairIndex`, or `(i64) -1` if out of range.
+     *
+     * @param pairs     packed join result slice
+     * @param pairIndex 0-based pair index
+     * @return left row index, or `(i64) -1` when unmatched or out of bounds
+     */
+    #hotcode
+    i64 leftAt(i64[] pairs, bytes pairIndex) {
+        bytes off = pairIndex * (bytes) 2;
+        if (off >= pairs.len) {
+            return (i64) -1;
+        }
+        return pairs[off];
+    }
+
+    /**
+     * Returns the right row index stored at `pairIndex`, or `(i64) -1` if out of range.
+     *
+     * @param pairs     packed join result slice
+     * @param pairIndex 0-based pair index
+     * @return right row index, or `(i64) -1` when unmatched or out of bounds
+     */
+    #hotcode
+    i64 rightAt(i64[] pairs, bytes pairIndex) {
+        bytes off = pairIndex * (bytes) 2 + (bytes) 1;
+        if (off >= pairs.len) {
+            return (i64) -1;
+        }
+        return pairs[off];
+    }
+
+    /**
+     * Returns true when the pair at `pairIndex` has a matched left row index.
+     *
+     * @param pairs     packed join result slice
+     * @param pairIndex 0-based pair index
+     * @return true when `leftAt(pairs, pairIndex) >= 0`
+     */
+    #hotcode
+    bool hasLeft(i64[] pairs, bytes pairIndex) {
+        return leftAt(pairs, pairIndex) >= (i64) 0;
+    }
+
+    /**
+     * Returns true when the pair at `pairIndex` has a matched right row index.
+     *
+     * @param pairs     packed join result slice
+     * @param pairIndex 0-based pair index
+     * @return true when `rightAt(pairs, pairIndex) >= 0`
+     */
+    #hotcode
+    bool hasRight(i64[] pairs, bytes pairIndex) {
+        return rightAt(pairs, pairIndex) >= (i64) 0;
+    }
+
+    /**
+     * Counts how many elements of `keys` equal `target`.
+     *
+     * @param keys   key column
+     * @param target value to count
+     * @return number of occurrences of `target`
+     */
+    #hotcode
+    bytes groupCount(i64[] keys, i64 target) {
+        bytes count = 0;
+        for (bytes i = 0; i < keys.len; i++) {
+            if (keys[i] == target) {
+                count = count + 1;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Counts the number of distinct key values in `keys`.
+     *
+     * @param keys key column
+     * @return number of unique values in `keys`
+     */
+    #hotcode
+    bytes distinctCount(i64[] keys) {
+        bytes count = 0;
+        for (bytes i = 0; i < keys.len; i++) {
+            bool seen = false;
+            for (bytes j = 0; j < i; j++) {
+                if (keys[j] == keys[i]) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) {
+                count = count + 1;
+            }
+        }
+        return count;
+    }
+}
