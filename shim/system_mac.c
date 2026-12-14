@@ -45,18 +45,21 @@ bool vex_sys_proc_is_running(string procName)
         return false;
     }
 #if defined(__APPLE__)
-    i32 maxPids = (i32) proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
-    if (maxPids <= 0) {
+    i32 maxBytes = (i32) proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+    if (maxBytes <= 0) {
         return false;
     }
+    i32 maxPids = maxBytes / (int) sizeof(pid_t);
     if (maxPids > kVexPidScanCap) {
         maxPids = kVexPidScanCap;
     }
     pid_t pids[kVexPidScanCap];
-    i32 got = (i32) proc_listpids(PROC_ALL_PIDS, 0, pids, (i32) sizeof(pids));
-    if (got <= 0) {
+    memset(pids, 0, sizeof(pids));
+    i32 gotBytes = (i32) proc_listpids(PROC_ALL_PIDS, 0, pids, (i32) sizeof(pids));
+    if (gotBytes <= 0) {
         return false;
     }
+    i32 got = gotBytes / (int) sizeof(pid_t);
     for (i32 i = 0; i < got && i < maxPids; i++) {
         if (pids[i] > 0 && vex_sys_process_matches(pids[i], procName)) {
             return true;
@@ -99,7 +102,7 @@ bool vex_sys_browser_open(string url)
     }
 #if defined(_WIN32)
     HINSTANCE instance = ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
-    return (usize) instance > 32u;
+    return (bytes) instance > 32u;
 #else
 #if defined(__APPLE__)
     string program = "open";
