@@ -1,0 +1,712 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.Directory
+#import core.io.File
+#import core.lang.String
+#import core.lang.System
+
+/**
+ * Per-app on-disk storage, cache, and 4-slot hot-swap generation authority.
+ *
+ * Modeled directly on the `vexgraph` C23 `hotcwap/manifest.h` design. `Manifest`
+ * mounts a locked per-app root under the platform application-data base
+ * (`"appdata"`, `"~"`, or `"/"`), backs `persistent<T>`, caches, and stored
+ * files under `data/` and `cache/`, and manages the 4-slot atomic rollback
+ * ladder (`manifest/{backward,previous,current,new}/images/<lib>/`).
+ *
+ * Security & Fail-Closed Ownership: `Manifest.mount` rejects empty segments,
+ * `"."`, `".."`, bare `"~"`, path separators (`/` or `\`), and pre-existing
+ * non-empty directories that do not already contain `manifest.json` (so it can
+ * never adopt or wipe user folders such as `~/Documents`). `uninstall` requires
+ * the exact same `(base, org, app)` segments passed to `mount`.
+ *
+ * Memory & `#hotcode`: performs host OS filesystem syscalls and arena string
+ * building; not `#hotcode`-safe. Release the handle with `deconstruct(m)`.
+ *
+ * Example:
+ * ```vex
+ * Manifest m = Manifest.mount("appdata", "vexgraph", "demo");
+ * if (Manifest.isMounted(m)) {
+ *     string cache = Manifest.cacheDir(m);
+ *     string data = Manifest.dataDir(m);
+ * }
+ * deconstruct(m);
+ * ```
+ *
+ * @field rootPath locked absolute root path (empty when mount failed)
+ * @field baseKey  root alias passed to mount ("appdata", "~", or custom base)
+ * @field orgName  validated organization segment
+ * @field appName  validated application segment
+ * @field mounted  true when the manifest tree is mounted and verified
+ * @see core.io.File
+ * @see core.io.Directory
+ * @see core.io.VexHome
+ */
+class Manifest {
+    struct {
+        string rootPath,
+        string baseKey,
+        string orgName,
+        string appName,
+        bool mounted
+    }
+
+    /**
+     * Private constructor backing `Manifest.mount`.
+     *
+     * @param rootPath resolved root directory path
+     * @param baseKey  root alias passed to mount
+     * @param orgName  organization segment
+     * @param appName  application segment
+     * @param mounted  true if mount validation and directory setup succeeded
+     */
+    private construct(string rootPath, string baseKey, string orgName, string appName, bool mounted) {
+        self.rootPath = rootPath;
+        self.baseKey = baseKey;
+        self.orgName = orgName;
+        self.appName = appName;
+        self.mounted = mounted;
+    }
+
+    /**
+     * Validates a single manifest path segment (no empty, '.', '..', bare '~', or separators).
+     *
+     * @param seg candidate path segment
+     * @return true when seg is a safe single directory or file name
+     */
+    private bool isSafeSegment(string seg) {
+        if (seg == null || seg.len == 0) {
+            return false;
+        }
+        if (seg == "." || seg == ".." || seg == "~") {
+            return false;
+        }
+        for (bytes i = 0; i < seg.len; i++) {
+            utf8 c = seg[i];
+            if (c == (utf8) '/' || c == (utf8) '\\' || c == (utf8) 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Joins two path components with a single forward slash.
+     *
+     * @param a left path prefix
+     * @param b right path suffix
+     * @return joined path string
+     */
+    private string joinPath(string a, string b) {
+        if (a.len == 0) {
+            return b;
+        }
+        if (String.endsWith(a, "/")) {
+            return String.concatenate(a, b);
+        }
+        string sep = String.concatenate(a, "/");
+        return String.concatenate(sep, b);
+    }
+
+    /**
+     * Resolves a manifest base alias ("appdata", "~", or an explicit base path).
+     *
+     * Respects `VEX_MANIFEST` override when `baseKey` is `"appdata"`.
+     *
+     * @param baseKey root alias or explicit directory path
+     * @return resolved base path, or empty string if invalid
+     */
+    private string resolveBase(string baseKey) {
+        if (baseKey == null || baseKey.len == 0) {
+            return "";
+        }
+        if (baseKey == "appdata") {
+            string overrideDir = System.env("VEX_MANIFEST");
+            if (overrideDir != null && overrideDir.len > 0) {
+                return overrideDir;
+            }
+            string home = System.env("HOME");
+            if (home == null || home.len == 0) {
+                home = ".";
+            }
+            string os = System.osName();
+            if (os == "macos") {
+                return Manifest.joinPath(home, "Library/Application Support");
+            }
+            if (os == "windows") {
+                string lad = System.env("LOCALAPPDATA");
+                if (lad != null && lad.len > 0) {
+                    return lad;
+                }
+                return home;
+            }
+            string xdg = System.env("XDG_DATA_HOME");
+            if (xdg != null && xdg.len > 0) {
+                return xdg;
+            }
+            return Manifest.joinPath(home, ".local/share");
+        }
+        if (baseKey == "~") {
+            string home = System.env("HOME");
+            if (home == null || home.len == 0) {
+                return "";
+            }
+            return home;
+        }
+        return baseKey;
+    }
+
+    /**
+     * Writes an initial manifest.json catalog file when creating a fresh tree.
+     *
+     * @param rootPath locked manifest root path
+     * @param orgName  organization name
+     * @param appName  application name
+     * @return true if manifest.json was written cleanly
+     */
+    private bool writeInitialCatalog(string rootPath, string orgName, string appName) {
+        string catalogPath = Manifest.joinPath(rootPath, "manifest.json");
+        string p1 = String.concatenate("{\n  \"name\": \"", appName);
+        string p2 = String.concatenate(p1, "\",\n  \"version\": \"0.1.0\",\n  \"org\": \"");
+        string p3 = String.concatenate(p2, orgName);
+        string body = String.concatenate(p3, "\",\n  \"libraries\": {}\n}\n");
+
+        File f = File.create(catalogPath);
+        if (!File.isOpen(f)) {
+            deconstruct(f);
+            return false;
+        }
+        i64 wrote = File.writeString(f, body);
+        File.sync(f);
+        File.close(f);
+        deconstruct(f);
+        return wrote == (i64) body.len;
+    }
+
+    /**
+     * Parses a non-negative base-10 integer from a UTF-8 byte slice.
+     *
+     * @param raw byte slice read from a generation stamp file
+     * @return parsed generation number, or 0 if empty or invalid
+     */
+    private u64 parseU64(u8[] raw) {
+        u64 val = 0;
+        bool sawDigit = false;
+        for (bytes i = 0; i < raw.len; i++) {
+            u8 c = raw[i];
+            if (c >= 48 && c <= 57) {
+                val = (val * 10) + (u64) (c - 48);
+                sawDigit = true;
+            } else if (sawDigit) {
+                break;
+            }
+        }
+        return sawDigit ? val : 0;
+    }
+
+    /**
+     * Recursively deletes all files and subdirectories under `dirPath`.
+     *
+     * @param dirPath directory path to remove
+     * @return true when the directory was removed cleanly
+     */
+    private bool removeTree(string dirPath) {
+        if (!Directory.exists(dirPath)) {
+            return true;
+        }
+        string[] entries = Directory.listEntries(dirPath);
+        for (bytes i = 0; i < entries.len; i++) {
+            string child = Manifest.joinPath(dirPath, entries[i]);
+            if (Directory.exists(child)) {
+                (fn) Manifest.removeTree(child);
+            } else {
+                (fn) File.remove(child);
+            }
+        }
+        return Directory.remove(dirPath);
+    }
+
+    /**
+     * Mounts and locks a per-app manifest tree at `<base>/<org>/<app>`.
+     *
+     * Refuses invalid segments (`""`, `"."`, `".."`, `"~"`, or separators) and
+     * refuses to adopt pre-existing non-empty directories that lack `manifest.json`.
+     * Check `m.isMounted()` before using the returned handle.
+     *
+     * @param base root alias (`"appdata"`, `"~"`, or explicit base directory)
+     * @param org  organization folder segment (e.g. `"vexgraph"`)
+     * @param app  application folder segment (e.g. `"semicolon"`)
+     * @return mounted `Manifest` handle (`isMounted() == false` on failure)
+     */
+    Manifest mount(string base, string org, string app) {
+        if (!Manifest.isSafeSegment(org) || !Manifest.isSafeSegment(app)) {
+            return Manifest("", "", "", "", false);
+        }
+        string resolvedBase = Manifest.resolveBase(base);
+        if (resolvedBase.len == 0) {
+            return Manifest("", "", "", "", false);
+        }
+        string orgPath = Manifest.joinPath(resolvedBase, org);
+        string fullRoot = Manifest.joinPath(orgPath, app);
+        string catalogPath = Manifest.joinPath(fullRoot, "manifest.json");
+
+        if (Directory.exists(fullRoot)) {
+            if (!File.exists(catalogPath)) {
+                string[] existing = Directory.listEntries(fullRoot);
+                if (existing.len > 0) {
+                    return Manifest("", "", "", "", false);
+                }
+            }
+        }
+
+        if (!Directory.createDirs(fullRoot)) {
+            return Manifest("", "", "", "", false);
+        }
+        if (!File.exists(catalogPath)) {
+            if (!Manifest.writeInitialCatalog(fullRoot, org, app)) {
+                return Manifest("", "", "", "", false);
+            }
+        }
+
+        Manifest m = Manifest(fullRoot, base, org, app, true);
+        if (!Manifest.ensure(m)) {
+            deconstruct(m);
+            return Manifest("", "", "", "", false);
+        }
+        return m;
+    }
+
+    /**
+     * Reports whether this manifest handle is mounted and active.
+     *
+     * @param self manifest instance
+     * @return true when mounted
+     */
+    bool isMounted(self) {
+        return self.mounted;
+    }
+
+    /**
+     * Returns the locked root path `<base>/<org>/<app>`, or empty string if unmounted.
+     *
+     * @param self manifest instance
+     * @return locked root directory path
+     */
+    string root(self) {
+        return self.mounted ? self.rootPath : "";
+    }
+
+    /**
+     * Returns the per-app `cache/` directory path under the locked root.
+     *
+     * @param self manifest instance
+     * @return cache directory path, or empty string if unmounted
+     */
+    string cacheDir(self) {
+        if (!self.mounted) {
+            return "";
+        }
+        return Manifest.joinPath(self.rootPath, "cache");
+    }
+
+    /**
+     * Returns the per-app `data/` directory path backing `persistent<T>` and stored files.
+     *
+     * @param self manifest instance
+     * @return data directory path, or empty string if unmounted
+     */
+    string dataDir(self) {
+        if (!self.mounted) {
+            return "";
+        }
+        return Manifest.joinPath(self.rootPath, "data");
+    }
+
+    /**
+     * Returns the `manifest.json` catalog file path under the locked root.
+     *
+     * @param self manifest instance
+     * @return path to manifest.json, or empty string if unmounted
+     */
+    string catalogPath(self) {
+        if (!self.mounted) {
+            return "";
+        }
+        return Manifest.joinPath(self.rootPath, "manifest.json");
+    }
+
+    /**
+     * Ensures `cache/`, `data/`, and all 4 generation ladder slots exist idempotently.
+     *
+     * @param self manifest instance
+     * @return true when all standard manifest directories exist
+     */
+    bool ensure(self) {
+        if (!self.mounted) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "cache"))) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "data"))) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "manifest/backward/images"))) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "manifest/previous/images"))) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "manifest/current/images"))) {
+            return false;
+        }
+        if (!Directory.createDirs(Manifest.joinPath(self.rootPath, "manifest/new/images"))) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Resolves a safe file path inside `<root>/data/<name>`.
+     *
+     * Rejects unsafe names containing path separators or `..`.
+     *
+     * @param self manifest instance
+     * @param name single filename inside `data/`
+     * @return full file path, or empty string on invalid name or unmounted handle
+     */
+    string dataPath(self, string name) {
+        if (!self.mounted || !Manifest.isSafeSegment(name)) {
+            return "";
+        }
+        return Manifest.joinPath(self.dataDir(), name);
+    }
+
+    /**
+     * Resolves a safe file path inside `<root>/cache/<name>`.
+     *
+     * Rejects unsafe names containing path separators or `..`.
+     *
+     * @param self manifest instance
+     * @param name single filename inside `cache/`
+     * @return full file path, or empty string on invalid name or unmounted handle
+     */
+    string cachePath(self, string name) {
+        if (!self.mounted || !Manifest.isSafeSegment(name)) {
+            return "";
+        }
+        return Manifest.joinPath(self.cacheDir(), name);
+    }
+
+    /**
+     * Atomically writes `payload` into `<root>/data/<name>` via temp file + rename.
+     *
+     * Intended as the durable backing primitive for `persistent<T>` and app state files.
+     *
+     * @param self    manifest instance
+     * @param name    single filename inside `data/`
+     * @param payload binary bytes to persist
+     * @return true when written, fsynced, and atomically renamed into place
+     */
+    bool storeBytes(self, string name, u8[] payload) {
+        string dst = self.dataPath(name);
+        if (dst.len == 0) {
+            return false;
+        }
+        string tmp = String.concatenate(dst, ".tmp");
+
+        if (!File.writeAllBytes(tmp, payload)) {
+            return false;
+        }
+        return File.rename(tmp, dst);
+    }
+
+    /**
+     * Reads all bytes from `<root>/data/<name>`, or returns an empty slice if absent.
+     *
+     * @param self manifest instance
+     * @param name single filename inside `data/`
+     * @return arena-allocated byte slice
+     */
+    u8[] loadBytes(self, string name) {
+        string src = self.dataPath(name);
+        if (src.len == 0 || !File.exists(src)) {
+            u8[] empty = u8[0];
+            return empty;
+        }
+        return File.readAllBytes(src);
+    }
+
+    /**
+     * Atomically writes `payload` into `<root>/cache/<name>` via temp file + rename.
+     *
+     * @param self    manifest instance
+     * @param name    single filename inside `cache/`
+     * @param payload binary bytes to cache
+     * @return true when written and atomically renamed into place
+     */
+    bool cacheBytes(self, string name, u8[] payload) {
+        string dst = self.cachePath(name);
+        if (dst.len == 0) {
+            return false;
+        }
+        string tmp = String.concatenate(dst, ".tmp");
+
+        if (!File.writeAllBytes(tmp, payload)) {
+            return false;
+        }
+        return File.rename(tmp, dst);
+    }
+
+    /**
+     * Reads all bytes from `<root>/cache/<name>`, or returns an empty slice if absent.
+     *
+     * @param self manifest instance
+     * @param name single filename inside `cache/`
+     * @return arena-allocated byte slice
+     */
+    u8[] loadCacheBytes(self, string name) {
+        string src = self.cachePath(name);
+        if (src.len == 0 || !File.exists(src)) {
+            u8[] empty = u8[0];
+            return empty;
+        }
+        return File.readAllBytes(src);
+    }
+
+    /**
+     * Registers a hosted library key and creates its 4-slot ladder folders.
+     *
+     * @param self manifest instance
+     * @param lib  library key (e.g. `"darling"` or `"graphvex"`)
+     * @return true when all 4 slot folders for `lib` exist
+     */
+    bool registerLibrary(self, string lib) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib)) {
+            return false;
+        }
+        if (!Directory.createDirs(self.ladderDir("backward", lib))) {
+            return false;
+        }
+        if (!Directory.createDirs(self.ladderDir("previous", lib))) {
+            return false;
+        }
+        if (!Directory.createDirs(self.ladderDir("current", lib))) {
+            return false;
+        }
+        if (!Directory.createDirs(self.ladderDir("new", lib))) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Returns the ladder directory `<root>/manifest/<slot>/images/<lib>`.
+     *
+     * Valid slots are `"backward"`, `"previous"`, `"current"`, and `"new"`.
+     *
+     * @param self manifest instance
+     * @param slot ladder slot name
+     * @param lib  library key
+     * @return ladder directory path, or empty string if invalid or unmounted
+     */
+    string ladderDir(self, string slot, string lib) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib)) {
+            return "";
+        }
+        if (slot != "backward" && slot != "previous" && slot != "current" && slot != "new") {
+            return "";
+        }
+        string slotBase = Manifest.joinPath(self.rootPath, "manifest");
+        string slotDir = Manifest.joinPath(slotBase, slot);
+        string imgDir = Manifest.joinPath(slotDir, "images");
+        return Manifest.joinPath(imgDir, lib);
+    }
+
+    /**
+     * Returns the generation stamp file path `<root>/manifest/current/images/<lib>.generation`.
+     *
+     * @param self manifest instance
+     * @param lib  library key
+     * @return stamp file path, or empty string if invalid or unmounted
+     */
+    string generationPath(self, string lib) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib)) {
+            return "";
+        }
+        string curImages = Manifest.joinPath(self.rootPath, "manifest/current/images");
+        string fname = String.concatenate(lib, ".generation");
+        return Manifest.joinPath(curImages, fname);
+    }
+
+    /**
+     * Reads the current generation counter for `lib`, or 0 if not yet promoted.
+     *
+     * @param self manifest instance
+     * @param lib  library key
+     * @return current generation number (`>= 0`)
+     */
+    u64 generation(self, string lib) {
+        string gpath = self.generationPath(lib);
+        if (gpath.len == 0 || !File.exists(gpath)) {
+            return 0;
+        }
+        u8[] raw = File.readAllBytes(gpath);
+        return Manifest.parseU64(raw);
+    }
+
+    /**
+     * Stages a compiled `.vexc`, `.vexlib`, or native artifact into `manifest/new/images/<lib>/<filename>`.
+     *
+     * @param self     manifest instance
+     * @param lib      library key
+     * @param filename safe file name inside the staged library folder
+     * @param payload  binary artifact bytes
+     * @return true when staged cleanly
+     */
+    bool stageFile(self, string lib, string filename, u8[] payload) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib) || !Manifest.isSafeSegment(filename)) {
+            return false;
+        }
+        string newDir = self.ladderDir("new", lib);
+        if (!Directory.createDirs(newDir)) {
+            return false;
+        }
+        string dst = Manifest.joinPath(newDir, filename);
+        return File.writeAllBytes(dst, payload);
+    }
+
+    /**
+     * Atomically slides `current -> previous -> backward` and `new -> current` for `lib`,
+     * then bumps `<lib>.generation` to `N + 1`.
+     *
+     * @param self manifest instance
+     * @param lib  library key to promote
+     * @return true when promotion and generation bump succeeded
+     */
+    bool promote(self, string lib) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib)) {
+            return false;
+        }
+        string newDir = self.ladderDir("new", lib);
+        string curDir = self.ladderDir("current", lib);
+        string prevDir = self.ladderDir("previous", lib);
+        string backDir = self.ladderDir("backward", lib);
+        if (!Directory.exists(newDir)) {
+            return false;
+        }
+
+        if (Directory.exists(backDir)) {
+            (fn) Manifest.removeTree(backDir);
+        }
+        if (Directory.exists(prevDir)) {
+            (fn) File.rename(prevDir, backDir);
+        }
+        if (Directory.exists(curDir)) {
+            (fn) File.rename(curDir, prevDir);
+        }
+        if (!File.rename(newDir, curDir)) {
+            return false;
+        }
+        (fn) Directory.createDirs(newDir);
+
+        u64 nextGen = self.generation(lib) + 1;
+        string stamp = String.concatenate(String.parse(nextGen), "\n");
+
+        File gf = File.create(self.generationPath(lib));
+        if (!File.isOpen(gf)) {
+            deconstruct(gf);
+            return false;
+        }
+        i64 wrote = File.writeString(gf, stamp);
+        File.sync(gf);
+        File.close(gf);
+        deconstruct(gf);
+        return wrote == (i64) stamp.len;
+    }
+
+    /**
+     * Rolls `lib` back by sliding `previous -> current` and bumping `<lib>.generation`.
+     *
+     * @param self manifest instance
+     * @param lib  library key to revert
+     * @return true when rollback succeeded
+     */
+    bool revert(self, string lib) {
+        if (!self.mounted || !Manifest.isSafeSegment(lib)) {
+            return false;
+        }
+        string curDir = self.ladderDir("current", lib);
+        string prevDir = self.ladderDir("previous", lib);
+        if (!Directory.exists(prevDir)) {
+            return false;
+        }
+        if (Directory.exists(curDir)) {
+            (fn) Manifest.removeTree(curDir);
+        }
+        if (!File.rename(prevDir, curDir)) {
+            return false;
+        }
+        (fn) Directory.createDirs(prevDir);
+
+        u64 nextGen = self.generation(lib) + 1;
+        string stamp = String.concatenate(String.parse(nextGen), "\n");
+
+        File gf = File.create(self.generationPath(lib));
+        if (!File.isOpen(gf)) {
+            deconstruct(gf);
+            return false;
+        }
+        i64 wrote = File.writeString(gf, stamp);
+        File.sync(gf);
+        File.close(gf);
+        deconstruct(gf);
+        return wrote == (i64) stamp.len;
+    }
+
+    /**
+     * Fail-closed uninstall: wipes the mounted tree ONLY when `(base, org, app)` match
+     * the exact mounted segments and `manifest.json` exists in the root.
+     *
+     * @param self manifest instance
+     * @param base root alias passed to `mount`
+     * @param org  organization segment passed to `mount`
+     * @param app  application segment passed to `mount`
+     * @return true if the tree was verified and deleted, false otherwise
+     */
+    bool uninstall(self, string base, string org, string app) {
+        if (!self.mounted) {
+            return false;
+        }
+        if (base != self.baseKey || org != self.orgName || app != self.appName) {
+            return false;
+        }
+        string cat = self.catalogPath();
+        if (!File.exists(cat)) {
+            return false;
+        }
+        bool ok = Manifest.removeTree(self.rootPath);
+        if (ok) {
+            self.mounted = false;
+        }
+        return ok;
+    }
+}
