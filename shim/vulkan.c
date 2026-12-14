@@ -715,44 +715,27 @@ bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba)
     return true;
 }
 
-u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName)
+static u64 vulkan_compute_pipeline_create_from_words(VulkanShimDevice *dev, const u32 *words,
+                                                     bytes byteLen, string entryName)
 {
-    if (devHandle == 0u || spvPath == NULL || entryName == NULL) {
+    if (dev == nullptr || words == nullptr || entryName == nullptr) {
         return 0u;
     }
-    VulkanShimDevice *dev = (VulkanShimDevice*) (uintptr_t) devHandle;
-    FILE *f = fopen(spvPath, "rb");
-    if (f == NULL) {
+    if (byteLen < 4u || (byteLen % 4u) != 0u) {
         return 0u;
     }
-    (void) fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    (void) fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || (sz % 4) != 0) {
-        fclose(f);
-        return 0u;
-    }
-    u32 *code = (u32*) malloc((bytes) sz);
-    if (code == NULL) {
-        fclose(f);
-        return 0u;
-    }
-    bytes got = fread(code, 1u, (bytes) sz, f);
-    fclose(f);
-    if (got != (bytes) sz) {
-        free(code);
+    if (words[0] != 0x07230203u) {
         return 0u;
     }
 
     VkShaderModuleCreateInfo smci;
     memset(&smci, 0, sizeof(smci));
     smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    smci.codeSize = (bytes) sz;
-    smci.pCode = code;
+    smci.codeSize = byteLen;
+    smci.pCode = words;
 
     VkShaderModule mod = VK_NULL_HANDLE;
     VkResult r = (*dev).pCreateShaderModule((*dev).device, &smci, NULL, &mod);
-    free(code);
     if (r != VK_SUCCESS || mod == VK_NULL_HANDLE) {
         return 0u;
     }
@@ -822,6 +805,48 @@ u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryNa
     (*st).pipeLayout = pl;
     (*st).pipeline = pipe;
     return (u64) (uintptr_t) st;
+}
+
+u64 vulkan_compute_pipeline_create_bytes(u64 devHandle, const u32 *spvWords, bytes byteLen, string entryName)
+{
+    if (devHandle == 0u) {
+        return 0u;
+    }
+    VulkanShimDevice *dev = (VulkanShimDevice*) (uintptr_t) devHandle;
+    return vulkan_compute_pipeline_create_from_words(dev, spvWords, byteLen, entryName);
+}
+
+u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName)
+{
+    if (devHandle == 0u || spvPath == NULL || entryName == NULL) {
+        return 0u;
+    }
+    VulkanShimDevice *dev = (VulkanShimDevice*) (uintptr_t) devHandle;
+    FILE *f = fopen(spvPath, "rb");
+    if (f == NULL) {
+        return 0u;
+    }
+    (void) fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    (void) fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || (sz % 4) != 0) {
+        fclose(f);
+        return 0u;
+    }
+    u32 *code = (u32*) malloc((bytes) sz);
+    if (code == NULL) {
+        fclose(f);
+        return 0u;
+    }
+    bytes got = fread(code, 1u, (bytes) sz, f);
+    fclose(f);
+    if (got != (bytes) sz) {
+        free(code);
+        return 0u;
+    }
+    u64 handle = vulkan_compute_pipeline_create_from_words(dev, code, (bytes) sz, entryName);
+    free(code);
+    return handle;
 }
 
 fn vulkan_compute_pipeline_destroy(u64 pipeHandle)
@@ -973,6 +998,7 @@ bool vulkan_texture_upload(u64 texHandle, VexSlice_u8 pixels, bytes rowStrideByt
 bool vulkan_texture_readback(u64 texHandle, VexSlice_u8 outPixels, bytes rowStrideBytes) { (void) texHandle; (void) outPixels; (void) rowStrideBytes; return false; }
 bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba) { (void) devHandle; (void) texHandle; (void) rgba; return false; }
 u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName) { (void) devHandle; (void) spvPath; (void) entryName; return 0u; }
+u64 vulkan_compute_pipeline_create_bytes(u64 devHandle, const u32 *spvWords, bytes byteLen, string entryName) { (void) devHandle; (void) spvWords; (void) byteLen; (void) entryName; return 0u; }
 fn vulkan_compute_pipeline_destroy(u64 pipeHandle) { (void) pipeHandle; }
 bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads) { (void) devHandle; (void) pipeHandle; (void) buf0; (void) buf1; (void) buf2; (void) threads; return false; }
 
