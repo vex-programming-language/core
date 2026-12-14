@@ -1,0 +1,135 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Zero-allocation numeric membership and range-check helpers.
+ *
+ * Direct calls to `Number.are(...)`, `Number.none(...)`, `Number.between(...)`,
+ * and `Number.outside(...)` are lowered by the compiler into inline short-circuit
+ * C23 expressions that evaluate the target value exactly once.
+ *
+ * Memory & `#hotcode`: every method in `Number` is pure, never allocates, and
+ * is `#hotcode`-safe.
+ *
+ * Example:
+ * ```vex
+ * if (Number.are(code, 200, 201, 204)) {
+ *     accept();
+ * }
+ * if (Number.between(port, 1024, 65535)) {
+ *     bind(port);
+ * }
+ * if (Number.outside(temp, 0.0, 100.0)) {
+ *     warn();
+ * }
+ * ```
+ *
+ * @see core.lang.Bool
+ * @see core.lang.Math
+ */
+class Number {
+    /**
+     * Returns true when `value` equals any of the `candidates`, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param value      integer value to test
+     * @param candidates variadic candidate integers
+     * @return true when at least one candidate equals `value`
+     */
+    #hotcode
+    bool are(i64 value, i64... candidates) {
+        for (bytes i = 0; i < candidates.len; i++) {
+            if (value == candidates[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true when `value` equals none of the `candidates`, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param value      integer value to test
+     * @param candidates variadic candidate integers
+     * @return true when no candidate equals `value`
+     */
+    #hotcode
+    bool none(i64 value, i64... candidates) {
+        for (bytes i = 0; i < candidates.len; i++) {
+            if (value == candidates[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when `value` lies within the closed interval `[lo, hi]`.
+     *
+     * @param value integer value to test
+     * @param lo    inclusive lower bound
+     * @param hi    inclusive upper bound
+     * @return true when `value >= lo && value <= hi`
+     */
+    #hotcode
+    bool between(i64 value, i64 lo, i64 hi) {
+        return value >= lo && value <= hi;
+    }
+
+    /**
+     * Returns true when `value` lies strictly outside the closed interval `[lo, hi]`.
+     *
+     * @param value integer value to test
+     * @param lo    inclusive lower bound
+     * @param hi    inclusive upper bound
+     * @return true when `value < lo || value > hi`
+     */
+    #hotcode
+    bool outside(i64 value, i64 lo, i64 hi) {
+        return value < lo || value > hi;
+    }
+
+    /**
+     * Returns true when `value` lies within the closed interval `[lo, hi]`.
+     *
+     * @param value floating-point value to test
+     * @param lo    inclusive lower bound
+     * @param hi    inclusive upper bound
+     * @return true when `value >= lo && value <= hi`
+     */
+    #hotcode
+    bool between(f64 value, f64 lo, f64 hi) {
+        return value >= lo && value <= hi;
+    }
+
+    /**
+     * Returns true when `value` lies strictly outside the closed interval `[lo, hi]`.
+     *
+     * @param value floating-point value to test
+     * @param lo    inclusive lower bound
+     * @param hi    inclusive upper bound
+     * @return true when `value < lo || value > hi`
+     */
+    #hotcode
+    bool outside(f64 value, f64 lo, f64 hi) {
+        return value < lo || value > hi;
+    }
+}
