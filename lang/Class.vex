@@ -113,4 +113,52 @@ class Class {
      */
     #intrinsic
     bool equals(any a, any b);
+
+    /**
+     * Returns true when class `mod` carries a runtime-retained annotation named `annotName`.
+     */
+    #intrinsic
+    bool hasAnnotation(Class mod, string annotName);
+
+    /**
+     * Returns the number of runtime-retained annotations attached to class `mod`.
+     */
+    #intrinsic
+    bytes annotationCount(Class mod);
+
+    /**
+     * Returns the name of the runtime-retained annotation at `idx` on class `mod`.
+     */
+    #intrinsic
+    string annotationName(Class mod, bytes idx);
+
+    /**
+     * Returns the stringified argument at `argIdx` for `annotName` on class `mod`.
+     */
+    #intrinsic
+    string annotationArg(Class mod, string annotName, bytes argIdx);
+
+    /**
+     * Returns true when field `fieldName` on class `mod` carries `annotName`.
+     */
+    #intrinsic
+    bool fieldHasAnnotation(Class mod, string fieldName, string annotName);
+
+    /**
+     * Returns the stringified argument at `argIdx` for `annotName` on `fieldName`.
+     */
+    #intrinsic
+    string fieldAnnotationArg(Class mod, string fieldName, string annotName, bytes argIdx);
+
+    /**
+     * Returns true when method `methodName` on class `mod` carries `annotName`.
+     */
+    #intrinsic
+    bool methodHasAnnotation(Class mod, string methodName, string annotName);
+
+    /**
+     * Returns the stringified argument at `argIdx` for `annotName` on `methodName`.
+     */
+    #intrinsic
+    string methodAnnotationArg(Class mod, string methodName, string annotName, bytes argIdx);
 }
