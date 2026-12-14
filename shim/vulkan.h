@@ -163,6 +163,17 @@ bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba);
 u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName);
 
 /**
+ * Creates a Vulkan compute pipeline directly from in-memory SPIR-V words and entry name.
+ *
+ * @param devHandle device handle
+ * @param spvWords  pointer to SPIR-V binary word array
+ * @param byteLen   byte length of SPIR-V payload (multiple of 4, >= 4)
+ * @param entryName compute entry point name
+ * @return opaque non-zero pipeline handle, or 0 on failure
+ */
+u64 vulkan_compute_pipeline_create_bytes(u64 devHandle, const u32 *spvWords, bytes byteLen, string entryName);
+
+/**
  * Releases a Vulkan compute pipeline handle. Idempotent for 0.
  *
  * @param pipeHandle pipeline handle
