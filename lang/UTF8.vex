@@ -209,4 +209,126 @@ class UTF8 {
         }
         return count;
     }
+
+    /**
+     * Returns true when `c` equals any of the `candidates`, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param c          UTF-8 code unit to test
+     * @param candidates variadic candidate code units
+     * @return true when at least one candidate matches `c`
+     */
+    #hotcode
+    bool are(utf8 c, utf8... candidates) {
+        for (bytes i = 0; i < candidates.len; ++i) {
+            if (c == candidates[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true when `c` matches none of the `candidates`, short-circuiting
+     * on the first match with zero allocations.
+     *
+     * @param c          UTF-8 code unit to test
+     * @param candidates variadic candidate code units
+     * @return true when no candidate matches `c`
+     */
+    #hotcode
+    bool none(utf8 c, utf8... candidates) {
+        for (bytes i = 0; i < candidates.len; ++i) {
+            if (c == candidates[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Returns true when `c` lies within the closed byte range `[lo, hi]`.
+     *
+     * @param c  UTF-8 code unit to test
+     * @param lo inclusive lower bound
+     * @param hi inclusive upper bound
+     * @return true when `(u8) c >= (u8) lo && (u8) c <= (u8) hi`
+     */
+    #hotcode
+    bool between(utf8 c, utf8 lo, utf8 hi) {
+        u8 b = (u8) c;
+        return b >= (u8) lo && b <= (u8) hi;
+    }
+
+    /**
+     * Returns true when `c` is an ASCII letter (`'A'..'Z'` or `'a'..'z'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when ASCII alphabetic
+     */
+    #hotcode
+    bool isAlpha(utf8 c) {
+        u8 b = (u8) c;
+        return (b >= (u8) 'A' && b <= (u8) 'Z') || (b >= (u8) 'a' && b <= (u8) 'z');
+    }
+
+    /**
+     * Returns true when `c` is an ASCII decimal digit (`'0'..'9'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when ASCII digit
+     */
+    #hotcode
+    bool isDigit(utf8 c) {
+        u8 b = (u8) c;
+        return b >= (u8) '0' && b <= (u8) '9';
+    }
+
+    /**
+     * Returns true when `c` is an ASCII hexadecimal digit (`'0'..'9'`, `'a'..'f'`, `'A'..'F'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when ASCII hex digit
+     */
+    #hotcode
+    bool isHex(utf8 c) {
+        u8 b = (u8) c;
+        return (b >= (u8) '0' && b <= (u8) '9') ||
+               (b >= (u8) 'a' && b <= (u8) 'f') ||
+               (b >= (u8) 'A' && b <= (u8) 'F');
+    }
+
+    /**
+     * Returns true when `c` is ASCII whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when ASCII whitespace
+     */
+    #hotcode
+    bool isSpace(utf8 c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    }
+
+    /**
+     * Returns true when `c` is a valid ASCII identifier start (`'A'..'Z'`, `'a'..'z'`, or `'_'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when valid identifier start character
+     */
+    #hotcode
+    bool isIdentStart(utf8 c) {
+        return isAlpha(c) || c == '_';
+    }
+
+    /**
+     * Returns true when `c` is a valid ASCII identifier continuation character
+     * (`'A'..'Z'`, `'a'..'z'`, `'0'..'9'`, or `'_'`).
+     *
+     * @param c UTF-8 code unit to test
+     * @return true when valid identifier part character
+     */
+    #hotcode
+    bool isIdentPart(utf8 c) {
+        return isAlpha(c) || isDigit(c) || c == '_';
+    }
 }
