@@ -1,0 +1,44 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+/**
+ * Relational Engine (`core.re`) -- deterministic, arena-friendly collections,
+ * buffers, hashing, and low-level synchronization primitives for vex lang.
+ *
+ * Why `re`? `re` stands for **Relational Engine**. This package is modeled
+ * directly on the `vexgraph` C23 `re` engine, which replaces heap
+ * allocation and garbage collection with explicit relational memory ownership,
+ * flat data-oriented containers, and predictable O(1)/cache-friendly layouts.
+ *
+ * Every type in `core.re` follows the same design contract:
+ * - Explicit construction and `deconstruct(...)` ownership with zero GC pauses.
+ * - Flat backing storage (`ByteBuffer`, `ChunkedList`, `Ring`, `BitPool`) for
+ *   deterministic latency and `#hotcode`-friendly paths.
+ * - Deterministic non-cryptographic hashing (`Hash`, `HashMap`, `HashSet`,
+ *   `SymbolTable`) and lightweight lock primitives (`SpinLock`).
+ *
+ * @see core.re.ByteBuffer
+ * @see core.re.HashMap
+ * @see core.re.HashSet
+ * @see core.re.SymbolTable
+ * @see core.re.BitPool
+ * @see core.re.Ring
+ * @see core.re.SpinLock
+ */
+#document
+#package core.re
