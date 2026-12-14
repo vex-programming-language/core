@@ -216,6 +216,20 @@ class String {
     }
 
     /**
+     * Returns true when text is non-null and contains at least one byte.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param text candidate string
+     * @return true when non-null and non-empty
+     * @see String.isEmpty
+     */
+    #hotcode
+    bool hasText(string text) {
+        return text != null && text.len > (bytes) 0;
+    }
+
+    /**
      * Returns true if a and b have identical byte contents.
      *
      * @param a first string
@@ -388,6 +402,63 @@ class String {
      */
     bool contains(string text, string needle) {
         return indexOf(text, needle) >= 0;
+    }
+
+    /**
+     * Returns true if text begins with any of the candidate prefixes,
+     * short-circuiting on the first match with zero allocations.
+     *
+     * @param text     source string
+     * @param prefixes variadic prefix strings
+     * @return true when text starts with at least one prefix
+     * @see String.startsWith
+     */
+    #hotcode
+    bool startsWithAny(string text, string... prefixes) {
+        for (bytes i = 0; i < prefixes.len; i++) {
+            if (startsWith(text, prefixes[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if text ends with any of the candidate suffixes,
+     * short-circuiting on the first match with zero allocations.
+     *
+     * @param text     source string
+     * @param suffixes variadic suffix strings
+     * @return true when text ends with at least one suffix
+     * @see String.endsWith
+     */
+    #hotcode
+    bool endsWithAny(string text, string... suffixes) {
+        for (bytes i = 0; i < suffixes.len; i++) {
+            if (endsWith(text, suffixes[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true if any of the candidate needles occurs inside text,
+     * short-circuiting on the first match with zero allocations.
+     *
+     * @param text    haystack string
+     * @param needles variadic substring needles
+     * @return true when at least one needle is found in text
+     * @see String.contains
+     */
+    #hotcode
+    bool containsAny(string text, string... needles) {
+        for (bytes i = 0; i < needles.len; i++) {
+            if (contains(text, needles[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
