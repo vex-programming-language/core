@@ -1,0 +1,132 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Cold runtime loader for precompiled `.vexc` plugin modules.
+ *
+ * `Compiler.load(path)` reads a `.vexc` module from disk, verifies its header
+ * and format version, and compiles its exported functions into the active
+ * runtime (native ARM64 JIT when running under `--jit`, or VM bytecode under
+ * `--interp`). Individual `#export` functions are then resolved with
+ * `Function.get(mod, "name")`.
+ *
+ * Example:
+ * ```vex
+ * Class mod = Compiler.loadUntrusted("plugin.vexc");
+ * i64 fn(i64, i64) add = Function.get(mod, "add");
+ * ```
+ *
+ * @see core.lang.Function
+ * @see core.lang.Class
+ */
+class Compiler {
+    /**
+     * Loads and prepares a `.vexc` module from disk for dynamic function lookup.
+     *
+     * Cold path (not `#hotcode`-safe). Returns a `Class` handle representing
+     * the loaded module, or `null` if loading fails.
+     *
+     * @param path filesystem path to a `.vexc` file
+     * @return loaded module handle, or null on failure
+     * @see Function.get
+     */
+    #intrinsic
+    Class load(string path);
+
+    /**
+     * Loads a `.vexc` module in strict untrusted mode, stripping all
+     * Doctor `PROVED_*` flags so every bounds, slice, div, and handle check
+     * runs at execution time.
+     *
+     * Cold path (not `#hotcode`-safe). Returns a `Class` handle representing
+     * the loaded module, or `null` if loading or verification fails.
+     *
+     * @param path filesystem path to a `.vexc` file
+     * @return loaded module handle, or null on failure
+     * @see Function.get
+     */
+    #intrinsic
+    Class loadUntrusted(string path);
+
+    /**
+     * Loads a `.vexc` module only if its Ed25519 signature trailer verifies
+     * against the pinned 32-byte public key.
+     *
+     * Cold path (not `#hotcode`-safe). Returns `null` if unsigned, tampered,
+     * or signed by a different key.
+     *
+     * @param path      filesystem path to a signed `.vexc` file
+     * @param pubKeyHex 64-character hex Ed25519 public key or key file path
+     * @return loaded module handle, or null on verification failure
+     * @see Function.get
+     */
+    #intrinsic
+    Class loadTrusted(string path, string pubKeyHex);
+
+    /**
+     * Compiles Vex source text in memory and loads the resulting module.
+     *
+     * Requires the scripting host runtime (`vexrun-script`) to register a
+     * source compiler callback. Returns `null` if no callback is registered
+     * or compilation fails; inspect `Compiler.lastError()` for details.
+     *
+     * @param source Vex source code string
+     * @return loaded module handle, or null on failure
+     * @see Function.get
+     * @see Compiler.lastError
+     */
+    #intrinsic
+    Class loadSource(string source);
+
+    /**
+     * Compiles a Vex source file from disk in memory and loads the resulting module.
+     *
+     * Requires the scripting host runtime (`vexrun-script`) to register a
+     * source compiler callback. Returns `null` on failure; inspect
+     * `Compiler.lastError()` for details.
+     *
+     * @param path filesystem path to a `.vex` source file
+     * @return loaded module handle, or null on failure
+     * @see Function.get
+     * @see Compiler.lastError
+     */
+    #intrinsic
+    Class loadFile(string path);
+
+    /**
+     * Returns the diagnostic message from the most recent failed
+     * `Compiler.load*` call on the current thread, or an empty string.
+     *
+     * @return last error message string
+     */
+    #intrinsic
+    string lastError();
+
+    /**
+     * Unloads a dynamically loaded module, releasing its JIT code and arena.
+     *
+     * Subsequent calls to functions obtained from `mod` will trap.
+     *
+     * @param mod loaded module handle returned by `Compiler.load*`
+     * @return true if the module was unloaded, false if invalid or already unloaded
+     */
+    #intrinsic
+    bool unload(Class mod);
+}
