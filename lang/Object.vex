@@ -150,6 +150,45 @@ class Object {
     bool isNull(any value);
 
     /**
+     * Returns true when at least one of the given values is null, short-circuiting
+     * on the first null value with zero allocations.
+     *
+     * @param values variadic handles, slices, strings, or any values
+     * @return true when any value is null
+     * @see Object.allNull
+     * @see Object.allLive
+     */
+    #intrinsic
+    #hotcode
+    bool anyNull(any... values);
+
+    /**
+     * Returns true when every given value is null, short-circuiting on the first
+     * live value with zero allocations.
+     *
+     * @param values variadic handles, slices, strings, or any values
+     * @return true when all values are null
+     * @see Object.anyNull
+     * @see Object.allLive
+     */
+    #intrinsic
+    #hotcode
+    bool allNull(any... values);
+
+    /**
+     * Returns true when every given value is non-null (live), short-circuiting on
+     * the first null value with zero allocations.
+     *
+     * @param values variadic handles, slices, strings, or any values
+     * @return true when no value is null
+     * @see Object.anyNull
+     * @see Object.allNull
+     */
+    #intrinsic
+    #hotcode
+    bool allLive(any... values);
+
+    /**
      * Asserts that `value` is non-null; if null, prints a source-tagged
      * `NULL_FAULT` diagnostic to stderr and aborts immediately (`SIGABRT`).
      *
