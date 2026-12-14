@@ -115,4 +115,19 @@ class Function {
      */
     #intrinsic
     u64 address(any fnRef);
+
+    /**
+     * Resolves an `#export`-annotated function by name from a dynamically
+     * loaded `.vexc` module handle returned by `Compiler.load(...)`.
+     *
+     * Cold lookup; once resolved, invoking the returned function handle runs
+     * directly without further lookup overhead.
+     *
+     * @param mod  loaded `.vexc` class handle from Compiler.load
+     * @param name exact exported function name inside the module
+     * @return callable function handle, or null if not exported
+     * @see Compiler.load
+     */
+    #intrinsic
+    any get(Class mod, string name);
 }
