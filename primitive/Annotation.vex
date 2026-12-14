@@ -47,9 +47,27 @@ class Annotation {
 
     struct {
         string name;
+        u32 targets;
+        u8 retention;
+        bool repeatable;
+        bool inherited;
     }
 
-    private construct() {}
+    /**
+     * Constructs an annotation policy descriptor.
+     *
+     * @param targets    bitmask of allowed `AnnotationTarget` placements
+     * @param retention  `AnnotationRetention` level (`SOURCE`, `VEXC`, or `RUNTIME`)
+     * @param repeatable whether the annotation may appear more than once on an item
+     * @param inherited  whether subclasses inherit this annotation from their parent
+     */
+    construct(u32 targets, u8 retention, bool repeatable, bool inherited) {
+        self.name = "";
+        self.targets = targets;
+        self.retention = retention;
+        self.repeatable = repeatable;
+        self.inherited = inherited;
+    }
 
     /**
      * Marks a method as overriding a method declared in an abstract superclass.
@@ -57,7 +75,7 @@ class Annotation {
      * The compiler verifies that a matching superclass signature exists and rejects
      * mismatched parameter or return types at compile time.
      */
-    Annotation #override();
+    Annotation #override() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Declares a compiler-backed intrinsic whose implementation is lowered directly
@@ -66,29 +84,29 @@ class Annotation {
      * Internal compiler annotation reserved for SDK and runtime glue (such as
      * `Console`, `System`, and `Math`).
      */
-    internal Annotation #intrinsic();
+    internal Annotation #intrinsic() = Annotation(AnnotationTarget.METHOD | AnnotationTarget.CTOR, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Marks a read-only accessor method as an inlineable getter in emitted C headers.
+     * Marks a read-only accessor method as an inlineable getter.
      */
-    Annotation #getter();
+    Annotation #getter() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Marks a mutator method as an inlineable setter in emitted C headers.
+     * Marks a mutator method as an inlineable setter.
      */
-    Annotation #setter();
+    Annotation #setter() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Marks a field, variable, or parameter as immutable after initialization.
      *
      * Any subsequent assignment or increment/decrement fails with `[FINAL]`.
      */
-    Annotation #final();
+    Annotation #final() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.FIELD | AnnotationTarget.FN_FIELD | AnnotationTarget.METHOD | AnnotationTarget.PARAM | AnnotationTarget.VAR, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Seals a class or method so subclasses cannot inherit from or override it.
      */
-    Annotation #sealed();
+    Annotation #sealed() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Declares a stack-value primitive type or generic primitive wrapper (`#primitive reactive<T> { T value }`).
@@ -97,7 +115,7 @@ class Annotation {
      * on the stack with zero heap/arena allocation and read/write transparently like
      * built-in scalar primitives.
      */
-    internal Annotation #primitive();
+    internal Annotation #primitive() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.TYPE, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Records a deliberate design quirk or invariant directly in the AST instead of
@@ -105,26 +123,26 @@ class Annotation {
      *
      * @param comment one or more explanation strings documenting the intent
      */
-    Annotation #intention(string... comment);
+    Annotation #intention(string... comment) = Annotation(AnnotationTarget.ANY, AnnotationRetention.VEXC, true, false);
 
     /**
      * Emits a compiler or backend pragma directive attached to the annotated item.
      *
      * @param comment one or more pragma directive strings
      */
-    Annotation #pragma(string... comment);
+    Annotation #pragma(string... comment) = Annotation(AnnotationTarget.ANY, AnnotationRetention.VEXC, true, false);
 
     /**
      * Marks a method as an explicit overload distinguished by parameter count or types.
      */
-    Annotation #overload();
+    Annotation #overload() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Asserts that a handle parameter, field, or return value is never `null`.
      *
      * Violations are rejected by static nullability checking `[NULL]`.
      */
-    Annotation #notnull();
+    Annotation #notnull() = Annotation(AnnotationTarget.FIELD | AnnotationTarget.FN_FIELD | AnnotationTarget.PARAM | AnnotationTarget.VAR | AnnotationTarget.TYPE | AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Enforces zero heap or arena allocations inside the annotated function and its
@@ -132,12 +150,12 @@ class Annotation {
      *
      * Any allocating call inside a `#hotcode` function fails compilation with `[HOTCODE]`.
      */
-    Annotation #hotcode();
+    Annotation #hotcode() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.CTOR, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Requests tightly packed struct layout with no inter-field padding bytes.
      */
-    Annotation #packed();
+    Annotation #packed() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.STRUCT, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Marks a class as a closeable resource whose instances must be explicitly
@@ -147,17 +165,22 @@ class Annotation {
      * rejects unclosed locals (`[UNCLOSED]`), double closes (`[DOUBLE-CLOSE]`),
      * and use-after-close (`[CLOSEABLE]`) at compile time.
      */
-    Annotation #closeable();
+    Annotation #closeable() = Annotation(AnnotationTarget.CLASS, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Marks a function or compute kernel as GPU-pure and captureless.
+     * Marks a function or compute kernel as GPU-pure and captureless, with
+     * optional 1D, 2D, or 3D threadgroup dimensions (`#discrete`,
+     * `#discrete(256)`, `#discrete(16, 16)`, or `#discrete(8, 8, 4)`).
      *
      * `#discrete` automatically implies `#hotcode` (zero heap/arena allocations)
      * and forbids host I/O, OS locks (`sync<T>`), closures, recursion, and non-GPU
-     * payload types (`string`, `any`, heap classes), allowing `Parallel.run` to
-     * dispatch kernels across CPU lanes or GPU compute backends.
+     * payload types (`string`, `any`, heap classes), allowing `Parallel.run` and
+     * `GpuCompute.fromDiscrete` to dispatch kernels across CPU lanes or GPU
+     * compute backends (defaulting to workgroup `(64, 1, 1)` when omitted).
+     *
+     * @param threads up to 3 positive `u32` threadgroup dimensions (`x`, `y`, `z`)
      */
-    Annotation #discrete();
+    Annotation #discrete(u32...3 threads) = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.CTOR | AnnotationTarget.FN_FIELD, AnnotationRetention.VEXC, false, false);
 
     /**
      * Constrains a generic type parameter (`class Box<#handle T>`) or function
@@ -168,7 +191,7 @@ class Annotation {
      * Orthogonal to `#notnull`: combine `#notnull #handle` to require a non-null
      * single object handle.
      */
-    Annotation #handle();
+    Annotation #handle() = Annotation(AnnotationTarget.TYPE | AnnotationTarget.PARAM | AnnotationTarget.VAR, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Marks a class as a flat stack-allocated value struct or constrains a
@@ -186,7 +209,7 @@ class Annotation {
      * `#handle` for single class objects, or unconstrained `T` for any concrete
      * non-`any` type.
      */
-    Annotation #scalar();
+    Annotation #scalar() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.TYPE, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Refines an integer variable, parameter, or field to guarantee it is never
@@ -196,7 +219,7 @@ class Annotation {
      * targeting a `#nonzero` integer and allows division/modulo by `#nonzero`
      * values without an inline `!= 0` guard.
      */
-    Annotation #nonzero();
+    Annotation #nonzero() = Annotation(AnnotationTarget.FIELD | AnnotationTarget.PARAM | AnnotationTarget.VAR | AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Refines a signed integer variable, parameter, or field to guarantee it is
@@ -206,5 +229,73 @@ class Annotation {
      * positive (`>= 1`) integers. Applying `#absolute` to an unsigned type emits
      * warning `[W-ANNOT-001]`.
      */
-    Annotation #absolute();
+    Annotation #absolute() = Annotation(AnnotationTarget.FIELD | AnnotationTarget.PARAM | AnnotationTarget.VAR | AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Marks a slice or string parameter whose element bounds are hoisted to callers.
+     *
+     * Doctor infers the index-to-length obligations inside the callee (including
+     * constant offsets and bubbled calls into other `#bounded` helpers) and
+     * requires non-`#bounded` callers to prove those bounds before calling.
+     */
+    Annotation #bounded() = Annotation(AnnotationTarget.PARAM, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Marks a `.vex` file or class as a documentation-carrying unit whose
+     * package, class, field, and method Javadoc blocks are embedded in the
+     * `.vexc` `DOCS` section.
+     *
+     * At file scope, `#document` also allows doc-only package files that do
+     * not declare a `class` body.
+     */
+    Annotation #document() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.FILE, AnnotationRetention.VEXC, false, false);
+
+    /**
+     * Declares a top-level package manifest block (`#manifest { ... }`) in
+     * `manifest.vex`, specifying `name`, `package`, `version`, `mount`, `tier`,
+     * `min_vexc`, `privileged`, and `deps`.
+     *
+     * A `manifest.vex` file cannot declare classes or extra top-level items.
+     */
+    Annotation #manifest() = Annotation(AnnotationTarget.FILE, AnnotationRetention.VEXC, false, false);
+
+    /**
+     * Exports a static function in a compiled `.vexc` unit so hosts can resolve
+     * and invoke it dynamically via `Compiler.load(...)` and `Function.get(...)`.
+     *
+     * `#export` functions cannot take `self` and may only return `void`/`fn`,
+     * primitives (including primitive slices), `core.*` classes, built-in
+     * classes, or `any`.
+     */
+    Annotation #export() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.VEXC, false, false);
+
+    /**
+     * Compiles the annotated statement block only on Apple Silicon (macOS ARM64).
+     */
+    Annotation #platform_apple_silicon() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated statement block only on macOS x86_64.
+     */
+    Annotation #platform_apple_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated statement block only on Windows ARM64.
+     */
+    Annotation #platform_win_arm() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated statement block only on Windows x86_64.
+     */
+    Annotation #platform_win_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated statement block only on Linux x86_64.
+     */
+    Annotation #platform_linux_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated statement block only on Linux ARM64.
+     */
+    Annotation #platform_linux_arm() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 }
