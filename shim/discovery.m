@@ -15,6 +15,7 @@
 #import <AppKit/AppKit.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
+#import <objc/message.h>
 #pragma pop_macro("atomic")
 #pragma pop_macro("readonly")
 #endif
@@ -37,8 +38,8 @@ typedef struct VexDiscDisplay {
 
 static atomic_bool s_discBootstrapped = false;
 
-static utf8 s_hwOs[64] = "macOS";
-static utf8 s_hwArch[64] = "arm64";
+static utf8 s_hwOs[64] = "unknown";
+static utf8 s_hwArch[64] = "unknown";
 static utf8 s_hwModel[128] = "";
 static utf8 s_hwCpuBrand[128] = "";
 static i32 s_hwCpuCores = 0;
@@ -51,15 +52,15 @@ static bool s_hwHasBattery = false;
 static f32 s_hwBatteryLevel = -1.0f;
 static utf8 s_hwBatteryStatus[32] = "None";
 
-static utf8 s_gpuName[128] = "Apple M-Series GPU";
-static i32 s_gpuVendorId = 0x106B;
+static utf8 s_gpuName[128] = "none";
+static i32 s_gpuVendorId = 0;
 static i32 s_gpuDeviceId = 0;
-static utf8 s_gpuApi[32] = "Metal/Vulkan";
-static bool s_gpuUnifiedMemory = true;
-static bool s_gpuComputeShaders = true;
-static bool s_gpuMeshShaders = true;
-static bool s_gpuRayTracing = true;
-static i32 s_gpuMaxTextureSize = 16384;
+static utf8 s_gpuApi[32] = "none";
+static bool s_gpuUnifiedMemory = false;
+static bool s_gpuComputeShaders = false;
+static bool s_gpuMeshShaders = false;
+static bool s_gpuRayTracing = false;
+static i32 s_gpuMaxTextureSize = 0;
 static u64 s_gpuVramTotal = 0;
 static u64 s_gpuVramAvailable = 0;
 
@@ -99,6 +100,12 @@ fn vex_sys_disc_bootstrap(void)
     }
 
 #if defined(__APPLE__)
+    vex_sys_copy_str(s_hwOs, sizeof(s_hwOs), "macOS");
+#if defined(__x86_64__)
+    vex_sys_copy_str(s_hwArch, sizeof(s_hwArch), "x86_64");
+#else
+    vex_sys_copy_str(s_hwArch, sizeof(s_hwArch), "arm64");
+#endif
     @autoreleasepool {
         u64 memsize = 0;
         bytes len = sizeof(memsize);
@@ -175,9 +182,30 @@ fn vex_sys_disc_bootstrap(void)
         id<MTLDevice> defaultDevice = MTLCreateSystemDefaultDevice();
         if (defaultDevice != nil) {
             vex_sys_copy_str(s_gpuName, sizeof(s_gpuName), [[defaultDevice name] UTF8String]);
+            s_gpuVendorId = 0x106B;
             s_gpuUnifiedMemory = [defaultDevice hasUnifiedMemory];
+            s_gpuComputeShaders = true;
+            s_gpuMaxTextureSize = 16384;
             s_gpuVramTotal = (u64) [defaultDevice recommendedMaxWorkingSetSize];
             vex_sys_copy_str(s_gpuApi, sizeof(s_gpuApi), "Metal 3 / Vulkan 1.3");
+            s_gpuRayTracing = false;
+            if ([defaultDevice respondsToSelector:@selector(supportsRaytracing)]) {
+                s_gpuRayTracing = ((BOOL (*)(id, SEL)) objc_msgSend)(defaultDevice, @selector(supportsRaytracing)) ? true : false;
+            }
+            s_gpuMeshShaders = false;
+            if ([defaultDevice respondsToSelector:@selector(supportsFamily:)]) {
+#if defined(MTLGPUFamilyMetal3)
+                if ([defaultDevice supportsFamily:MTLGPUFamilyMetal3]) {
+                    s_gpuMeshShaders = true;
+                }
+#endif
+#if defined(MTLGPUFamilyApple7)
+                if ([defaultDevice supportsFamily:MTLGPUFamilyApple7]) {
+                    s_gpuMeshShaders = true;
+                }
+#endif
+            }
+            [defaultDevice release];
         }
 
         CGDirectDisplayID displayList[kVexMaxDiscDisplays];
