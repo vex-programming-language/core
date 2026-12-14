@@ -542,4 +542,108 @@ class Array<T> {
      */
     #intrinsic
     bytes count(any src, any pred);
+
+    /**
+     * Returns true when `src` is null or has zero elements.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param src source slice block `T[]`
+     * @return true when null or empty
+     * @see Array.hasItems
+     */
+    #intrinsic
+    #hotcode
+    bool isEmpty(any src);
+
+    /**
+     * Returns true when `src` is non-null and has at least one element.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param src source slice block `T[]`
+     * @return true when non-null and non-empty
+     * @see Array.isEmpty
+     */
+    #intrinsic
+    #hotcode
+    bool hasItems(any src);
+
+    /**
+     * Returns true when `value` appears anywhere in `data`.
+     *
+     * O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack `i32[]` slice
+     * @param value target value
+     * @return true when `value` is present
+     * @see Array.indexOf
+     */
+    #hotcode
+    bool has(i32[] data, i32 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true when `value` appears anywhere in `data`.
+     *
+     * O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack `i64[]` slice
+     * @param value target value
+     * @return true when `value` is present
+     * @see Array.indexOf
+     */
+    #hotcode
+    bool has(i64[] data, i64 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true when `value` appears anywhere in `data`.
+     *
+     * O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack `u32[]` slice
+     * @param value target value
+     * @return true when `value` is present
+     */
+    #hotcode
+    bool has(u32[] data, u32 value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns true when `value` appears anywhere in `data`.
+     *
+     * O(n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param data  haystack `string[]` slice
+     * @param value target string
+     * @return true when `value` is present
+     */
+    #hotcode
+    bool has(string[] data, string value) {
+        for (bytes i = 0; i < data.len; i++) {
+            if (data[i] == value) {
+                return true;
+            }
+        }
+        return false;
+    }
 }
