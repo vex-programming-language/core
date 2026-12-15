@@ -132,7 +132,11 @@ class Calc {
      * @param self parser cursor
      */
     private fn skipWhitespace(self) {
-        while (self.pos < self.len && Calc.isSpace((u8) self.expr[self.pos])) {
+        string ex = self.expr;
+        if (ex == null) {
+            return;
+        }
+        while (self.pos < ex.len && Calc.isSpace((u8) ex[self.pos])) {
             self.pos = self.pos + 1;
         }
     }
@@ -147,12 +151,20 @@ class Calc {
      * @return true if equal
      */
     private bool matchName(self, bytes start, bytes end, string target) {
+        string ex = self.expr;
+        if (ex == null || target == null || start > end || end > ex.len) {
+            return false;
+        }
         bytes n = end - start;
         if (n != target.len) {
             return false;
         }
         for (bytes i = 0; i < n; i++) {
-            if (Calc.toLowerAscii((u8) self.expr[start + i]) != (u8) target[i]) {
+            bytes idx = start + i;
+            if (idx >= ex.len) {
+                return false;
+            }
+            if (Calc.toLowerAscii((u8) ex[idx]) != (u8) target[i]) {
                 return false;
             }
         }
@@ -166,20 +178,25 @@ class Calc {
      * @return parsed f64 value, or 0.0 with hasError set on invalid syntax
      */
     private f64 parseNumber(self) {
+        string ex = self.expr;
+        if (ex == null) {
+            self.hasError = true;
+            return 0.0;
+        }
         f64 val = 0.0;
         bool hasDigits = false;
 
-        while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
-            val = val * 10.0 + (f64) ((u8) self.expr[self.pos] - (u8) '0');
+        while (self.pos < ex.len && Calc.isDigit((u8) ex[self.pos])) {
+            val = val * 10.0 + (f64) ((u8) ex[self.pos] - (u8) '0');
             self.pos = self.pos + 1;
             hasDigits = true;
         }
 
-        if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) '.') {
+        if (self.pos < ex.len && (u8) ex[self.pos] == (u8) '.') {
             self.pos = self.pos + 1;
             f64 scale = 0.1;
-            while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
-                val = val + (f64) ((u8) self.expr[self.pos] - (u8) '0') * scale;
+            while (self.pos < ex.len && Calc.isDigit((u8) ex[self.pos])) {
+                val = val + (f64) ((u8) ex[self.pos] - (u8) '0') * scale;
                 scale = scale * 0.1;
                 self.pos = self.pos + 1;
                 hasDigits = true;
@@ -191,19 +208,19 @@ class Calc {
             return 0.0;
         }
 
-        if (self.pos < self.len && ((u8) self.expr[self.pos] == (u8) 'e' || (u8) self.expr[self.pos] == (u8) 'E')) {
+        if (self.pos < ex.len && ((u8) ex[self.pos] == (u8) 'e' || (u8) ex[self.pos] == (u8) 'E')) {
             bytes expSave = self.pos;
             self.pos = self.pos + 1;
             bool expNeg = false;
-            if (self.pos < self.len && ((u8) self.expr[self.pos] == (u8) '+' || (u8) self.expr[self.pos] == (u8) '-')) {
-                expNeg = (u8) self.expr[self.pos] == (u8) '-';
+            if (self.pos < ex.len && ((u8) ex[self.pos] == (u8) '+' || (u8) ex[self.pos] == (u8) '-')) {
+                expNeg = (u8) ex[self.pos] == (u8) '-';
                 self.pos = self.pos + 1;
             }
             i32 expVal = 0;
             bool expDigits = false;
-            while (self.pos < self.len && Calc.isDigit((u8) self.expr[self.pos])) {
+            while (self.pos < ex.len && Calc.isDigit((u8) ex[self.pos])) {
                 if (expVal < 10000) {
-                    expVal = expVal * 10 + (i32) ((u8) self.expr[self.pos] - (u8) '0');
+                    expVal = expVal * 10 + (i32) ((u8) ex[self.pos] - (u8) '0');
                 }
                 self.pos = self.pos + 1;
                 expDigits = true;
@@ -273,13 +290,18 @@ class Calc {
      * @return evaluated primary value
      */
     private f64 parsePrimary(self) {
+        string ex = self.expr;
+        if (ex == null) {
+            self.hasError = true;
+            return 0.0;
+        }
         Calc.skipWhitespace(self);
-        if (self.pos >= self.len) {
+        if (self.pos >= ex.len) {
             self.hasError = true;
             return 0.0;
         }
 
-        u8 ch = (u8) self.expr[self.pos];
+        u8 ch = (u8) ex[self.pos];
         if (ch == (u8) '+') {
             self.pos = self.pos + 1;
             return Calc.parsePrimary(self);
@@ -293,7 +315,7 @@ class Calc {
             self.pos = self.pos + 1;
             f64 val = Calc.parseExpression(self);
             Calc.skipWhitespace(self);
-            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ')') {
+            if (self.pos < ex.len && (u8) ex[self.pos] == (u8) ')') {
                 self.pos = self.pos + 1;
             } else {
                 self.hasError = true;
@@ -307,7 +329,7 @@ class Calc {
 
         if (Calc.isAlpha(ch) || ch == (u8) '_') {
             bytes start = self.pos;
-            while (self.pos < self.len && (Calc.isAlnum((u8) self.expr[self.pos]) || (u8) self.expr[self.pos] == (u8) '_')) {
+            while (self.pos < ex.len && (Calc.isAlnum((u8) ex[self.pos]) || (u8) ex[self.pos] == (u8) '_')) {
                 self.pos = self.pos + 1;
             }
             bytes end = self.pos;
@@ -317,7 +339,7 @@ class Calc {
             if (Calc.matchName(self, start, end, "e")) { return Math.E; }
             if (Calc.matchName(self, start, end, "tau")) { return Math.TAU; }
 
-            if (self.pos >= self.len || (u8) self.expr[self.pos] != (u8) '(') {
+            if (self.pos >= ex.len || (u8) ex[self.pos] != (u8) '(') {
                 self.hasError = true;
                 return 0.0;
             }
@@ -327,17 +349,17 @@ class Calc {
             f64 arg2 = 0.0;
             f64 arg3 = 0.0;
             Calc.skipWhitespace(self);
-            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ',') {
+            if (self.pos < ex.len && (u8) ex[self.pos] == (u8) ',') {
                 self.pos = self.pos + 1;
                 arg2 = Calc.parseExpression(self);
                 Calc.skipWhitespace(self);
-                if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ',') {
+                if (self.pos < ex.len && (u8) ex[self.pos] == (u8) ',') {
                     self.pos = self.pos + 1;
                     arg3 = Calc.parseExpression(self);
                     Calc.skipWhitespace(self);
                 }
             }
-            if (self.pos < self.len && (u8) self.expr[self.pos] == (u8) ')') {
+            if (self.pos < ex.len && (u8) ex[self.pos] == (u8) ')') {
                 self.pos = self.pos + 1;
             } else {
                 self.hasError = true;
@@ -358,9 +380,13 @@ class Calc {
      * @return evaluated factor value
      */
     private f64 parseFactor(self) {
+        string ex = self.expr;
         f64 base = Calc.parsePrimary(self);
+        if (ex == null) {
+            return base;
+        }
         Calc.skipWhitespace(self);
-        while (self.pos < self.len && (u8) self.expr[self.pos] == (u8) '^') {
+        while (self.pos < ex.len && (u8) ex[self.pos] == (u8) '^') {
             self.pos = self.pos + 1;
             f64 expVal = Calc.parseFactor(self);
             base = Math.pow(base, expVal);
@@ -376,13 +402,17 @@ class Calc {
      * @return evaluated term value
      */
     private f64 parseTerm(self) {
+        string ex = self.expr;
         f64 left = Calc.parseFactor(self);
+        if (ex == null) {
+            return left;
+        }
         Calc.skipWhitespace(self);
-        while (self.pos < self.len &&
-               ((u8) self.expr[self.pos] == (u8) '*' ||
-                (u8) self.expr[self.pos] == (u8) '/' ||
-                (u8) self.expr[self.pos] == (u8) '%')) {
-            u8 op = (u8) self.expr[self.pos];
+        while (self.pos < ex.len &&
+               ((u8) ex[self.pos] == (u8) '*' ||
+                (u8) ex[self.pos] == (u8) '/' ||
+                (u8) ex[self.pos] == (u8) '%')) {
+            u8 op = (u8) ex[self.pos];
             self.pos = self.pos + 1;
             f64 right = Calc.parseFactor(self);
             if (op == (u8) '*') {
@@ -412,12 +442,16 @@ class Calc {
      * @return evaluated expression value
      */
     private f64 parseExpression(self) {
+        string ex = self.expr;
         f64 left = Calc.parseTerm(self);
+        if (ex == null) {
+            return left;
+        }
         Calc.skipWhitespace(self);
-        while (self.pos < self.len &&
-               ((u8) self.expr[self.pos] == (u8) '+' ||
-                (u8) self.expr[self.pos] == (u8) '-')) {
-            u8 op = (u8) self.expr[self.pos];
+        while (self.pos < ex.len &&
+               ((u8) ex[self.pos] == (u8) '+' ||
+                (u8) ex[self.pos] == (u8) '-')) {
+            u8 op = (u8) ex[self.pos];
             self.pos = self.pos + 1;
             f64 right = Calc.parseTerm(self);
             if (op == (u8) '+') {
@@ -444,7 +478,7 @@ class Calc {
      * @return true on success, false on error
      */
     bool eval(string expr, f64[] outValue) {
-        if (expr == null || outValue.len == 0) {
+        if (expr == null || outValue.len < 1) {
             return false;
         }
         Calc cp = Calc(expr);
@@ -473,7 +507,7 @@ class Calc {
      * @return true on success, false on error
      */
     bool evalFloat(string expr, f32[] outValue) {
-        if (outValue.len == 0) {
+        if (outValue.len < 1) {
             return false;
         }
         f64[] buf = f64[1];

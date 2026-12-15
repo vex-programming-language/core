@@ -18,6 +18,7 @@
 
 #package core.structures
 
+#import core.lang.System
 #import core.structures.List
 
 /**
@@ -129,17 +130,27 @@ class ArrayList : List {
     #override
     fn add(self, T value) {
         if (self.count == self.cap) {
-            bytes nextCap = self.cap * 2;
+            bytes nextCap = (self.cap > 0) ? (self.cap * 2) : 4;
+            T[] oldData = self.data;
             T[] grown = T[nextCap];
-            for (bytes i = 0; i < self.count; ++i) {
-                grown[i] = self.data[i];
+            bytes copyLen = self.count;
+            if (copyLen > oldData.len || copyLen > grown.len) {
+                copyLen = (oldData.len < grown.len) ? oldData.len : grown.len;
+            }
+            for (bytes i = 0; i < copyLen; ++i) {
+                grown[i] = oldData[i];
             }
             deconstruct(self.data);
             self.data = grown;
             self.cap = nextCap;
         }
-        self.data[self.count] = value;
-        self.count = self.count + 1;
+        T[] d = self.data;
+        bytes idx = self.count;
+        if (idx >= d.len) {
+            return;
+        }
+        d[idx] = value;
+        self.count = idx + 1;
     }
 
     /**
@@ -154,7 +165,11 @@ class ArrayList : List {
      */
     #override
     T get(self, bytes idx) {
-        return self.data[idx];
+        T[] d = self.data;
+        if (idx >= d.len) {
+            System.crash("ArrayList.get: index out of bounds");
+        }
+        return d[idx];
     }
 
     /**
@@ -169,7 +184,11 @@ class ArrayList : List {
      */
     #override
     fn set(self, bytes idx, T value) {
-        self.data[idx] = value;
+        T[] d = self.data;
+        if (idx >= d.len) {
+            System.crash("ArrayList.set: index out of bounds");
+        }
+        d[idx] = value;
     }
 
     /**
@@ -183,8 +202,16 @@ class ArrayList : List {
      */
     #override
     T pop(self) {
-        self.count = self.count - 1;
-        return self.data[self.count];
+        T[] d = self.data;
+        if (self.count == 0) {
+            System.crash("ArrayList.pop: empty list");
+        }
+        bytes idx = self.count - 1;
+        if (idx >= d.len) {
+            System.crash("ArrayList.pop: index out of bounds");
+        }
+        self.count = idx;
+        return d[idx];
     }
 
     /**

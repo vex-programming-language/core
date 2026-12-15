@@ -154,18 +154,33 @@ class Find {
             return -1;
         }
 
-        for (bytes i = 0; i <= tlen - plen; i++) {
+        for (bytes i = 0; i + plen <= tlen; i++) {
             bool matched = true;
             for (bytes j = 0; j < plen; j++) {
-                if (Find.normalizeChar((u8) text[i + j], caseSensitive) != Find.normalizeChar((u8) pattern[j], caseSensitive)) {
+                bytes tidx = i + j;
+                if (tidx >= text.len) {
+                    matched = false;
+                    break;
+                }
+                if (Find.normalizeChar((u8) text[tidx], caseSensitive) != Find.normalizeChar((u8) pattern[j], caseSensitive)) {
                     matched = false;
                     break;
                 }
             }
             if (matched) {
                 if (exactWord) {
-                    bool leftOk = (i == 0) || Find.isWordBoundary((u8) text[i - 1]);
-                    bool rightOk = (i + plen == tlen) || Find.isWordBoundary((u8) text[i + plen]);
+                    bool leftOk = true;
+                    if (i > 0) {
+                        bytes prev = i - 1;
+                        if (prev < text.len) {
+                            leftOk = Find.isWordBoundary((u8) text[prev]);
+                        }
+                    }
+                    bool rightOk = true;
+                    bytes rightIdx = i + plen;
+                    if (rightIdx < text.len) {
+                        rightOk = Find.isWordBoundary((u8) text[rightIdx]);
+                    }
                     if (!leftOk || !rightOk) {
                         continue;
                     }

@@ -122,9 +122,14 @@ class SegmentIndex {
         self.segHead = i32[sCap];
         self.segTail = i32[sCap];
         self.segPostCount = u32[sCap];
+        i32[] lHead = self.segHead;
+        i32[] lTail = self.segTail;
         for (bytes i = 0; i < sCap; i++) {
-            self.segHead[i] = -1;
-            self.segTail[i] = -1;
+            if (i >= lHead.len || i >= lTail.len) {
+                break;
+            }
+            lHead[i] = -1;
+            lTail[i] = -1;
         }
 
         self.postCount = 0;
@@ -194,11 +199,18 @@ class SegmentIndex {
         self.entryCount = 0;
         self.segCount = 0;
         self.postCount = 0;
+        u8[] lStates = self.segStates;
+        i32[] lHead = self.segHead;
+        i32[] lTail = self.segTail;
+        u32[] lPostCount = self.segPostCount;
         for (bytes i = 0; i < self.segCap; i++) {
-            self.segStates[i] = 0;
-            self.segHead[i] = -1;
-            self.segTail[i] = -1;
-            self.segPostCount[i] = 0;
+            if (i >= lStates.len || i >= lHead.len || i >= lTail.len || i >= lPostCount.len) {
+                break;
+            }
+            lStates[i] = 0;
+            lHead[i] = -1;
+            lTail[i] = -1;
+            lPostCount[i] = 0;
         }
     }
 
@@ -272,7 +284,14 @@ class SegmentIndex {
                         return -1;
                     }
                     for (bytes k = 0; k < len; k++) {
-                        out[k] = (u8) path[start + k];
+                        bytes sIdx = start + k;
+                        if (k >= out.len || sIdx >= path.len) {
+                            return -1;
+                        }
+                        out[k] = (u8) path[sIdx];
+                    }
+                    if (len >= out.len) {
+                        return -1;
                     }
                     out[len] = 0;
                     return (i32) len;
@@ -293,18 +312,24 @@ class SegmentIndex {
      */
     private bytes foldName(string path, u8[] outBuf) {
         bytes n = path.len;
-        if (n == 0 || n > SEGMENT_NAME_MAX) {
+        if (n == 0 || n > SEGMENT_NAME_MAX || outBuf.len < n + 1) {
             return 0;
         }
         if (SegmentIndex.segmentCount(path) == 0) {
             return 0;
         }
         for (bytes i = 0; i < n; i++) {
+            if (i >= path.len || i >= outBuf.len) {
+                return 0;
+            }
             u8 c = (u8) path[i];
             if (c >= 65 && c <= 90) {
                 c = c + 32;
             }
             outBuf[i] = c;
+        }
+        if (n >= outBuf.len) {
+            return 0;
         }
         outBuf[n] = 0;
         return n;
@@ -322,7 +347,11 @@ class SegmentIndex {
         u64 h = 0xCBF29CE484222325;
         u64 prime = 0x100000001B3;
         for (bytes i = 0; i < len; i++) {
-            h = h ^ (u64) buf[offset + i];
+            bytes idx = offset + i;
+            if (idx >= buf.len) {
+                break;
+            }
+            h = h ^ (u64) buf[idx];
             h = h * prime;
         }
         return Hash.mix64(h);
@@ -344,7 +373,12 @@ class SegmentIndex {
             return false;
         }
         for (bytes i = 0; i < aLen; i++) {
-            if (a[aOff + i] != b[bOff + i]) {
+            bytes ai = aOff + i;
+            bytes bi = bOff + i;
+            if (ai >= a.len || bi >= b.len) {
+                return false;
+            }
+            if (a[ai] != b[bi]) {
                 return false;
             }
         }
@@ -365,8 +399,13 @@ class SegmentIndex {
     private i32 bytesCompare(u8[] a, bytes aOff, bytes aLen, u8[] b, bytes bOff, bytes bLen) {
         bytes minLen = (aLen < bLen) ? aLen : bLen;
         for (bytes i = 0; i < minLen; i++) {
-            u8 ca = a[aOff + i];
-            u8 cb = b[bOff + i];
+            bytes ai = aOff + i;
+            bytes bi = bOff + i;
+            if (ai >= a.len || bi >= b.len) {
+                break;
+            }
+            u8 ca = a[ai];
+            u8 cb = b[bi];
             if (ca != cb) {
                 return (ca < cb) ? -1 : 1;
             }
@@ -393,15 +432,26 @@ class SegmentIndex {
         any[] nextPayloads = any[nCap];
         u32[] nextSegs = u32[nCap];
 
+        u8[] lNames = self.entryNames;
+        u32[] lLens = self.entryNameLens;
+        any[] lPayloads = self.entryPayloads;
+        u32[] lSegs = self.entrySegCounts;
         bytes copyNameBytes = (bytes) self.entryCount * SEGMENT_NAME_BYTES;
         for (bytes i = 0; i < copyNameBytes; i++) {
-            nextNames[i] = self.entryNames[i];
+            if (i >= nextNames.len || i >= lNames.len) {
+                break;
+            }
+            nextNames[i] = lNames[i];
         }
         for (u32 i = 0; i < self.entryCount; i++) {
             bytes idx = (bytes) i;
-            nextLens[idx] = self.entryNameLens[idx];
-            nextPayloads[idx] = self.entryPayloads[idx];
-            nextSegs[idx] = self.entrySegCounts[idx];
+            if (idx >= nextLens.len || idx >= lLens.len || idx >= lPayloads.len ||
+                idx >= lSegs.len || idx >= nextPayloads.len || idx >= nextSegs.len) {
+                break;
+            }
+            nextLens[idx] = lLens[idx];
+            nextPayloads[idx] = lPayloads[idx];
+            nextSegs[idx] = lSegs[idx];
         }
         deconstruct(self.entryNames);
         deconstruct(self.entryNameLens);
@@ -425,11 +475,18 @@ class SegmentIndex {
         u32[] nextEntry = u32[nCap];
         u32[] nextPos = u32[nCap];
         i32[] nextNext = i32[nCap];
+        u32[] lEntry = self.postEntry;
+        u32[] lPos = self.postPosition;
+        i32[] lNext = self.postNext;
         for (u32 i = 0; i < self.postCount; i++) {
             bytes idx = (bytes) i;
-            nextEntry[idx] = self.postEntry[idx];
-            nextPos[idx] = self.postPosition[idx];
-            nextNext[idx] = self.postNext[idx];
+            if (idx >= nextEntry.len || idx >= nextPos.len || idx >= nextNext.len ||
+                idx >= lEntry.len || idx >= lPos.len || idx >= lNext.len) {
+                break;
+            }
+            nextEntry[idx] = lEntry[idx];
+            nextPos[idx] = lPos[idx];
+            nextNext[idx] = lNext[idx];
         }
         deconstruct(self.postEntry);
         deconstruct(self.postPosition);
@@ -447,6 +504,9 @@ class SegmentIndex {
      * @param newCap target power-of-two capacity
      */
     private fn rehashSegments(self, bytes newCap) {
+        if (newCap == 0) {
+            return;
+        }
         bytes oldCap = self.segCap;
         u8[] oldKeys = self.segKeys;
         u32[] oldKeyLens = self.segKeyLens;
@@ -456,39 +516,62 @@ class SegmentIndex {
         i32[] oldTail = self.segTail;
         u32[] oldPostCount = self.segPostCount;
 
+        u8[] lKeys = u8[newCap * SEGMENT_NAME_BYTES];
+        u32[] lKeyLens = u32[newCap];
+        u64[] lHashes = u64[newCap];
+        u8[] lStates = u8[newCap];
+        i32[] lHead = i32[newCap];
+        i32[] lTail = i32[newCap];
+        u32[] lPostCount = u32[newCap];
         self.segCap = newCap;
-        self.segKeys = u8[newCap * SEGMENT_NAME_BYTES];
-        self.segKeyLens = u32[newCap];
-        self.segHashes = u64[newCap];
-        self.segStates = u8[newCap];
-        self.segHead = i32[newCap];
-        self.segTail = i32[newCap];
-        self.segPostCount = u32[newCap];
+        self.segKeys = lKeys;
+        self.segKeyLens = lKeyLens;
+        self.segHashes = lHashes;
+        self.segStates = lStates;
+        self.segHead = lHead;
+        self.segTail = lTail;
+        self.segPostCount = lPostCount;
         for (bytes i = 0; i < newCap; i++) {
-            self.segHead[i] = -1;
-            self.segTail[i] = -1;
+            if (i >= lHead.len || i >= lTail.len) {
+                break;
+            }
+            lHead[i] = -1;
+            lTail[i] = -1;
         }
 
         bytes mask = newCap - 1;
         for (bytes i = 0; i < oldCap; i++) {
+            if (i >= oldStates.len || i >= oldHashes.len || i >= oldKeyLens.len ||
+                i >= oldHead.len || i >= oldTail.len || i >= oldPostCount.len) {
+                break;
+            }
             if (oldStates[i] == 1) {
                 u64 h = oldHashes[i];
                 bytes idx = (bytes) (h & (u64) mask);
-                while (self.segStates[idx] == 1) {
+                while (idx < lStates.len && lStates[idx] == 1) {
                     idx = (idx + 1) & mask;
+                }
+                if (idx >= lStates.len || idx >= lKeyLens.len || idx >= lHashes.len ||
+                    idx >= lHead.len || idx >= lTail.len || idx >= lPostCount.len) {
+                    continue;
                 }
                 bytes dstOff = idx * SEGMENT_NAME_BYTES;
                 bytes srcOff = i * SEGMENT_NAME_BYTES;
                 u32 kLen = oldKeyLens[i];
                 for (bytes k = 0; k < (bytes) kLen; k++) {
-                    self.segKeys[dstOff + k] = oldKeys[srcOff + k];
+                    bytes dstIdx = dstOff + k;
+                    bytes srcIdx = srcOff + k;
+                    if (dstIdx >= lKeys.len || srcIdx >= oldKeys.len) {
+                        break;
+                    }
+                    lKeys[dstIdx] = oldKeys[srcIdx];
                 }
-                self.segKeyLens[idx] = kLen;
-                self.segHashes[idx] = h;
-                self.segStates[idx] = 1;
-                self.segHead[idx] = oldHead[i];
-                self.segTail[idx] = oldTail[i];
-                self.segPostCount[idx] = oldPostCount[i];
+                lKeyLens[idx] = kLen;
+                lHashes[idx] = h;
+                lStates[idx] = 1;
+                lHead[idx] = oldHead[i];
+                lTail[idx] = oldTail[i];
+                lPostCount[idx] = oldPostCount[i];
             }
         }
 
@@ -511,15 +594,25 @@ class SegmentIndex {
      * @return slot index in [0, segCap), or segCap if absent
      */
     private bytes findSegmentSlot(self, u8[] segBuf, bytes segOff, bytes segLen) {
+        if (self.segCap == 0) {
+            return self.segCap;
+        }
         u64 h = SegmentIndex.hashSliceRange(segBuf, segOff, segLen);
         bytes mask = self.segCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
+        u8[] lStates = self.segStates;
+        u64[] lHashes = self.segHashes;
+        u8[] lKeys = self.segKeys;
+        u32[] lKeyLens = self.segKeyLens;
         for (bytes probe = 0; probe < self.segCap; probe++) {
-            if (self.segStates[idx] == 0) {
+            if (idx >= lStates.len || idx >= lHashes.len || idx >= lKeyLens.len) {
+                break;
+            }
+            if (lStates[idx] == 0) {
                 return self.segCap;
             }
-            if (self.segHashes[idx] == h) {
-                if (SegmentIndex.bytesEqual(self.segKeys, idx * SEGMENT_NAME_BYTES, (bytes) self.segKeyLens[idx], segBuf, segOff, segLen)) {
+            if (lHashes[idx] == h) {
+                if (SegmentIndex.bytesEqual(lKeys, idx * SEGMENT_NAME_BYTES, (bytes) lKeyLens[idx], segBuf, segOff, segLen)) {
                     return idx;
                 }
             }
@@ -542,28 +635,50 @@ class SegmentIndex {
         if ((self.segCount + 1) * 10 >= self.segCap * 7) {
             SegmentIndex.rehashSegments(self, self.segCap * 2);
         }
+        if (self.segCap == 0) {
+            return;
+        }
         u64 h = SegmentIndex.hashSliceRange(segBuf, segOff, segLen);
         bytes mask = self.segCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
-        while (self.segStates[idx] == 1) {
-            if (self.segHashes[idx] == h) {
-                if (SegmentIndex.bytesEqual(self.segKeys, idx * SEGMENT_NAME_BYTES, (bytes) self.segKeyLens[idx], segBuf, segOff, segLen)) {
+        u8[] lStates = self.segStates;
+        u64[] lHashes = self.segHashes;
+        u8[] lKeys = self.segKeys;
+        u32[] lKeyLens = self.segKeyLens;
+        i32[] lHead = self.segHead;
+        i32[] lTail = self.segTail;
+        u32[] lPostCount = self.segPostCount;
+        while (idx < lStates.len && lStates[idx] == 1) {
+            if (idx >= lHashes.len || idx >= lKeyLens.len) {
+                break;
+            }
+            if (lHashes[idx] == h) {
+                if (SegmentIndex.bytesEqual(lKeys, idx * SEGMENT_NAME_BYTES, (bytes) lKeyLens[idx], segBuf, segOff, segLen)) {
                     break;
                 }
             }
             idx = (idx + 1) & mask;
         }
-        if (self.segStates[idx] == 0) {
+        if (idx >= lStates.len || idx >= lKeyLens.len || idx >= lHashes.len ||
+            idx >= lHead.len || idx >= lTail.len || idx >= lPostCount.len) {
+            return;
+        }
+        if (lStates[idx] == 0) {
             bytes dstOff = idx * SEGMENT_NAME_BYTES;
             for (bytes k = 0; k < segLen; k++) {
-                self.segKeys[dstOff + k] = segBuf[segOff + k];
+                bytes dstIdx = dstOff + k;
+                bytes srcIdx = segOff + k;
+                if (dstIdx >= lKeys.len || srcIdx >= segBuf.len) {
+                    break;
+                }
+                lKeys[dstIdx] = segBuf[srcIdx];
             }
-            self.segKeyLens[idx] = (u32) segLen;
-            self.segHashes[idx] = h;
-            self.segStates[idx] = 1;
-            self.segHead[idx] = -1;
-            self.segTail[idx] = -1;
-            self.segPostCount[idx] = 0;
+            lKeyLens[idx] = (u32) segLen;
+            lHashes[idx] = h;
+            lStates[idx] = 1;
+            lHead[idx] = -1;
+            lTail[idx] = -1;
+            lPostCount[idx] = 0;
             self.segCount = self.segCount + 1;
         }
 
@@ -571,21 +686,32 @@ class SegmentIndex {
             SegmentIndex.growPostings(self);
         }
         i32 pIdx = (i32) self.postCount;
-        self.postCount = self.postCount + 1;
         bytes pb = (bytes) pIdx;
-        self.postEntry[pb] = entry;
-        self.postPosition[pb] = position;
-        self.postNext[pb] = -1;
-
-        if (self.segHead[idx] < 0) {
-            self.segHead[idx] = pIdx;
-            self.segTail[idx] = pIdx;
-        } else {
-            i32 tail = self.segTail[idx];
-            self.postNext[(bytes) tail] = pIdx;
-            self.segTail[idx] = pIdx;
+        u32[] lPostEntry = self.postEntry;
+        u32[] lPostPos = self.postPosition;
+        i32[] lPostNext = self.postNext;
+        if (pb >= lPostEntry.len || pb >= lPostPos.len || pb >= lPostNext.len) {
+            return;
         }
-        self.segPostCount[idx] = self.segPostCount[idx] + 1;
+        self.postCount = self.postCount + 1;
+        lPostEntry[pb] = entry;
+        lPostPos[pb] = position;
+        lPostNext[pb] = -1;
+
+        if (lHead[idx] < 0) {
+            lHead[idx] = pIdx;
+            lTail[idx] = pIdx;
+        } else {
+            i32 tail = lTail[idx];
+            if (tail >= 0) {
+                bytes tb = (bytes) tail;
+                if (tb < lPostNext.len) {
+                    lPostNext[tb] = pIdx;
+                }
+            }
+            lTail[idx] = pIdx;
+        }
+        lPostCount[idx] = lPostCount[idx] + 1;
     }
 
     /**
@@ -610,26 +736,41 @@ class SegmentIndex {
                 SegmentIndex.growEntries(self);
             }
             entry = self.entryCount;
-            self.entryCount = entry + 1;
             bytes eb = (bytes) entry;
+            u8[] lEntryNames = self.entryNames;
+            u32[] lEntryNameLens = self.entryNameLens;
+            any[] lEntryPayloads = self.entryPayloads;
+            u32[] lEntrySegCounts = self.entrySegCounts;
+            if (eb >= lEntryNameLens.len || eb >= lEntryPayloads.len || eb >= lEntrySegCounts.len) {
+                deconstruct(folded);
+                return SEGMENT_ENTRY_NONE;
+            }
+            self.entryCount = entry + 1;
             bytes nameOff = eb * SEGMENT_NAME_BYTES;
             for (bytes i = 0; i < nLen; i++) {
-                self.entryNames[nameOff + i] = folded[i];
+                bytes dstIdx = nameOff + i;
+                if (dstIdx >= lEntryNames.len || i >= folded.len) {
+                    break;
+                }
+                lEntryNames[dstIdx] = folded[i];
             }
-            self.entryNameLens[eb] = (u32) nLen;
-            self.entryPayloads[eb] = payload;
+            lEntryNameLens[eb] = (u32) nLen;
+            lEntryPayloads[eb] = payload;
 
             u32 position = 0;
             bytes start = 0;
             for (bytes i = 0; i <= nLen; i++) {
-                if (i == nLen || folded[i] == 46) {
+                if (i == nLen || (i < folded.len && folded[i] == 46)) {
                     bytes segLen = i - start;
                     SegmentIndex.postSegment(self, entry, position, folded, start, segLen);
                     position++;
                     start = i + 1;
                 }
             }
-            self.entrySegCounts[eb] = position;
+            lEntrySegCounts = self.entrySegCounts;
+            if (eb < lEntrySegCounts.len) {
+                lEntrySegCounts[eb] = position;
+            }
         }
         deconstruct(folded);
         return entry;
@@ -645,10 +786,16 @@ class SegmentIndex {
      * @return true if (entry, position) is present
      */
     private bool findPosting(u64[] list, bytes count, u32 entry, u32 position) {
+        if (count > list.len) {
+            return false;
+        }
         bytes lo = 0;
         bytes hi = count;
         while (lo < hi) {
             bytes mid = lo + (hi - lo) / 2;
+            if (mid >= list.len) {
+                return false;
+            }
             u32 midEntry = (u32) (list[mid] >> 32);
             if (midEntry < entry) {
                 lo = mid + 1;
@@ -657,6 +804,9 @@ class SegmentIndex {
             }
         }
         for (bytes i = lo; i < count; i++) {
+            if (i >= list.len) {
+                break;
+            }
             u64 packed = list[i];
             u32 e = (u32) (packed >> 32);
             if (e != entry) {
@@ -695,8 +845,12 @@ class SegmentIndex {
         }
         bytes ea = (bytes) entryA;
         bytes eb = (bytes) entryB;
-        u32 la = self.entryNameLens[ea];
-        u32 lb = self.entryNameLens[eb];
+        u32[] lLens = self.entryNameLens;
+        if (ea >= lLens.len || eb >= lLens.len) {
+            return false;
+        }
+        u32 la = lLens[ea];
+        u32 lb = lLens[eb];
         if (la != lb) {
             return la < lb;
         }
@@ -734,9 +888,13 @@ class SegmentIndex {
         u32 start,
         u32 tier
     ) {
+        if (kept.len < 1 || cap == 0) {
+            return;
+        }
         bytes kCount = kept[0];
         bytes pos = 0;
-        while (pos < kCount && !SegmentIndex.matchBefore(self, tier, start, entry, outTiers[pos], outStarts[pos], outEntries[pos])) {
+        while (pos < kCount && pos < outTiers.len && pos < outStarts.len && pos < outEntries.len &&
+               !SegmentIndex.matchBefore(self, tier, start, entry, outTiers[pos], outStarts[pos], outEntries[pos])) {
             pos++;
         }
         if (pos >= cap) {
@@ -748,29 +906,30 @@ class SegmentIndex {
             kept[0] = size;
         }
         for (bytes i = size - 1; i > pos; i--) {
-            if (outPayloads.len >= cap) {
-                outPayloads[i] = outPayloads[i - 1];
+            bytes prev = i - 1;
+            if (outPayloads.len >= cap && i < outPayloads.len && prev < outPayloads.len) {
+                outPayloads[i] = outPayloads[prev];
             }
-            if (outEntries.len >= cap) {
-                outEntries[i] = outEntries[i - 1];
+            if (outEntries.len >= cap && i < outEntries.len && prev < outEntries.len) {
+                outEntries[i] = outEntries[prev];
             }
-            if (outStarts.len >= cap) {
-                outStarts[i] = outStarts[i - 1];
+            if (outStarts.len >= cap && i < outStarts.len && prev < outStarts.len) {
+                outStarts[i] = outStarts[prev];
             }
-            if (outTiers.len >= cap) {
-                outTiers[i] = outTiers[i - 1];
+            if (outTiers.len >= cap && i < outTiers.len && prev < outTiers.len) {
+                outTiers[i] = outTiers[prev];
             }
         }
-        if (outPayloads.len >= cap) {
+        if (outPayloads.len >= cap && pos < outPayloads.len) {
             outPayloads[pos] = payload;
         }
-        if (outEntries.len >= cap) {
+        if (outEntries.len >= cap && pos < outEntries.len) {
             outEntries[pos] = entry;
         }
-        if (outStarts.len >= cap) {
+        if (outStarts.len >= cap && pos < outStarts.len) {
             outStarts[pos] = start;
         }
-        if (outTiers.len >= cap) {
+        if (outTiers.len >= cap && pos < outTiers.len) {
             outTiers[pos] = tier;
         }
     }
@@ -809,25 +968,29 @@ class SegmentIndex {
         u8[] folded = u8[SEGMENT_NAME_BYTES];
         bytes qLen = SegmentIndex.foldName(queryStr, folded);
         bytes[] segSlots = bytes[SEGMENT_QUERY_SEGMENTS_MAX];
+        u32[] lSegPostCount = self.segPostCount;
         bytes qn = 0;
         bool missing = (qLen == 0);
         bytes rarest = 0;
         if (!missing) {
             bytes start = 0;
             for (bytes i = 0; i <= qLen; i++) {
-                if (i == qLen || folded[i] == 46) {
-                    if (qn >= SEGMENT_QUERY_SEGMENTS_MAX) {
+                if (i == qLen || (i < folded.len && folded[i] == 46)) {
+                    if (qn >= SEGMENT_QUERY_SEGMENTS_MAX || qn >= segSlots.len) {
                         missing = true;
                         break;
                     }
                     bytes slot = SegmentIndex.findSegmentSlot(self, folded, start, i - start);
-                    if (slot >= self.segCap) {
+                    if (slot >= self.segCap || slot >= lSegPostCount.len) {
                         missing = true;
                         break;
                     }
                     segSlots[qn] = slot;
-                    if (self.segPostCount[slot] < self.segPostCount[segSlots[rarest]]) {
-                        rarest = qn;
+                    if (rarest < segSlots.len) {
+                        bytes rSlot = segSlots[rarest];
+                        if (rSlot < lSegPostCount.len && lSegPostCount[slot] < lSegPostCount[rSlot]) {
+                            rarest = qn;
+                        }
                     }
                     qn++;
                     start = i + 1;
@@ -837,103 +1000,144 @@ class SegmentIndex {
         deconstruct(folded);
 
         bytes total = 0;
-        if (!missing && qn > 0) {
+        if (!missing && qn > 0 && rarest < qn && rarest < segSlots.len) {
             bytes totalPostings = 0;
-        bytes[] matOffsets = bytes[qn];
-        bytes[] matCounts = bytes[qn];
-        for (bytes k = 0; k < qn; k++) {
-            matOffsets[k] = totalPostings;
-            bytes cnt = (bytes) self.segPostCount[segSlots[k]];
-            matCounts[k] = cnt;
-            totalPostings += cnt;
-        }
-
-        u64[] matBuf = u64[totalPostings];
-        for (bytes k = 0; k < qn; k++) {
-            bytes off = matOffsets[k];
-            i32 p = self.segHead[segSlots[k]];
-            bytes idx = 0;
-            while (p >= 0) {
-                bytes pb = (bytes) p;
-                matBuf[off + idx] = ((u64) self.postEntry[pb] << 32) | (u64) self.postPosition[pb];
-                idx++;
-                p = self.postNext[pb];
-            }
-        }
-
-        u64[] singleBuf = u64[matCounts[rarest]];
-        for (bytes i = 0; i < matCounts[rarest]; i++) {
-            singleBuf[i] = matBuf[matOffsets[rarest] + i];
-        }
-
-        bytes[] kept = bytes[1];
-        kept[0] = 0;
-        bytes rarestCount = matCounts[rarest];
-        for (bytes i = 0; i < rarestCount; i++) {
-            u64 packed = singleBuf[i];
-            u32 entry = (u32) (packed >> 32);
-            u32 pos = (u32) (packed & (u64) 0xFFFFFFFF);
-            if ((bytes) pos < rarest) {
-                continue;
-            }
-            u32 matchStart = pos - (u32) rarest;
-
-            bool ok = true;
+            bytes[] matOffsets = bytes[qn];
+            bytes[] matCounts = bytes[qn];
             for (bytes k = 0; k < qn; k++) {
-                bytes kOff = matOffsets[k];
-                bytes kCnt = matCounts[k];
-                bytes lo = 0;
-                bytes hi = kCnt;
-                while (lo < hi) {
-                    bytes mid = lo + (hi - lo) / 2;
-                    u32 midEntry = (u32) (matBuf[kOff + mid] >> 32);
-                    if (midEntry < entry) {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                bool found = false;
-                u32 targetPos = matchStart + (u32) k;
-                for (bytes m = lo; m < kCnt; m++) {
-                    u64 mp = matBuf[kOff + m];
-                    u32 me = (u32) (mp >> 32);
-                    if (me != entry) {
-                        break;
-                    }
-                    u32 mpos = (u32) (mp & (u64) 0xFFFFFFFF);
-                    if (mpos == targetPos) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    ok = false;
+                if (k >= matOffsets.len || k >= matCounts.len || k >= segSlots.len) {
                     break;
                 }
-            }
-            if (!ok) {
-                continue;
+                matOffsets[k] = totalPostings;
+                bytes sSlot = segSlots[k];
+                bytes cnt = (sSlot < lSegPostCount.len) ? (bytes) lSegPostCount[sSlot] : 0;
+                matCounts[k] = cnt;
+                totalPostings += cnt;
             }
 
-            bytes eb = (bytes) entry;
-            u32 entrySegments = self.entrySegCounts[eb];
-            u32 tier = SEGMENT_MATCH_CONTAINS;
-            if ((u32) qn == entrySegments && matchStart == 0) {
-                tier = SEGMENT_MATCH_EXACT;
-            } else if (matchStart + (u32) qn == entrySegments) {
-                tier = SEGMENT_MATCH_SUFFIX;
+            u64[] matBuf = u64[totalPostings];
+            i32[] lSegHead = self.segHead;
+            u32[] lPostEntry = self.postEntry;
+            u32[] lPostPos = self.postPosition;
+            i32[] lPostNext = self.postNext;
+            for (bytes k = 0; k < qn; k++) {
+                if (k >= matOffsets.len || k >= segSlots.len) {
+                    break;
+                }
+                bytes off = matOffsets[k];
+                bytes sSlot = segSlots[k];
+                i32 p = (sSlot < lSegHead.len) ? lSegHead[sSlot] : -1;
+                bytes idx = 0;
+                while (p >= 0) {
+                    bytes pb = (bytes) p;
+                    bytes mIdx = off + idx;
+                    if (pb >= lPostEntry.len || pb >= lPostPos.len || pb >= lPostNext.len || mIdx >= matBuf.len) {
+                        break;
+                    }
+                    matBuf[mIdx] = ((u64) lPostEntry[pb] << 32) | (u64) lPostPos[pb];
+                    idx++;
+                    p = lPostNext[pb];
+                }
             }
-            SegmentIndex.insertMatch(
-                self, outPayloads, outEntries, outStarts, outTiers,
-                cap, kept, self.entryPayloads[eb], entry, matchStart, tier
-            );
-            total++;
-        }
 
-        if (outTruncated.len > 0) {
-            outTruncated[0] = total > kept[0];
-        }
+            bytes rarestCount = (rarest < matCounts.len) ? matCounts[rarest] : 0;
+            bytes rarestOff = (rarest < matOffsets.len) ? matOffsets[rarest] : 0;
+            u64[] singleBuf = u64[rarestCount];
+            for (bytes i = 0; i < rarestCount; i++) {
+                bytes srcIdx = rarestOff + i;
+                if (i >= singleBuf.len || srcIdx >= matBuf.len) {
+                    break;
+                }
+                singleBuf[i] = matBuf[srcIdx];
+            }
+
+            bytes[] kept = bytes[1];
+            kept[0] = 0;
+            u32[] lEntrySegCounts = self.entrySegCounts;
+            any[] lEntryPayloads = self.entryPayloads;
+            for (bytes i = 0; i < rarestCount; i++) {
+                if (i >= singleBuf.len) {
+                    break;
+                }
+                u64 packed = singleBuf[i];
+                u32 entry = (u32) (packed >> 32);
+                u32 pos = (u32) (packed & (u64) 0xFFFFFFFF);
+                if ((bytes) pos < rarest) {
+                    continue;
+                }
+                u32 matchStart = pos - (u32) rarest;
+
+                bool ok = true;
+                for (bytes k = 0; k < qn; k++) {
+                    if (k >= matOffsets.len || k >= matCounts.len) {
+                        ok = false;
+                        break;
+                    }
+                    bytes kOff = matOffsets[k];
+                    bytes kCnt = matCounts[k];
+                    bytes lo = 0;
+                    bytes hi = kCnt;
+                    while (lo < hi) {
+                        bytes mid = lo + (hi - lo) / 2;
+                        bytes mIdx = kOff + mid;
+                        if (mIdx >= matBuf.len) {
+                            break;
+                        }
+                        u32 midEntry = (u32) (matBuf[mIdx] >> 32);
+                        if (midEntry < entry) {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    bool found = false;
+                    u32 targetPos = matchStart + (u32) k;
+                    for (bytes m = lo; m < kCnt; m++) {
+                        bytes mIdx = kOff + m;
+                        if (mIdx >= matBuf.len) {
+                            break;
+                        }
+                        u64 mp = matBuf[mIdx];
+                        u32 me = (u32) (mp >> 32);
+                        if (me != entry) {
+                            break;
+                        }
+                        u32 mpos = (u32) (mp & (u64) 0xFFFFFFFF);
+                        if (mpos == targetPos) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) {
+                    continue;
+                }
+
+                bytes eb = (bytes) entry;
+                if (eb >= lEntrySegCounts.len || eb >= lEntryPayloads.len) {
+                    continue;
+                }
+                u32 entrySegments = lEntrySegCounts[eb];
+                u32 tier = SEGMENT_MATCH_CONTAINS;
+                if ((u32) qn == entrySegments && matchStart == 0) {
+                    tier = SEGMENT_MATCH_EXACT;
+                } else if (matchStart + (u32) qn == entrySegments) {
+                    tier = SEGMENT_MATCH_SUFFIX;
+                }
+                SegmentIndex.insertMatch(
+                    self, outPayloads, outEntries, outStarts, outTiers,
+                    cap, kept, lEntryPayloads[eb], entry, matchStart, tier
+                );
+                total++;
+            }
+
+            if (outTruncated.len > 0) {
+                outTruncated[0] = total > kept[0];
+            }
 
             deconstruct(matOffsets);
             deconstruct(matCounts);

@@ -72,10 +72,11 @@ class Dijkstra {
         self.nodeCount = nodeCount;
         self.edgeCount = 0;
         self.edgeCapacity = 0;
-        self.head = u32[(bytes) nodeCount];
-        for (u32 i = 0; i < nodeCount; i++) {
-            self.head[(bytes) i] = DIJKSTRA_NONE;
+        u32[] lHead = u32[(bytes) nodeCount];
+        for (u32 i = 0; i < nodeCount && (bytes) i < lHead.len; i++) {
+            lHead[(bytes) i] = DIJKSTRA_NONE;
         }
+        self.head = lHead;
         self.edgeTarget = u32[0];
         self.edgeWeight = f32[0];
         self.edgeNext = u32[0];
@@ -114,11 +115,17 @@ class Dijkstra {
         u32[] nextTarget = u32[nCap];
         f32[] nextWeight = f32[nCap];
         u32[] nextNext = u32[nCap];
+        u32[] lTarget = self.edgeTarget;
+        f32[] lWeight = self.edgeWeight;
+        u32[] lNext = self.edgeNext;
         for (u32 i = 0; i < self.edgeCount; i++) {
             bytes idx = (bytes) i;
-            nextTarget[idx] = self.edgeTarget[idx];
-            nextWeight[idx] = self.edgeWeight[idx];
-            nextNext[idx] = self.edgeNext[idx];
+            if (idx >= lTarget.len || idx >= lWeight.len || idx >= lNext.len || idx >= nextTarget.len || idx >= nextWeight.len || idx >= nextNext.len) {
+                break;
+            }
+            nextTarget[idx] = lTarget[idx];
+            nextWeight[idx] = lWeight[idx];
+            nextNext[idx] = lNext[idx];
         }
         deconstruct(self.edgeTarget);
         deconstruct(self.edgeWeight);
@@ -151,10 +158,17 @@ class Dijkstra {
         u32 e = self.edgeCount;
         bytes eb = (bytes) e;
         bytes fb = (bytes) from;
-        self.edgeTarget[eb] = to;
-        self.edgeWeight[eb] = weight;
-        self.edgeNext[eb] = self.head[fb];
-        self.head[fb] = e;
+        u32[] lTarget = self.edgeTarget;
+        f32[] lWeight = self.edgeWeight;
+        u32[] lNext = self.edgeNext;
+        u32[] lHead = self.head;
+        if (eb >= lTarget.len || eb >= lWeight.len || eb >= lNext.len || fb >= lHead.len) {
+            return false;
+        }
+        lTarget[eb] = to;
+        lWeight[eb] = weight;
+        lNext[eb] = lHead[fb];
+        lHead[fb] = e;
         self.edgeCount = e + 1;
         return true;
     }
@@ -187,8 +201,11 @@ class Dijkstra {
      * @param dist      tentative distance
      */
     private fn minQPush(u32[] qNodes, f32[] qDists, u32[] qSize, u32 qCapacity, u32 node, f32 dist) {
+        if (qSize.len < 1) {
+            return;
+        }
         u32 sz = qSize[0];
-        if (sz >= qCapacity) {
+        if (sz >= qCapacity || (bytes) sz >= qNodes.len || (bytes) sz >= qDists.len) {
             return;
         }
         u32 i = sz;
@@ -200,6 +217,9 @@ class Dijkstra {
             u32 parent = (i - 1) / 2;
             bytes ib = (bytes) i;
             bytes pb = (bytes) parent;
+            if (ib >= qDists.len || pb >= qDists.len || ib >= qNodes.len || pb >= qNodes.len) {
+                break;
+            }
             if (qDists[ib] < qDists[pb]) {
                 u32 tmpN = qNodes[ib];
                 f32 tmpD = qDists[ib];
@@ -224,6 +244,9 @@ class Dijkstra {
      * @return true if an element was popped, false if heap was empty
      */
     private bool minQPop(u32[] qNodes, f32[] qDists, u32[] qSize, u32[] outNode) {
+        if (qSize.len < 1 || outNode.len < 1 || qNodes.len < 1 || qDists.len < 1) {
+            return false;
+        }
         u32 sz = qSize[0];
         if (sz == 0) {
             return false;
@@ -231,7 +254,7 @@ class Dijkstra {
         outNode[0] = qNodes[0];
         sz = sz - 1;
         qSize[0] = sz;
-        if (sz > 0) {
+        if (sz > 0 && (bytes) sz < qNodes.len && (bytes) sz < qDists.len) {
             qNodes[0] = qNodes[(bytes) sz];
             qDists[0] = qDists[(bytes) sz];
             u32 i = 0;
@@ -239,15 +262,18 @@ class Dijkstra {
                 u32 left = 2 * i + 1;
                 u32 right = 2 * i + 2;
                 u32 smallest = i;
-                if (left < sz && qDists[(bytes) left] < qDists[(bytes) smallest]) {
+                if (left < sz && (bytes) left < qDists.len && (bytes) smallest < qDists.len && qDists[(bytes) left] < qDists[(bytes) smallest]) {
                     smallest = left;
                 }
-                if (right < sz && qDists[(bytes) right] < qDists[(bytes) smallest]) {
+                if (right < sz && (bytes) right < qDists.len && (bytes) smallest < qDists.len && qDists[(bytes) right] < qDists[(bytes) smallest]) {
                     smallest = right;
                 }
                 if (smallest != i) {
                     bytes ib = (bytes) i;
                     bytes sb = (bytes) smallest;
+                    if (ib >= qNodes.len || sb >= qNodes.len || ib >= qDists.len || sb >= qDists.len) {
+                        break;
+                    }
                     u32 tmpN = qNodes[ib];
                     f32 tmpD = qDists[ib];
                     qNodes[ib] = qNodes[sb];
@@ -305,16 +331,23 @@ class Dijkstra {
         u32[] qSize = u32[1];
         u32[] popNode = u32[1];
 
-        for (u32 i = 0; i < n; i++) {
+        for (u32 i = 0; i < n && (bytes) i < dist.len && (bytes) i < prev.len && (bytes) i < visited.len; i++) {
             bytes ib = (bytes) i;
             dist[ib] = DIJKSTRA_INFINITY;
             prev[ib] = DIJKSTRA_NONE;
             visited[ib] = false;
         }
 
-        dist[(bytes) startNode] = 0.0;
+        if ((bytes) startNode < dist.len) {
+            dist[(bytes) startNode] = 0.0;
+        }
         qSize[0] = 0;
         Dijkstra.minQPush(qNodes, qDists, qSize, qCap, startNode, 0.0);
+
+        u32[] lHead = self.head;
+        u32[] lTarget = self.edgeTarget;
+        f32[] lWeight = self.edgeWeight;
+        u32[] lNext = self.edgeNext;
 
         while (qSize[0] > 0) {
             if (!Dijkstra.minQPop(qNodes, qDists, qSize, popNode)) {
@@ -322,6 +355,9 @@ class Dijkstra {
             }
             u32 u = popNode[0];
             bytes ub = (bytes) u;
+            if (ub >= visited.len || ub >= lHead.len || ub >= dist.len) {
+                continue;
+            }
             if (visited[ub]) {
                 continue;
             }
@@ -329,40 +365,50 @@ class Dijkstra {
             if (u == goalNode) {
                 break;
             }
-            u32 e = self.head[ub];
+            u32 e = lHead[ub];
             while (e != DIJKSTRA_NONE) {
                 bytes eb = (bytes) e;
-                u32 v = self.edgeTarget[eb];
-                f32 w = self.edgeWeight[eb];
+                if (eb >= lTarget.len || eb >= lWeight.len || eb >= lNext.len) {
+                    break;
+                }
+                u32 v = lTarget[eb];
+                f32 w = lWeight[eb];
                 bytes vb = (bytes) v;
-                if (!visited[vb] && dist[ub] + w < dist[vb]) {
+                if (vb < visited.len && vb < dist.len && vb < prev.len && !visited[vb] && dist[ub] + w < dist[vb]) {
                     dist[vb] = dist[ub] + w;
                     prev[vb] = u;
                     Dijkstra.minQPush(qNodes, qDists, qSize, qCap, v, dist[vb]);
                 }
-                e = self.edgeNext[eb];
+                e = lNext[eb];
             }
         }
 
         bytes count = 0;
-        if (dist[(bytes) goalNode] < DIJKSTRA_INFINITY) {
-            if (outTotalDistance.len > 0) {
-                outTotalDistance[0] = dist[(bytes) goalNode];
+        bytes gb = (bytes) goalNode;
+        if (gb < dist.len && dist[gb] < DIJKSTRA_INFINITY) {
+            if (outTotalDistance.len >= 1) {
+                outTotalDistance[0] = dist[gb];
             }
             u32[] tempPath = u32[1024];
             bytes pathLen = 0;
             u32 curr = goalNode;
-            while (curr != DIJKSTRA_NONE && pathLen < 1024) {
+            while (curr != DIJKSTRA_NONE && pathLen < 1024 && pathLen < tempPath.len) {
                 tempPath[pathLen] = curr;
                 pathLen++;
                 if (curr == startNode) {
                     break;
                 }
+                if ((bytes) curr >= prev.len) {
+                    break;
+                }
                 curr = prev[(bytes) curr];
             }
             count = (pathLen < maxPathNodes) ? pathLen : maxPathNodes;
-            for (bytes i = 0; i < count; i++) {
-                outPath[i] = tempPath[pathLen - 1 - i];
+            for (bytes i = 0; i < count && i < outPath.len; i++) {
+                bytes revIdx = pathLen - 1 - i;
+                if (revIdx < tempPath.len) {
+                    outPath[i] = tempPath[revIdx];
+                }
             }
             deconstruct(tempPath);
         }

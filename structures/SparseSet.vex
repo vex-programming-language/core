@@ -89,10 +89,11 @@ class SparseSet {
         self.count = 0;
         self.stride = stride;
         self.dense = i32[capacity];
-        self.sparse = i32[maxEntities];
+        i32[] sp = i32[maxEntities];
         for (bytes i = 0; i < maxEntities; i++) {
-            self.sparse[i] = -1;
+            sp[i] = -1;
         }
+        self.sparse = sp;
         if (stride > 0) {
             self.data = u8[capacity * stride];
         } else {
@@ -173,10 +174,11 @@ class SparseSet {
      * @return true if present
      */
     bool contains(self, i32 entityId) {
-        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+        i32[] sp = self.sparse;
+        if (entityId < 0 || (bytes) entityId >= sp.len) {
             return false;
         }
-        return self.sparse[(bytes) entityId] != -1;
+        return sp[(bytes) entityId] != -1;
     }
 
     /**
@@ -190,21 +192,23 @@ class SparseSet {
      * @return true if present or inserted, false if out of range or full
      */
     bool add(self, i32 entityId) {
-        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+        i32[] sp = self.sparse;
+        i32[] dn = self.dense;
+        if (entityId < 0 || (bytes) entityId >= sp.len) {
             return false;
         }
-        i32 denseIndex = self.sparse[(bytes) entityId];
+        i32 denseIndex = sp[(bytes) entityId];
         if (denseIndex != -1) {
             return true;
         }
-        if (self.count >= self.capacity) {
+        bytes idx = self.count;
+        if (idx >= self.capacity || idx >= dn.len) {
             self.exhaustionCount = self.exhaustionCount + (u64) 1;
             self.exhaustionReported = true;
             return false;
         }
-        bytes idx = self.count;
-        self.dense[idx] = entityId;
-        self.sparse[(bytes) entityId] = (i32) idx;
+        dn[idx] = entityId;
+        sp[(bytes) (u32) entityId] = (i32) idx;
         self.count = idx + 1;
         return true;
     }
@@ -221,12 +225,25 @@ class SparseSet {
      * @return component slot slice of length stride, or empty slice
      */
     u8[] addSlot(self, i32 entityId) {
-        if (!SparseSet.add(self, entityId) || self.stride == 0) {
-            return self.data[0, 0];
+        bytes s = self.stride;
+        if (!SparseSet.add(self, entityId) || s == 0) {
+            return u8[0];
         }
-        bytes denseIndex = (bytes) self.sparse[(bytes) entityId];
-        bytes start = denseIndex * self.stride;
-        return self.data[start, start + self.stride];
+        i32[] sp = self.sparse;
+        u8[] dt = self.data;
+        if (entityId < 0 || (bytes) entityId >= sp.len) {
+            return u8[0];
+        }
+        i32 di = sp[(bytes) entityId];
+        if (di < 0) {
+            return u8[0];
+        }
+        bytes start = (bytes) di * s;
+        bytes end = start + s;
+        if (start > end || end > dt.len) {
+            return u8[0];
+        }
+        return dt[start, end];
     }
 
     /**
@@ -238,27 +255,44 @@ class SparseSet {
      * @param entityId entity identifier
      */
     fn remove(self, i32 entityId) {
-        if (entityId < 0 || (bytes) entityId >= self.maxEntities) {
+        i32[] sp = self.sparse;
+        i32[] dn = self.dense;
+        u8[] dt = self.data;
+        if (entityId < 0 || (bytes) entityId >= sp.len) {
             return;
         }
-        i32 denseIndex = self.sparse[(bytes) entityId];
-        if (denseIndex == -1) {
+        i32 denseIndex = sp[(bytes) entityId];
+        if (denseIndex < 0) {
+            return;
+        }
+        if (self.count < 1) {
             return;
         }
         bytes lastIdx = self.count - 1;
-        i32 lastEntity = self.dense[lastIdx];
+        if (lastIdx >= dn.len || (bytes) denseIndex >= dn.len) {
+            return;
+        }
+        i32 lastEntity = dn[lastIdx];
         if ((bytes) denseIndex != lastIdx) {
-            self.dense[(bytes) denseIndex] = lastEntity;
-            self.sparse[(bytes) lastEntity] = denseIndex;
-            if (self.stride > 0) {
-                bytes destOff = (bytes) denseIndex * self.stride;
-                bytes srcOff = lastIdx * self.stride;
-                for (bytes i = 0; i < self.stride; i++) {
-                    self.data[destOff + i] = self.data[srcOff + i];
+            if (lastEntity < 0 || (bytes) lastEntity >= sp.len) {
+                return;
+            }
+            dn[(bytes) denseIndex] = lastEntity;
+            sp[(bytes) lastEntity] = denseIndex;
+            bytes s = self.stride;
+            if (s > 0) {
+                bytes destOff = (bytes) denseIndex * s;
+                bytes srcOff = lastIdx * s;
+                for (bytes i = 0; i < s; i++) {
+                    bytes dIdx = destOff + i;
+                    bytes sIdx = srcOff + i;
+                    if (dIdx < dt.len && sIdx < dt.len) {
+                        dt[dIdx] = dt[sIdx];
+                    }
                 }
             }
         }
-        self.sparse[(bytes) entityId] = -1;
+        sp[(bytes) entityId] = -1;
         self.count = lastIdx;
     }
 
@@ -272,15 +306,22 @@ class SparseSet {
      * @return component slot slice of length stride, or empty slice
      */
     u8[] getSlot(self, i32 entityId) {
-        if (entityId < 0 || (bytes) entityId >= self.maxEntities || self.stride == 0) {
-            return self.data[0, 0];
+        bytes s = self.stride;
+        i32[] sp = self.sparse;
+        u8[] dt = self.data;
+        if (entityId < 0 || (bytes) entityId >= sp.len || s == 0) {
+            return u8[0];
         }
-        i32 denseIndex = self.sparse[(bytes) entityId];
-        if (denseIndex == -1) {
-            return self.data[0, 0];
+        i32 denseIndex = sp[(bytes) entityId];
+        if (denseIndex < 0) {
+            return u8[0];
         }
-        bytes start = (bytes) denseIndex * self.stride;
-        return self.data[start, start + self.stride];
+        bytes start = (bytes) denseIndex * s;
+        bytes end = start + s;
+        if (start > end || end > dt.len) {
+            return u8[0];
+        }
+        return dt[start, end];
     }
 
     /**
@@ -295,14 +336,15 @@ class SparseSet {
      * @return true if entityId was present and dest had sufficient length
      */
     bool get(self, i32 entityId, u8[] dest) {
-        if (self.stride == 0 || dest.len < self.stride) {
+        bytes s = self.stride;
+        if (s == 0 || dest.len < s) {
             return false;
         }
         u8[] slot = SparseSet.getSlot(self, entityId);
-        if (slot.len < self.stride) {
+        if (slot.len < s) {
             return false;
         }
-        for (bytes i = 0; i < self.stride; i++) {
+        for (bytes i = 0; i < s && i < dest.len && i < slot.len; i++) {
             dest[i] = slot[i];
         }
         return true;
@@ -320,14 +362,15 @@ class SparseSet {
      * @return true if stored
      */
     bool set(self, i32 entityId, u8[] src) {
-        if (self.stride == 0 || src.len < self.stride) {
+        bytes s = self.stride;
+        if (s == 0 || src.len < s) {
             return false;
         }
         u8[] slot = SparseSet.addSlot(self, entityId);
-        if (slot.len < self.stride) {
+        if (slot.len < s) {
             return false;
         }
-        for (bytes i = 0; i < self.stride; i++) {
+        for (bytes i = 0; i < s && i < slot.len && i < src.len; i++) {
             slot[i] = src[i];
         }
         return true;
@@ -342,7 +385,12 @@ class SparseSet {
      * @return slice of live entity IDs
      */
     i32[] denseEntities(self) {
-        return self.dense[0, self.count];
+        i32[] dn = self.dense;
+        bytes c = self.count;
+        if (c > dn.len) {
+            return i32[0];
+        }
+        return dn[0, c];
     }
 
     /**
@@ -354,7 +402,12 @@ class SparseSet {
      * @return slice of live component bytes
      */
     u8[] denseData(self) {
-        return self.data[0, self.count * self.stride];
+        u8[] dt = self.data;
+        bytes end = self.count * self.stride;
+        if (end > dt.len) {
+            return u8[0];
+        }
+        return dt[0, end];
     }
 
     /**

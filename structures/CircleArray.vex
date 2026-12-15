@@ -73,19 +73,19 @@ class CircleArray {
             self.capacity = 0;
             self.data = u8[0];
         } else {
-            i32 diameter = 2 * radius + 1;
-            bytes totalCells = (bytes) diameter * (bytes) diameter;
+            i32 diam = 2 * radius + 1;
+            bytes totalCells = (bytes) diam * (bytes) diam;
             self.radius = radius;
-            self.diameter = diameter;
+            self.diameter = diam;
             self.stride = stride;
             self.capacity = totalCells;
             self.data = u8[totalCells * stride];
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
-            for (i32 gy = 0; gy < diameter; gy++) {
+            for (i32 gy = 0; gy < diam; gy++) {
                 i64 dy = (i64) gy - (i64) radius;
-                for (i32 gx = 0; gx < diameter; gx++) {
+                for (i32 gx = 0; gx < diam; gx++) {
                     i64 dx = (i64) gx - (i64) radius;
                     if (dx * dx + dy * dy <= rSq) {
                         active = active + 1;
@@ -234,12 +234,18 @@ class CircleArray {
      * @return slice of length stride, or empty slice
      */
     u8[] slotGrid(self, i32 gridX, i32 gridY) {
-        if (!CircleArray.containsGrid(self, gridX, gridY) || self.stride == 0) {
-            return self.data[0, 0];
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (!CircleArray.containsGrid(self, gridX, gridY) || s == 0) {
+            return u8[0];
         }
         bytes index = (bytes) gridY * (bytes) self.diameter + (bytes) gridX;
-        bytes start = index * self.stride;
-        return self.data[start, start + self.stride];
+        bytes start = index * s;
+        bytes end = start + s;
+        if (start > end || end > buf.len) {
+            return u8[0];
+        }
+        return buf[start, end];
     }
 
     /**
@@ -254,7 +260,7 @@ class CircleArray {
      */
     u8[] slotOffset(self, i32 dx, i32 dy) {
         if (self.diameter <= 0) {
-            return self.data[0, 0];
+            return u8[0];
         }
         return CircleArray.slotGrid(self, dx + self.radius, dy + self.radius);
     }
@@ -272,13 +278,18 @@ class CircleArray {
      * @return true if valid and copied
      */
     bool getGrid(self, i32 gridX, i32 gridY, u8[] dest) {
-        if (dest.len < self.stride || !CircleArray.containsGrid(self, gridX, gridY)) {
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (dest.len < s || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
         }
         bytes index = (bytes) gridY * (bytes) self.diameter + (bytes) gridX;
-        bytes start = index * self.stride;
-        for (bytes i = 0; i < self.stride; i++) {
-            dest[i] = self.data[start + i];
+        bytes start = index * s;
+        if (start + s > buf.len) {
+            return false;
+        }
+        for (bytes i = 0; i < s; i++) {
+            dest[i] = buf[start + i];
         }
         return true;
     }
@@ -296,13 +307,18 @@ class CircleArray {
      * @return true if valid and stored
      */
     bool setGrid(self, i32 gridX, i32 gridY, u8[] src) {
-        if (src.len < self.stride || !CircleArray.containsGrid(self, gridX, gridY)) {
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (src.len < s || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
         }
         bytes index = (bytes) gridY * (bytes) self.diameter + (bytes) gridX;
-        bytes start = index * self.stride;
-        for (bytes i = 0; i < self.stride; i++) {
-            self.data[start + i] = src[i];
+        bytes start = index * s;
+        if (start + s > buf.len) {
+            return false;
+        }
+        for (bytes i = 0; i < s; i++) {
+            buf[start + i] = src[i];
         }
         return true;
     }

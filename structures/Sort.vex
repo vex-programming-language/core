@@ -56,9 +56,14 @@ class Sort {
             return;
         }
         for (bytes i = 0; i < elementSize; i++) {
-            u8 b = values[leftOffset + i];
-            values[leftOffset + i] = values[rightOffset + i];
-            values[rightOffset + i] = b;
+            bytes li = leftOffset + i;
+            bytes ri = rightOffset + i;
+            if (li >= values.len || ri >= values.len) {
+                return;
+            }
+            u8 b = values[li];
+            values[li] = values[ri];
+            values[ri] = b;
         }
     }
 
@@ -73,7 +78,12 @@ class Sort {
      */
     private fn copyElement(u8[] dest, bytes destOffset, u8[] src, bytes srcOffset, bytes elementSize) {
         for (bytes i = 0; i < elementSize; i++) {
-            dest[destOffset + i] = src[srcOffset + i];
+            bytes di = destOffset + i;
+            bytes si = srcOffset + i;
+            if (di >= dest.len || si >= src.len) {
+                return;
+            }
+            dest[di] = src[si];
         }
     }
 
@@ -390,7 +400,7 @@ class Sort {
         if (count <= 1) {
             return true;
         }
-        if (scratch.len / elementSize < count) {
+        if (elementSize == 0 || scratch.len / elementSize < count) {
             return false;
         }
         bytes[] order = bytes[count];
@@ -411,6 +421,9 @@ class Sort {
                 bytes b = middle;
                 bytes out = left;
                 while (a < middle && b < right) {
+                    if (a >= source.len || b >= source.len || out >= destination.len) {
+                        break;
+                    }
                     if (compare(source[a] * elementSize, source[b] * elementSize) <= 0) {
                         destination[out] = source[a];
                         out++;
@@ -422,11 +435,17 @@ class Sort {
                     }
                 }
                 while (a < middle) {
+                    if (a >= source.len || out >= destination.len) {
+                        break;
+                    }
                     destination[out] = source[a];
                     out++;
                     a++;
                 }
                 while (b < right) {
+                    if (b >= source.len || out >= destination.len) {
+                        break;
+                    }
                     destination[out] = source[b];
                     out++;
                     b++;
@@ -439,9 +458,16 @@ class Sort {
             run = run > count / 2 ? count : run * 2;
         }
         for (bytes i = 0; i < count; i++) {
-            Sort.copyElement(scratch, i * elementSize, values, source[i] * elementSize, elementSize);
+            if (i < source.len) {
+                Sort.copyElement(scratch, i * elementSize, values, source[i] * elementSize, elementSize);
+            }
         }
         bytes byteCount = count * elementSize;
+        if (byteCount > values.len || byteCount > scratch.len) {
+            deconstruct(order);
+            deconstruct(orderScratch);
+            return false;
+        }
         for (bytes i = 0; i < byteCount; i++) {
             values[i] = scratch[i];
         }
@@ -467,6 +493,9 @@ class Sort {
         bytes boundary = 0;
         for (bytes i = 0; i < count; i++) {
             if (values[i] < pivot) {
+                if (boundary >= values.len) {
+                    break;
+                }
                 i32 val = values[boundary];
                 values[boundary] = values[i];
                 values[i] = val;
@@ -505,8 +534,13 @@ class Sort {
             }
             u32 shift = pass * 8;
             for (bytes i = 0; i < count; i++) {
+                if (i >= source.len) {
+                    break;
+                }
                 bytes bucket = (bytes) ((source[i] >> shift) & 0xFF);
-                bucketCounts[bucket]++;
+                if (bucket < bucketCounts.len) {
+                    bucketCounts[bucket]++;
+                }
             }
             bytes offset = 0;
             for (bytes b = 0; b < 256; b++) {
@@ -514,11 +548,22 @@ class Sort {
                 offset += bucketCounts[b];
             }
             for (bytes i = 0; i < count; i++) {
+                if (i >= source.len) {
+                    break;
+                }
                 u32 key = source[i];
+                if (shift >= 32) {
+                    continue;
+                }
                 bytes bucket = (bytes) ((key >> shift) & 0xFF);
+                if (bucket >= bucketOffsets.len) {
+                    continue;
+                }
                 bytes target = bucketOffsets[bucket];
                 bucketOffsets[bucket] = target + 1;
-                destination[target] = key;
+                if (target < destination.len) {
+                    destination[target] = key;
+                }
             }
             u32[] swap = source;
             source = destination;
@@ -527,6 +572,9 @@ class Sort {
         }
         if (!sourceIsValues) {
             for (bytes i = 0; i < count; i++) {
+                if (i >= values.len || i >= source.len) {
+                    break;
+                }
                 values[i] = source[i];
             }
         }
@@ -565,8 +613,13 @@ class Sort {
             }
             u32 shift = pass * 8;
             for (bytes i = 0; i < count; i++) {
+                if (i >= source.len) {
+                    break;
+                }
                 bytes bucket = (bytes) ((source[i] >> shift) & (u64) 0xFF);
-                bucketCounts[bucket]++;
+                if (bucket < bucketCounts.len) {
+                    bucketCounts[bucket]++;
+                }
             }
             bytes offset = 0;
             for (bytes b = 0; b < 256; b++) {
@@ -574,11 +627,22 @@ class Sort {
                 offset += bucketCounts[b];
             }
             for (bytes i = 0; i < count; i++) {
+                if (i >= source.len) {
+                    break;
+                }
                 u64 key = source[i];
+                if (shift >= 64) {
+                    continue;
+                }
                 bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                if (bucket >= bucketOffsets.len) {
+                    continue;
+                }
                 bytes target = bucketOffsets[bucket];
                 bucketOffsets[bucket] = target + 1;
-                destination[target] = key;
+                if (target < destination.len) {
+                    destination[target] = key;
+                }
             }
             u64[] swap = source;
             source = destination;
@@ -587,6 +651,9 @@ class Sort {
         }
         if (!sourceIsValues) {
             for (bytes i = 0; i < count; i++) {
+                if (i >= values.len || i >= source.len) {
+                    break;
+                }
                 values[i] = source[i];
             }
         }
@@ -629,8 +696,13 @@ class Sort {
             }
             u32 shift = pass * 8;
             for (bytes i = 0; i < count; i++) {
+                if (i >= sourceKeys.len) {
+                    break;
+                }
                 bytes bucket = (bytes) ((sourceKeys[i] >> shift) & (u64) 0xFF);
-                bucketCounts[bucket]++;
+                if (bucket < bucketCounts.len) {
+                    bucketCounts[bucket]++;
+                }
             }
             bytes offset = 0;
             for (bytes b = 0; b < 256; b++) {
@@ -638,12 +710,23 @@ class Sort {
                 offset += bucketCounts[b];
             }
             for (bytes i = 0; i < count; i++) {
+                if (i >= sourceKeys.len || i >= sourceValues.len) {
+                    break;
+                }
                 u64 key = sourceKeys[i];
+                if (shift >= 64) {
+                    continue;
+                }
                 bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                if (bucket >= bucketOffsets.len) {
+                    continue;
+                }
                 bytes target = bucketOffsets[bucket];
                 bucketOffsets[bucket] = target + 1;
-                destinationKeys[target] = key;
-                destinationValues[target] = sourceValues[i];
+                if (target < destinationKeys.len && target < destinationValues.len) {
+                    destinationKeys[target] = key;
+                    destinationValues[target] = sourceValues[i];
+                }
             }
             u64[] keySwap = sourceKeys;
             sourceKeys = destinationKeys;
@@ -655,6 +738,9 @@ class Sort {
         }
         if (!sourceIsInput) {
             for (bytes i = 0; i < count; i++) {
+                if (i >= keys.len || i >= sourceKeys.len || i >= values.len || i >= sourceValues.len) {
+                    break;
+                }
                 keys[i] = sourceKeys[i];
                 values[i] = sourceValues[i];
             }
@@ -865,14 +951,23 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn insertionI32Range(i32[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         for (bytes i = begin + 1; i < end; i++) {
             i32 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
     }
 
@@ -886,15 +981,22 @@ class Sort {
     private fn siftDownI32(i32[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
-            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+            bytes childIdx = begin + child;
+            bytes nextChildIdx = begin + child + 1;
+            if (child + 1 < count && childIdx < data.len && nextChildIdx < data.len && data[childIdx] < data[nextChildIdx]) {
                 child++;
+                childIdx = nextChildIdx;
             }
-            if (data[begin + root] >= data[begin + child]) {
+            bytes rootIdx = begin + root;
+            if (rootIdx >= data.len || childIdx >= data.len) {
                 return;
             }
-            i32 tmp = data[begin + root];
-            data[begin + root] = data[begin + child];
-            data[begin + child] = tmp;
+            if (data[rootIdx] >= data[childIdx]) {
+                return;
+            }
+            i32 tmp = data[rootIdx];
+            data[rootIdx] = data[childIdx];
+            data[childIdx] = tmp;
             root = child;
         }
     }
@@ -906,6 +1008,9 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn heapSortI32Range(i32[] data, bytes begin, bytes end) {
+        if (begin >= end || end > data.len) {
+            return;
+        }
         bytes count = end - begin;
         if (count < 2) {
             return;
@@ -914,9 +1019,13 @@ class Sort {
             Sort.siftDownI32(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
+            bytes lastIdx = begin + rem - 1;
+            if (begin >= data.len || lastIdx >= data.len) {
+                break;
+            }
             i32 tmp = data[begin];
-            data[begin] = data[begin + rem - 1];
-            data[begin + rem - 1] = tmp;
+            data[begin] = data[lastIdx];
+            data[lastIdx] = tmp;
             Sort.siftDownI32(data, begin, 0, rem - 1);
         }
     }
@@ -929,20 +1038,31 @@ class Sort {
      * @return true if finished within budget
      */
     private bool partialInsertionI32(i32[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         bytes limit = 0;
         for (bytes i = begin + 1; i < end; i++) {
             i32 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
                 limit++;
                 if (limit > 8) {
-                    data[j] = key;
+                    if (j < data.len) {
+                        data[j] = key;
+                    }
                     return false;
                 }
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
         return true;
     }
@@ -955,6 +1075,9 @@ class Sort {
      * @param c    third index
      */
     private fn sort3I32(i32[] data, bytes a, bytes b, bytes c) {
+        if (a >= data.len || b >= data.len || c >= data.len) {
+            return;
+        }
         if (data[b] < data[a]) { i32 t = data[a]; data[a] = data[b]; data[b] = t; }
         if (data[c] < data[b]) {
             i32 t = data[b]; data[b] = data[c]; data[c] = t;
@@ -972,32 +1095,44 @@ class Sort {
      */
     private fn pdqLoopI32(i32[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
+            if (begin >= end || end > data.len) {
+                return;
+            }
             bytes size = end - begin;
             if (size <= 24) {
                 Sort.insertionI32Range(data, begin, end);
                 return;
             }
             bytes s2 = size / 2;
+            bytes midIdx = begin + s2;
+            if (midIdx >= data.len) {
+                return;
+            }
             if (size > 128) {
-                Sort.sort3I32(data, begin, begin + s2, end - 1);
+                Sort.sort3I32(data, begin, midIdx, end - 1);
                 Sort.sort3I32(data, begin + 1, begin + (s2 - 1), end - 2);
                 Sort.sort3I32(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3I32(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
-                i32 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+                Sort.sort3I32(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                i32 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3I32(data, begin + s2, begin, end - 1);
+                Sort.sort3I32(data, midIdx, begin, end - 1);
             }
             i32 pivot = data[begin];
-            if (!leftmost && !(data[begin - 1] < pivot)) {
+            if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
                 bytes eqEnd = begin + 1;
                 bytes right = end - 1;
                 while (eqEnd <= right) {
-                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
-                    while (eqEnd <= right && pivot < data[right]) { right--; }
-                    if (eqEnd < right) {
+                    while (eqEnd <= right && eqEnd < data.len && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && right < data.len && pivot < data[right]) {
+                        if (right == 0) { break; }
+                        right--;
+                    }
+                    if (eqEnd < right && eqEnd < data.len && right < data.len) {
                         i32 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
                         eqEnd++;
                         right--;
+                    } else if (right == 0) {
+                        break;
                     }
                 }
                 begin = eqEnd;
@@ -1007,12 +1142,12 @@ class Sort {
             bytes hi = end - 1;
             bool alreadyPartitioned = true;
             while (lo <= hi) {
-                while (lo <= hi && data[lo] < pivot) { lo++; }
-                while (hi >= lo && !(data[hi] < pivot)) {
+                while (lo <= hi && lo < data.len && data[lo] < pivot) { lo++; }
+                while (hi >= lo && hi < data.len && !(data[hi] < pivot)) {
                     if (hi == 0) { break; }
                     hi--;
                 }
-                if (lo < hi) {
+                if (lo < hi && lo < data.len && hi < data.len) {
                     i32 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
                     alreadyPartitioned = false;
                     lo++;
@@ -1021,7 +1156,13 @@ class Sort {
                     break;
                 }
             }
+            if (lo == 0) {
+                return;
+            }
             bytes pivotPos = lo - 1;
+            if (pivotPos >= data.len || begin >= data.len) {
+                return;
+            }
             data[begin] = data[pivotPos];
             data[pivotPos] = pivot;
             bytes lSize = pivotPos - begin;
@@ -1034,12 +1175,23 @@ class Sort {
                 }
                 badAllowed--;
                 if (lSize >= 24) {
-                    i32 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
-                    i32 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                    bytes l1 = begin + lSize / 4;
+                    bytes l2 = pivotPos - 1;
+                    bytes l3 = pivotPos - lSize / 4;
+                    if (l1 < data.len && l2 < data.len && l3 < data.len && pivotPos >= lSize / 4 && pivotPos >= 1) {
+                        i32 t1 = data[begin]; data[begin] = data[l1]; data[l1] = t1;
+                        i32 t2 = data[l2]; data[l2] = data[l3]; data[l3] = t2;
+                    }
                 }
                 if (rSize >= 24) {
-                    i32 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
-                    i32 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                    bytes r0 = pivotPos + 1;
+                    bytes r1 = pivotPos + 1 + rSize / 4;
+                    bytes r2 = end - 1;
+                    bytes r3 = end - rSize / 4;
+                    if (r0 < data.len && r1 < data.len && r2 < data.len && r3 < data.len && end >= rSize / 4 && end >= 1) {
+                        i32 t1 = data[r0]; data[r0] = data[r1]; data[r1] = t1;
+                        i32 t2 = data[r2]; data[r2] = data[r3]; data[r3] = t2;
+                    }
                 }
             } else {
                 if (alreadyPartitioned && Sort.partialInsertionI32(data, begin, pivotPos) && Sort.partialInsertionI32(data, pivotPos + 1, end)) {
@@ -1075,14 +1227,23 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn insertionI64Range(i64[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         for (bytes i = begin + 1; i < end; i++) {
             i64 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
     }
 
@@ -1096,15 +1257,22 @@ class Sort {
     private fn siftDownI64(i64[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
-            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+            bytes childIdx = begin + child;
+            bytes nextChildIdx = begin + child + 1;
+            if (child + 1 < count && childIdx < data.len && nextChildIdx < data.len && data[childIdx] < data[nextChildIdx]) {
                 child++;
+                childIdx = nextChildIdx;
             }
-            if (data[begin + root] >= data[begin + child]) {
+            bytes rootIdx = begin + root;
+            if (rootIdx >= data.len || childIdx >= data.len) {
                 return;
             }
-            i64 tmp = data[begin + root];
-            data[begin + root] = data[begin + child];
-            data[begin + child] = tmp;
+            if (data[rootIdx] >= data[childIdx]) {
+                return;
+            }
+            i64 tmp = data[rootIdx];
+            data[rootIdx] = data[childIdx];
+            data[childIdx] = tmp;
             root = child;
         }
     }
@@ -1116,6 +1284,9 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn heapSortI64Range(i64[] data, bytes begin, bytes end) {
+        if (begin >= end || end > data.len) {
+            return;
+        }
         bytes count = end - begin;
         if (count < 2) {
             return;
@@ -1124,9 +1295,13 @@ class Sort {
             Sort.siftDownI64(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
+            bytes lastIdx = begin + rem - 1;
+            if (begin >= data.len || lastIdx >= data.len) {
+                break;
+            }
             i64 tmp = data[begin];
-            data[begin] = data[begin + rem - 1];
-            data[begin + rem - 1] = tmp;
+            data[begin] = data[lastIdx];
+            data[lastIdx] = tmp;
             Sort.siftDownI64(data, begin, 0, rem - 1);
         }
     }
@@ -1139,20 +1314,31 @@ class Sort {
      * @return true if finished within budget
      */
     private bool partialInsertionI64(i64[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         bytes limit = 0;
         for (bytes i = begin + 1; i < end; i++) {
             i64 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
                 limit++;
                 if (limit > 8) {
-                    data[j] = key;
+                    if (j < data.len) {
+                        data[j] = key;
+                    }
                     return false;
                 }
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
         return true;
     }
@@ -1165,6 +1351,9 @@ class Sort {
      * @param c    third index
      */
     private fn sort3I64(i64[] data, bytes a, bytes b, bytes c) {
+        if (a >= data.len || b >= data.len || c >= data.len) {
+            return;
+        }
         if (data[b] < data[a]) { i64 t = data[a]; data[a] = data[b]; data[b] = t; }
         if (data[c] < data[b]) {
             i64 t = data[b]; data[b] = data[c]; data[c] = t;
@@ -1182,32 +1371,44 @@ class Sort {
      */
     private fn pdqLoopI64(i64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
+            if (begin >= end || end > data.len) {
+                return;
+            }
             bytes size = end - begin;
             if (size <= 24) {
                 Sort.insertionI64Range(data, begin, end);
                 return;
             }
             bytes s2 = size / 2;
+            bytes midIdx = begin + s2;
+            if (midIdx >= data.len) {
+                return;
+            }
             if (size > 128) {
-                Sort.sort3I64(data, begin, begin + s2, end - 1);
+                Sort.sort3I64(data, begin, midIdx, end - 1);
                 Sort.sort3I64(data, begin + 1, begin + (s2 - 1), end - 2);
                 Sort.sort3I64(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3I64(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
-                i64 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+                Sort.sort3I64(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                i64 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3I64(data, begin + s2, begin, end - 1);
+                Sort.sort3I64(data, midIdx, begin, end - 1);
             }
             i64 pivot = data[begin];
-            if (!leftmost && !(data[begin - 1] < pivot)) {
+            if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
                 bytes eqEnd = begin + 1;
                 bytes right = end - 1;
                 while (eqEnd <= right) {
-                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
-                    while (eqEnd <= right && pivot < data[right]) { right--; }
-                    if (eqEnd < right) {
+                    while (eqEnd <= right && eqEnd < data.len && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && right < data.len && pivot < data[right]) {
+                        if (right == 0) { break; }
+                        right--;
+                    }
+                    if (eqEnd < right && eqEnd < data.len && right < data.len) {
                         i64 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
                         eqEnd++;
                         right--;
+                    } else if (right == 0) {
+                        break;
                     }
                 }
                 begin = eqEnd;
@@ -1217,12 +1418,12 @@ class Sort {
             bytes hi = end - 1;
             bool alreadyPartitioned = true;
             while (lo <= hi) {
-                while (lo <= hi && data[lo] < pivot) { lo++; }
-                while (hi >= lo && !(data[hi] < pivot)) {
+                while (lo <= hi && lo < data.len && data[lo] < pivot) { lo++; }
+                while (hi >= lo && hi < data.len && !(data[hi] < pivot)) {
                     if (hi == 0) { break; }
                     hi--;
                 }
-                if (lo < hi) {
+                if (lo < hi && lo < data.len && hi < data.len) {
                     i64 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
                     alreadyPartitioned = false;
                     lo++;
@@ -1231,7 +1432,13 @@ class Sort {
                     break;
                 }
             }
+            if (lo == 0) {
+                return;
+            }
             bytes pivotPos = lo - 1;
+            if (pivotPos >= data.len || begin >= data.len) {
+                return;
+            }
             data[begin] = data[pivotPos];
             data[pivotPos] = pivot;
             bytes lSize = pivotPos - begin;
@@ -1244,12 +1451,23 @@ class Sort {
                 }
                 badAllowed--;
                 if (lSize >= 24) {
-                    i64 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
-                    i64 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                    bytes l1 = begin + lSize / 4;
+                    bytes l2 = pivotPos - 1;
+                    bytes l3 = pivotPos - lSize / 4;
+                    if (l1 < data.len && l2 < data.len && l3 < data.len && pivotPos >= lSize / 4 && pivotPos >= 1) {
+                        i64 t1 = data[begin]; data[begin] = data[l1]; data[l1] = t1;
+                        i64 t2 = data[l2]; data[l2] = data[l3]; data[l3] = t2;
+                    }
                 }
                 if (rSize >= 24) {
-                    i64 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
-                    i64 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                    bytes r0 = pivotPos + 1;
+                    bytes r1 = pivotPos + 1 + rSize / 4;
+                    bytes r2 = end - 1;
+                    bytes r3 = end - rSize / 4;
+                    if (r0 < data.len && r1 < data.len && r2 < data.len && r3 < data.len && end >= rSize / 4 && end >= 1) {
+                        i64 t1 = data[r0]; data[r0] = data[r1]; data[r1] = t1;
+                        i64 t2 = data[r2]; data[r2] = data[r3]; data[r3] = t2;
+                    }
                 }
             } else {
                 if (alreadyPartitioned && Sort.partialInsertionI64(data, begin, pivotPos) && Sort.partialInsertionI64(data, pivotPos + 1, end)) {
@@ -1285,14 +1503,23 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn insertionF64Range(f64[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         for (bytes i = begin + 1; i < end; i++) {
             f64 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
     }
 
@@ -1306,15 +1533,22 @@ class Sort {
     private fn siftDownF64(f64[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
-            if (child + 1 < count && data[begin + child] < data[begin + child + 1]) {
+            bytes childIdx = begin + child;
+            bytes nextChildIdx = begin + child + 1;
+            if (child + 1 < count && childIdx < data.len && nextChildIdx < data.len && data[childIdx] < data[nextChildIdx]) {
                 child++;
+                childIdx = nextChildIdx;
             }
-            if (data[begin + root] >= data[begin + child]) {
+            bytes rootIdx = begin + root;
+            if (rootIdx >= data.len || childIdx >= data.len) {
                 return;
             }
-            f64 tmp = data[begin + root];
-            data[begin + root] = data[begin + child];
-            data[begin + child] = tmp;
+            if (data[rootIdx] >= data[childIdx]) {
+                return;
+            }
+            f64 tmp = data[rootIdx];
+            data[rootIdx] = data[childIdx];
+            data[childIdx] = tmp;
             root = child;
         }
     }
@@ -1326,6 +1560,9 @@ class Sort {
      * @param end   exclusive end index
      */
     private fn heapSortF64Range(f64[] data, bytes begin, bytes end) {
+        if (begin >= end || end > data.len) {
+            return;
+        }
         bytes count = end - begin;
         if (count < 2) {
             return;
@@ -1334,9 +1571,13 @@ class Sort {
             Sort.siftDownF64(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
+            bytes lastIdx = begin + rem - 1;
+            if (begin >= data.len || lastIdx >= data.len) {
+                break;
+            }
             f64 tmp = data[begin];
-            data[begin] = data[begin + rem - 1];
-            data[begin + rem - 1] = tmp;
+            data[begin] = data[lastIdx];
+            data[lastIdx] = tmp;
             Sort.siftDownF64(data, begin, 0, rem - 1);
         }
     }
@@ -1349,20 +1590,31 @@ class Sort {
      * @return true if finished within budget
      */
     private bool partialInsertionF64(f64[] data, bytes begin, bytes end) {
+        if (end > data.len) {
+            end = data.len;
+        }
         bytes limit = 0;
         for (bytes i = begin + 1; i < end; i++) {
             f64 key = data[i];
             bytes j = i;
-            while (j > begin && data[j - 1] > key) {
-                data[j] = data[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= data.len || prev >= data.len || data[prev] <= key) {
+                    break;
+                }
+                data[j] = data[prev];
                 j--;
                 limit++;
                 if (limit > 8) {
-                    data[j] = key;
+                    if (j < data.len) {
+                        data[j] = key;
+                    }
                     return false;
                 }
             }
-            data[j] = key;
+            if (j < data.len) {
+                data[j] = key;
+            }
         }
         return true;
     }
@@ -1375,6 +1627,9 @@ class Sort {
      * @param c    third index
      */
     private fn sort3F64(f64[] data, bytes a, bytes b, bytes c) {
+        if (a >= data.len || b >= data.len || c >= data.len) {
+            return;
+        }
         if (data[b] < data[a]) { f64 t = data[a]; data[a] = data[b]; data[b] = t; }
         if (data[c] < data[b]) {
             f64 t = data[b]; data[b] = data[c]; data[c] = t;
@@ -1392,32 +1647,44 @@ class Sort {
      */
     private fn pdqLoopF64(f64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
+            if (begin >= end || end > data.len) {
+                return;
+            }
             bytes size = end - begin;
             if (size <= 24) {
                 Sort.insertionF64Range(data, begin, end);
                 return;
             }
             bytes s2 = size / 2;
+            bytes midIdx = begin + s2;
+            if (midIdx >= data.len) {
+                return;
+            }
             if (size > 128) {
-                Sort.sort3F64(data, begin, begin + s2, end - 1);
+                Sort.sort3F64(data, begin, midIdx, end - 1);
                 Sort.sort3F64(data, begin + 1, begin + (s2 - 1), end - 2);
                 Sort.sort3F64(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3F64(data, begin + (s2 - 1), begin + s2, begin + (s2 + 1));
-                f64 tmp = data[begin]; data[begin] = data[begin + s2]; data[begin + s2] = tmp;
+                Sort.sort3F64(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                f64 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3F64(data, begin + s2, begin, end - 1);
+                Sort.sort3F64(data, midIdx, begin, end - 1);
             }
             f64 pivot = data[begin];
-            if (!leftmost && !(data[begin - 1] < pivot)) {
+            if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
                 bytes eqEnd = begin + 1;
                 bytes right = end - 1;
                 while (eqEnd <= right) {
-                    while (eqEnd <= right && !(pivot < data[eqEnd])) { eqEnd++; }
-                    while (eqEnd <= right && pivot < data[right]) { right--; }
-                    if (eqEnd < right) {
+                    while (eqEnd <= right && eqEnd < data.len && !(pivot < data[eqEnd])) { eqEnd++; }
+                    while (eqEnd <= right && right < data.len && pivot < data[right]) {
+                        if (right == 0) { break; }
+                        right--;
+                    }
+                    if (eqEnd < right && eqEnd < data.len && right < data.len) {
                         f64 tmp = data[eqEnd]; data[eqEnd] = data[right]; data[right] = tmp;
                         eqEnd++;
                         right--;
+                    } else if (right == 0) {
+                        break;
                     }
                 }
                 begin = eqEnd;
@@ -1427,12 +1694,12 @@ class Sort {
             bytes hi = end - 1;
             bool alreadyPartitioned = true;
             while (lo <= hi) {
-                while (lo <= hi && data[lo] < pivot) { lo++; }
-                while (hi >= lo && !(data[hi] < pivot)) {
+                while (lo <= hi && lo < data.len && data[lo] < pivot) { lo++; }
+                while (hi >= lo && hi < data.len && !(data[hi] < pivot)) {
                     if (hi == 0) { break; }
                     hi--;
                 }
-                if (lo < hi) {
+                if (lo < hi && lo < data.len && hi < data.len) {
                     f64 tmp = data[lo]; data[lo] = data[hi]; data[hi] = tmp;
                     alreadyPartitioned = false;
                     lo++;
@@ -1441,7 +1708,13 @@ class Sort {
                     break;
                 }
             }
+            if (lo == 0) {
+                return;
+            }
             bytes pivotPos = lo - 1;
+            if (pivotPos >= data.len || begin >= data.len) {
+                return;
+            }
             data[begin] = data[pivotPos];
             data[pivotPos] = pivot;
             bytes lSize = pivotPos - begin;
@@ -1454,12 +1727,23 @@ class Sort {
                 }
                 badAllowed--;
                 if (lSize >= 24) {
-                    f64 t1 = data[begin]; data[begin] = data[begin + lSize / 4]; data[begin + lSize / 4] = t1;
-                    f64 t2 = data[pivotPos - 1]; data[pivotPos - 1] = data[pivotPos - lSize / 4]; data[pivotPos - lSize / 4] = t2;
+                    bytes l1 = begin + lSize / 4;
+                    bytes l2 = pivotPos - 1;
+                    bytes l3 = pivotPos - lSize / 4;
+                    if (l1 < data.len && l2 < data.len && l3 < data.len && pivotPos >= lSize / 4 && pivotPos >= 1) {
+                        f64 t1 = data[begin]; data[begin] = data[l1]; data[l1] = t1;
+                        f64 t2 = data[l2]; data[l2] = data[l3]; data[l3] = t2;
+                    }
                 }
                 if (rSize >= 24) {
-                    f64 t1 = data[pivotPos + 1]; data[pivotPos + 1] = data[pivotPos + 1 + rSize / 4]; data[pivotPos + 1 + rSize / 4] = t1;
-                    f64 t2 = data[end - 1]; data[end - 1] = data[end - rSize / 4]; data[end - rSize / 4] = t2;
+                    bytes r0 = pivotPos + 1;
+                    bytes r1 = pivotPos + 1 + rSize / 4;
+                    bytes r2 = end - 1;
+                    bytes r3 = end - rSize / 4;
+                    if (r0 < data.len && r1 < data.len && r2 < data.len && r3 < data.len && end >= rSize / 4 && end >= 1) {
+                        f64 t1 = data[r0]; data[r0] = data[r1]; data[r1] = t1;
+                        f64 t2 = data[r2]; data[r2] = data[r3]; data[r3] = t2;
+                    }
                 }
             } else {
                 if (alreadyPartitioned && Sort.partialInsertionF64(data, begin, pivotPos) && Sort.partialInsertionF64(data, pivotPos + 1, end)) {
@@ -1497,17 +1781,31 @@ class Sort {
      * @param right   end of right run
      */
     private fn driftMergeI32(i32[] data, i32[] scratch, bytes left, bytes mid, bytes right) {
-        if (data[mid - 1] <= data[mid]) {
+        if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
+            return;
+        }
+        bytes prevMid = mid - 1;
+        if (prevMid >= data.len || data[prevMid] <= data[mid]) {
             return;
         }
         bytes leftLen = mid - left;
+        if (leftLen > scratch.len) {
+            return;
+        }
         for (bytes i = 0; i < leftLen; i++) {
-            scratch[i] = data[left + i];
+            bytes li = left + i;
+            if (li >= data.len) {
+                return;
+            }
+            scratch[i] = data[li];
         }
         bytes a = 0;
         bytes b = mid;
         bytes out = left;
         while (a < leftLen && b < right) {
+            if (a >= scratch.len || b >= data.len || out >= data.len) {
+                break;
+            }
             if (scratch[a] <= data[b]) {
                 data[out] = scratch[a];
                 a++;
@@ -1518,6 +1816,9 @@ class Sort {
             out++;
         }
         while (a < leftLen) {
+            if (a >= scratch.len || out >= data.len) {
+                break;
+            }
             data[out] = scratch[a];
             a++;
             out++;
@@ -1543,26 +1844,34 @@ class Sort {
         bytes runCount = 0;
         bytes pos = 0;
         while (pos < n) {
-            runStarts[runCount] = pos;
+            if (runCount < runStarts.len) {
+                runStarts[runCount] = pos;
+            }
             runCount++;
             if (pos + 1 == n) {
                 pos = n;
                 break;
             }
             bytes next = pos + 1;
+            if (next >= values.len || pos >= values.len) {
+                break;
+            }
             if (values[next] < values[pos]) {
-                while (next < n && values[next] < values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] < values[next - 1]) {
                     next++;
                 }
                 bytes lo = pos;
                 bytes hi = next - 1;
                 while (lo < hi) {
+                    if (lo >= values.len || hi >= values.len) {
+                        break;
+                    }
                     i32 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
                     lo++;
                     hi--;
                 }
             } else {
-                while (next < n && values[next] >= values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] >= values[next - 1]) {
                     next++;
                 }
             }
@@ -1576,23 +1885,29 @@ class Sort {
             }
             pos = next;
         }
-        runStarts[runCount] = n;
+        if (runCount < runStarts.len) {
+            runStarts[runCount] = n;
+        }
         if (runCount > 1) {
             i32[] scratch = i32[n];
             while (runCount > 1) {
                 bytes outCount = 0;
                 bytes r = 0;
                 while (r < runCount) {
-                    runStarts[outCount] = runStarts[r];
+                    if (outCount < runStarts.len && r < runStarts.len) {
+                        runStarts[outCount] = runStarts[r];
+                    }
                     outCount++;
-                    if (r + 1 < runCount) {
+                    if (r + 1 < runCount && r + 2 < runStarts.len) {
                         Sort.driftMergeI32(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
                     }
                 }
-                runStarts[outCount] = n;
+                if (outCount < runStarts.len) {
+                    runStarts[outCount] = n;
+                }
                 runCount = outCount;
             }
             deconstruct(scratch);
@@ -1609,17 +1924,31 @@ class Sort {
      * @param right   end of right run
      */
     private fn driftMergeI64(i64[] data, i64[] scratch, bytes left, bytes mid, bytes right) {
-        if (data[mid - 1] <= data[mid]) {
+        if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
+            return;
+        }
+        bytes prevMid = mid - 1;
+        if (prevMid >= data.len || data[prevMid] <= data[mid]) {
             return;
         }
         bytes leftLen = mid - left;
+        if (leftLen > scratch.len) {
+            return;
+        }
         for (bytes i = 0; i < leftLen; i++) {
-            scratch[i] = data[left + i];
+            bytes li = left + i;
+            if (li >= data.len) {
+                return;
+            }
+            scratch[i] = data[li];
         }
         bytes a = 0;
         bytes b = mid;
         bytes out = left;
         while (a < leftLen && b < right) {
+            if (a >= scratch.len || b >= data.len || out >= data.len) {
+                break;
+            }
             if (scratch[a] <= data[b]) {
                 data[out] = scratch[a];
                 a++;
@@ -1630,6 +1959,9 @@ class Sort {
             out++;
         }
         while (a < leftLen) {
+            if (a >= scratch.len || out >= data.len) {
+                break;
+            }
             data[out] = scratch[a];
             a++;
             out++;
@@ -1655,26 +1987,34 @@ class Sort {
         bytes runCount = 0;
         bytes pos = 0;
         while (pos < n) {
-            runStarts[runCount] = pos;
+            if (runCount < runStarts.len) {
+                runStarts[runCount] = pos;
+            }
             runCount++;
             if (pos + 1 == n) {
                 pos = n;
                 break;
             }
             bytes next = pos + 1;
+            if (next >= values.len || pos >= values.len) {
+                break;
+            }
             if (values[next] < values[pos]) {
-                while (next < n && values[next] < values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] < values[next - 1]) {
                     next++;
                 }
                 bytes lo = pos;
                 bytes hi = next - 1;
                 while (lo < hi) {
+                    if (lo >= values.len || hi >= values.len) {
+                        break;
+                    }
                     i64 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
                     lo++;
                     hi--;
                 }
             } else {
-                while (next < n && values[next] >= values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] >= values[next - 1]) {
                     next++;
                 }
             }
@@ -1688,23 +2028,29 @@ class Sort {
             }
             pos = next;
         }
-        runStarts[runCount] = n;
+        if (runCount < runStarts.len) {
+            runStarts[runCount] = n;
+        }
         if (runCount > 1) {
             i64[] scratch = i64[n];
             while (runCount > 1) {
                 bytes outCount = 0;
                 bytes r = 0;
                 while (r < runCount) {
-                    runStarts[outCount] = runStarts[r];
+                    if (outCount < runStarts.len && r < runStarts.len) {
+                        runStarts[outCount] = runStarts[r];
+                    }
                     outCount++;
-                    if (r + 1 < runCount) {
+                    if (r + 1 < runCount && r + 2 < runStarts.len) {
                         Sort.driftMergeI64(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
                     }
                 }
-                runStarts[outCount] = n;
+                if (outCount < runStarts.len) {
+                    runStarts[outCount] = n;
+                }
                 runCount = outCount;
             }
             deconstruct(scratch);
@@ -1721,17 +2067,31 @@ class Sort {
      * @param right   end of right run
      */
     private fn driftMergeF64(f64[] data, f64[] scratch, bytes left, bytes mid, bytes right) {
-        if (data[mid - 1] <= data[mid]) {
+        if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
+            return;
+        }
+        bytes prevMid = mid - 1;
+        if (prevMid >= data.len || data[prevMid] <= data[mid]) {
             return;
         }
         bytes leftLen = mid - left;
+        if (leftLen > scratch.len) {
+            return;
+        }
         for (bytes i = 0; i < leftLen; i++) {
-            scratch[i] = data[left + i];
+            bytes li = left + i;
+            if (li >= data.len) {
+                return;
+            }
+            scratch[i] = data[li];
         }
         bytes a = 0;
         bytes b = mid;
         bytes out = left;
         while (a < leftLen && b < right) {
+            if (a >= scratch.len || b >= data.len || out >= data.len) {
+                break;
+            }
             if (scratch[a] <= data[b]) {
                 data[out] = scratch[a];
                 a++;
@@ -1742,6 +2102,9 @@ class Sort {
             out++;
         }
         while (a < leftLen) {
+            if (a >= scratch.len || out >= data.len) {
+                break;
+            }
             data[out] = scratch[a];
             a++;
             out++;
@@ -1767,26 +2130,34 @@ class Sort {
         bytes runCount = 0;
         bytes pos = 0;
         while (pos < n) {
-            runStarts[runCount] = pos;
+            if (runCount < runStarts.len) {
+                runStarts[runCount] = pos;
+            }
             runCount++;
             if (pos + 1 == n) {
                 pos = n;
                 break;
             }
             bytes next = pos + 1;
+            if (next >= values.len || pos >= values.len) {
+                break;
+            }
             if (values[next] < values[pos]) {
-                while (next < n && values[next] < values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] < values[next - 1]) {
                     next++;
                 }
                 bytes lo = pos;
                 bytes hi = next - 1;
                 while (lo < hi) {
+                    if (lo >= values.len || hi >= values.len) {
+                        break;
+                    }
                     f64 tmp = values[lo]; values[lo] = values[hi]; values[hi] = tmp;
                     lo++;
                     hi--;
                 }
             } else {
-                while (next < n && values[next] >= values[next - 1]) {
+                while (next < n && next < values.len && next > 0 && next - 1 < values.len && values[next] >= values[next - 1]) {
                     next++;
                 }
             }
@@ -1800,23 +2171,29 @@ class Sort {
             }
             pos = next;
         }
-        runStarts[runCount] = n;
+        if (runCount < runStarts.len) {
+            runStarts[runCount] = n;
+        }
         if (runCount > 1) {
             f64[] scratch = f64[n];
             while (runCount > 1) {
                 bytes outCount = 0;
                 bytes r = 0;
                 while (r < runCount) {
-                    runStarts[outCount] = runStarts[r];
+                    if (outCount < runStarts.len && r < runStarts.len) {
+                        runStarts[outCount] = runStarts[r];
+                    }
                     outCount++;
-                    if (r + 1 < runCount) {
+                    if (r + 1 < runCount && r + 2 < runStarts.len) {
                         Sort.driftMergeF64(values, scratch, runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
                     }
                 }
-                runStarts[outCount] = n;
+                if (outCount < runStarts.len) {
+                    runStarts[outCount] = n;
+                }
                 runCount = outCount;
             }
             deconstruct(scratch);
@@ -1833,14 +2210,26 @@ class Sort {
      * @param compare     comparator taking (offsetA, offsetB) in bytes
      */
     private fn insertionOrderRange(bytes[] order, bytes begin, bytes end, bytes elementSize, i32 fn(bytes, bytes) compare) {
+        if (end > order.len) {
+            end = order.len;
+        }
         for (bytes i = begin + 1; i < end; i++) {
             bytes key = order[i];
             bytes j = i;
-            while (j > begin && compare(key * elementSize, order[j - 1] * elementSize) < 0) {
-                order[j] = order[j - 1];
+            while (j > begin) {
+                bytes prev = j - 1;
+                if (j >= order.len || prev >= order.len) {
+                    break;
+                }
+                if (compare(key * elementSize, order[prev] * elementSize) >= 0) {
+                    break;
+                }
+                order[j] = order[prev];
                 j--;
             }
-            order[j] = key;
+            if (j < order.len) {
+                order[j] = key;
+            }
         }
     }
 
@@ -1866,7 +2255,7 @@ class Sort {
         if (count <= 1) {
             return true;
         }
-        if (scratch.len / elementSize < count) {
+        if (elementSize == 0 || scratch.len / elementSize < count) {
             return false;
         }
         bytes[] order = bytes[count];
@@ -1878,26 +2267,34 @@ class Sort {
         bytes runCount = 0;
         bytes pos = 0;
         while (pos < count) {
-            runStarts[runCount] = pos;
+            if (runCount < runStarts.len) {
+                runStarts[runCount] = pos;
+            }
             runCount++;
             if (pos + 1 == count) {
                 pos = count;
                 break;
             }
             bytes next = pos + 1;
+            if (next >= order.len || pos >= order.len) {
+                break;
+            }
             if (compare(order[next] * elementSize, order[pos] * elementSize) < 0) {
-                while (next < count && compare(order[next] * elementSize, order[next - 1] * elementSize) < 0) {
+                while (next < count && next < order.len && next > 0 && next - 1 < order.len && compare(order[next] * elementSize, order[next - 1] * elementSize) < 0) {
                     next++;
                 }
                 bytes lo = pos;
                 bytes hi = next - 1;
                 while (lo < hi) {
+                    if (lo >= order.len || hi >= order.len) {
+                        break;
+                    }
                     bytes tmp = order[lo]; order[lo] = order[hi]; order[hi] = tmp;
                     lo++;
                     hi--;
                 }
             } else {
-                while (next < count && compare(order[next] * elementSize, order[next - 1] * elementSize) >= 0) {
+                while (next < count && next < order.len && next > 0 && next - 1 < order.len && compare(order[next] * elementSize, order[next - 1] * elementSize) >= 0) {
                     next++;
                 }
             }
@@ -1911,26 +2308,36 @@ class Sort {
             }
             pos = next;
         }
-        runStarts[runCount] = count;
+        if (runCount < runStarts.len) {
+            runStarts[runCount] = count;
+        }
         while (runCount > 1) {
             bytes outCount = 0;
             bytes r = 0;
             while (r < runCount) {
-                runStarts[outCount] = runStarts[r];
+                if (outCount < runStarts.len && r < runStarts.len) {
+                    runStarts[outCount] = runStarts[r];
+                }
                 outCount++;
-                if (r + 1 < runCount) {
+                if (r + 1 < runCount && r + 2 < runStarts.len) {
                     bytes left = runStarts[r];
                     bytes mid = runStarts[r + 1];
                     bytes right = runStarts[r + 2];
-                    if (compare(order[mid - 1] * elementSize, order[mid] * elementSize) > 0) {
+                    if (mid > 0 && mid < order.len && compare(order[mid - 1] * elementSize, order[mid] * elementSize) > 0) {
                         bytes leftLen = mid - left;
                         for (bytes i = 0; i < leftLen; i++) {
-                            orderScratch[i] = order[left + i];
+                            bytes li = left + i;
+                            if (i < orderScratch.len && li < order.len) {
+                                orderScratch[i] = order[li];
+                            }
                         }
                         bytes a = 0;
                         bytes b = mid;
                         bytes out = left;
                         while (a < leftLen && b < right) {
+                            if (a >= orderScratch.len || b >= order.len || out >= order.len) {
+                                break;
+                            }
                             if (compare(orderScratch[a] * elementSize, order[b] * elementSize) <= 0) {
                                 order[out] = orderScratch[a];
                                 a++;
@@ -1941,6 +2348,9 @@ class Sort {
                             out++;
                         }
                         while (a < leftLen) {
+                            if (a >= orderScratch.len || out >= order.len) {
+                                break;
+                            }
                             order[out] = orderScratch[a];
                             a++;
                             out++;
@@ -1951,13 +2361,23 @@ class Sort {
                     r = r + 1;
                 }
             }
-            runStarts[outCount] = count;
+            if (outCount < runStarts.len) {
+                runStarts[outCount] = count;
+            }
             runCount = outCount;
         }
         for (bytes i = 0; i < count; i++) {
-            Sort.copyElement(scratch, i * elementSize, values, order[i] * elementSize, elementSize);
+            if (i < order.len) {
+                Sort.copyElement(scratch, i * elementSize, values, order[i] * elementSize, elementSize);
+            }
         }
         bytes byteCount = count * elementSize;
+        if (byteCount > values.len || byteCount > scratch.len) {
+            deconstruct(order);
+            deconstruct(orderScratch);
+            deconstruct(runStarts);
+            return false;
+        }
         for (bytes i = 0; i < byteCount; i++) {
             values[i] = scratch[i];
         }

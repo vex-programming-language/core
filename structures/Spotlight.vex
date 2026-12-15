@@ -73,11 +73,15 @@ class Spotlight {
      */
     private bool startsWithIgnoreCase(string candidate, bytes offset, string query) {
         bytes qlen = query.len;
-        if (candidate.len - offset < qlen) {
+        if (offset > candidate.len || candidate.len - offset < qlen) {
             return false;
         }
         for (bytes i = 0; i < qlen; i++) {
-            if (Spotlight.toLowerAscii((u8) candidate[offset + i]) != Spotlight.toLowerAscii((u8) query[i])) {
+            bytes cidx = offset + i;
+            if (cidx >= candidate.len) {
+                return false;
+            }
+            if (Spotlight.toLowerAscii((u8) candidate[cidx]) != Spotlight.toLowerAscii((u8) query[i])) {
                 return false;
             }
         }
@@ -168,17 +172,31 @@ class Spotlight {
      * @param count     number of valid entries to sort
      */
     private fn sortDescending(u32[] outIds, i32[] outScores, bytes count) {
-        for (bytes i = 1; i < count; i++) {
+        bytes olen = (outIds.len < outScores.len) ? outIds.len : outScores.len;
+        bytes lim = (count < olen) ? count : olen;
+        if (lim < 2) {
+            return;
+        }
+        for (bytes i = 1; i < lim && i < outIds.len && i < outScores.len; i++) {
             u32 keyId = outIds[i];
             i32 keyScore = outScores[i];
             bytes j = i;
-            while (j > 0 && outScores[j - 1] < keyScore) {
-                outIds[j] = outIds[j - 1];
-                outScores[j] = outScores[j - 1];
-                j = j - 1;
+            while (j > 0) {
+                bytes prev = j - 1;
+                if (prev >= outScores.len || prev >= outIds.len || j >= outIds.len || j >= outScores.len) {
+                    break;
+                }
+                if (outScores[prev] >= keyScore) {
+                    break;
+                }
+                outIds[j] = outIds[prev];
+                outScores[j] = outScores[prev];
+                j = prev;
             }
-            outIds[j] = keyId;
-            outScores[j] = keyScore;
+            if (j < outIds.len && j < outScores.len) {
+                outIds[j] = keyId;
+                outScores[j] = keyScore;
+            }
         }
     }
 
@@ -205,20 +223,18 @@ class Spotlight {
         if (query == null || maxCount == 0) {
             return 0;
         }
-        bytes availCand = candidates.len < candidateCount ? candidates.len : candidateCount;
-        bytes availOut = outIds.len < outScores.len ? outIds.len : outScores.len;
-        bytes cap = maxCount < availOut ? maxCount : availOut;
-        if (cap == 0) {
+        bytes availOut = (outIds.len < outScores.len) ? outIds.len : outScores.len;
+        if (availOut == 0) {
             return 0;
         }
 
         bytes matchCount = 0;
         bytes total = 0;
-        for (bytes i = 0; i < availCand; i++) {
+        for (bytes i = 0; i < candidates.len && i < candidateCount; i++) {
             i32 score = Spotlight.calculateScore(candidates[i], query);
             if (score > 0) {
                 total = total + 1;
-                if (matchCount < cap) {
+                if (matchCount < maxCount && matchCount < availOut) {
                     outIds[matchCount] = (i < ids.len) ? ids[i] : (u32) i;
                     outScores[matchCount] = score;
                     matchCount = matchCount + 1;

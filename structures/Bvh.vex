@@ -183,7 +183,7 @@ class Bvh {
             self.nodePrimOffset = u32[nCap];
             self.nodePrimCount = u32[nCap];
             self.nodeIsLeaf = bool[nCap];
-            self.primIndices = u32[pCap];
+            u32[] lPrimIdx = u32[pCap];
             self.primId = u32[pCap];
             self.primMinX = f32[pCap];
             self.primMinY = f32[pCap];
@@ -197,9 +197,10 @@ class Bvh {
             self.nodeCount = 0;
             self.nodeCapacity = maxNodes;
             self.primitiveCount = primitiveCount;
-            for (u32 i = 0; i < primitiveCount; i++) {
-                self.primIndices[(bytes) i] = i;
+            for (u32 i = 0; i < primitiveCount && (bytes) i < lPrimIdx.len; i++) {
+                lPrimIdx[(bytes) i] = i;
             }
+            self.primIndices = lPrimIdx;
         }
     }
 
@@ -359,7 +360,7 @@ class Bvh {
             return false;
         }
 
-        if (outTNear.len > 0) {
+        if (outTNear.len >= 1) {
             outTNear[0] = lo;
         }
         return true;
@@ -397,16 +398,29 @@ class Bvh {
             return false;
         }
         bytes i = (bytes) index;
-        self.primId[i] = id;
-        self.primMinX[i] = minX;
-        self.primMinY[i] = minY;
-        self.primMinZ[i] = minZ;
-        self.primMaxX[i] = maxX;
-        self.primMaxY[i] = maxY;
-        self.primMaxZ[i] = maxZ;
-        self.primCentroidX[i] = cx;
-        self.primCentroidY[i] = cy;
-        self.primCentroidZ[i] = cz;
+        u32[] lPId = self.primId;
+        f32[] lPMinX = self.primMinX;
+        f32[] lPMinY = self.primMinY;
+        f32[] lPMinZ = self.primMinZ;
+        f32[] lPMaxX = self.primMaxX;
+        f32[] lPMaxY = self.primMaxY;
+        f32[] lPMaxZ = self.primMaxZ;
+        f32[] lPCX = self.primCentroidX;
+        f32[] lPCY = self.primCentroidY;
+        f32[] lPCZ = self.primCentroidZ;
+        if (i >= lPId.len || i >= lPMinX.len || i >= lPMinY.len || i >= lPMinZ.len || i >= lPMaxX.len || i >= lPMaxY.len || i >= lPMaxZ.len || i >= lPCX.len || i >= lPCY.len || i >= lPCZ.len) {
+            return false;
+        }
+        lPId[i] = id;
+        lPMinX[i] = minX;
+        lPMinY[i] = minY;
+        lPMinZ[i] = minZ;
+        lPMaxX[i] = maxX;
+        lPMaxY[i] = maxY;
+        lPMaxZ[i] = maxZ;
+        lPCX[i] = cx;
+        lPCY[i] = cy;
+        lPCZ[i] = cz;
         return true;
     }
 
@@ -427,17 +441,43 @@ class Bvh {
         self.nodeCount = nodeIdx + 1;
         bytes n = (bytes) nodeIdx;
 
-        self.nodeMinX[n] = BVH_FLT_MAX;
-        self.nodeMinY[n] = BVH_FLT_MAX;
-        self.nodeMinZ[n] = BVH_FLT_MAX;
-        self.nodeMaxX[n] = -BVH_FLT_MAX;
-        self.nodeMaxY[n] = -BVH_FLT_MAX;
-        self.nodeMaxZ[n] = -BVH_FLT_MAX;
-        self.nodeLeftChild[n] = -1;
-        self.nodeRightChild[n] = -1;
-        self.nodePrimOffset[n] = offset;
-        self.nodePrimCount[n] = count;
-        self.nodeIsLeaf[n] = false;
+        f32[] lNMinX = self.nodeMinX;
+        f32[] lNMinY = self.nodeMinY;
+        f32[] lNMinZ = self.nodeMinZ;
+        f32[] lNMaxX = self.nodeMaxX;
+        f32[] lNMaxY = self.nodeMaxY;
+        f32[] lNMaxZ = self.nodeMaxZ;
+        i32[] lNLeft = self.nodeLeftChild;
+        i32[] lNRight = self.nodeRightChild;
+        u32[] lNPOff = self.nodePrimOffset;
+        u32[] lNPCnt = self.nodePrimCount;
+        bool[] lNLeaf = self.nodeIsLeaf;
+        u32[] lPIdx = self.primIndices;
+        f32[] lPMinX = self.primMinX;
+        f32[] lPMinY = self.primMinY;
+        f32[] lPMinZ = self.primMinZ;
+        f32[] lPMaxX = self.primMaxX;
+        f32[] lPMaxY = self.primMaxY;
+        f32[] lPMaxZ = self.primMaxZ;
+        f32[] lPCX = self.primCentroidX;
+        f32[] lPCY = self.primCentroidY;
+        f32[] lPCZ = self.primCentroidZ;
+
+        if (n >= lNMinX.len || n >= lNMinY.len || n >= lNMinZ.len || n >= lNMaxX.len || n >= lNMaxY.len || n >= lNMaxZ.len || n >= lNLeft.len || n >= lNRight.len || n >= lNPOff.len || n >= lNPCnt.len || n >= lNLeaf.len) {
+            return -1;
+        }
+
+        lNMinX[n] = BVH_FLT_MAX;
+        lNMinY[n] = BVH_FLT_MAX;
+        lNMinZ[n] = BVH_FLT_MAX;
+        lNMaxX[n] = -BVH_FLT_MAX;
+        lNMaxY[n] = -BVH_FLT_MAX;
+        lNMaxZ[n] = -BVH_FLT_MAX;
+        lNLeft[n] = -1;
+        lNRight[n] = -1;
+        lNPOff[n] = offset;
+        lNPCnt[n] = count;
+        lNLeaf[n] = false;
 
         f32 cMinX = BVH_FLT_MAX;
         f32 cMinY = BVH_FLT_MAX;
@@ -447,25 +487,32 @@ class Bvh {
         f32 cMaxZ = -BVH_FLT_MAX;
 
         for (u32 i = 0; i < count; i++) {
-            u32 pid = self.primIndices[(bytes) (offset + i)];
+            bytes pi = (bytes) (offset + i);
+            if (pi >= lPIdx.len) {
+                break;
+            }
+            u32 pid = lPIdx[pi];
             bytes p = (bytes) pid;
-            self.nodeMinX[n] = Bvh.minF32(self.nodeMinX[n], self.primMinX[p]);
-            self.nodeMinY[n] = Bvh.minF32(self.nodeMinY[n], self.primMinY[p]);
-            self.nodeMinZ[n] = Bvh.minF32(self.nodeMinZ[n], self.primMinZ[p]);
-            self.nodeMaxX[n] = Bvh.maxF32(self.nodeMaxX[n], self.primMaxX[p]);
-            self.nodeMaxY[n] = Bvh.maxF32(self.nodeMaxY[n], self.primMaxY[p]);
-            self.nodeMaxZ[n] = Bvh.maxF32(self.nodeMaxZ[n], self.primMaxZ[p]);
+            if (p >= lPMinX.len || p >= lPMinY.len || p >= lPMinZ.len || p >= lPMaxX.len || p >= lPMaxY.len || p >= lPMaxZ.len || p >= lPCX.len || p >= lPCY.len || p >= lPCZ.len) {
+                continue;
+            }
+            lNMinX[n] = Bvh.minF32(lNMinX[n], lPMinX[p]);
+            lNMinY[n] = Bvh.minF32(lNMinY[n], lPMinY[p]);
+            lNMinZ[n] = Bvh.minF32(lNMinZ[n], lPMinZ[p]);
+            lNMaxX[n] = Bvh.maxF32(lNMaxX[n], lPMaxX[p]);
+            lNMaxY[n] = Bvh.maxF32(lNMaxY[n], lPMaxY[p]);
+            lNMaxZ[n] = Bvh.maxF32(lNMaxZ[n], lPMaxZ[p]);
 
-            cMinX = Bvh.minF32(cMinX, self.primCentroidX[p]);
-            cMinY = Bvh.minF32(cMinY, self.primCentroidY[p]);
-            cMinZ = Bvh.minF32(cMinZ, self.primCentroidZ[p]);
-            cMaxX = Bvh.maxF32(cMaxX, self.primCentroidX[p]);
-            cMaxY = Bvh.maxF32(cMaxY, self.primCentroidY[p]);
-            cMaxZ = Bvh.maxF32(cMaxZ, self.primCentroidZ[p]);
+            cMinX = Bvh.minF32(cMinX, lPCX[p]);
+            cMinY = Bvh.minF32(cMinY, lPCY[p]);
+            cMinZ = Bvh.minF32(cMinZ, lPCZ[p]);
+            cMaxX = Bvh.maxF32(cMaxX, lPCX[p]);
+            cMaxY = Bvh.maxF32(cMaxY, lPCY[p]);
+            cMaxZ = Bvh.maxF32(cMaxZ, lPCZ[p]);
         }
 
         if (count <= maxLeafPrims) {
-            self.nodeIsLeaf[n] = true;
+            lNLeaf[n] = true;
             return (i32) nodeIdx;
         }
 
@@ -484,7 +531,7 @@ class Bvh {
         }
 
         if (maxExt <= 1.0e-6) {
-            self.nodeIsLeaf[n] = true;
+            lNLeaf[n] = true;
             return (i32) nodeIdx;
         }
 
@@ -500,20 +547,26 @@ class Bvh {
         i32 left = (i32) offset;
         i32 right = (i32) (offset + count - 1);
         while (left <= right) {
-            u32 pid = self.primIndices[(bytes) left];
+            if (left < 0 || right < 0 || (bytes) left >= lPIdx.len || (bytes) right >= lPIdx.len) {
+                break;
+            }
+            u32 pid = lPIdx[(bytes) left];
             bytes p = (bytes) pid;
-            f32 cVal = self.primCentroidX[p];
+            if (p >= lPCX.len || p >= lPCY.len || p >= lPCZ.len) {
+                break;
+            }
+            f32 cVal = lPCX[p];
             if (axis == 1) {
-                cVal = self.primCentroidY[p];
+                cVal = lPCY[p];
             } else if (axis == 2) {
-                cVal = self.primCentroidZ[p];
+                cVal = lPCZ[p];
             }
             if (cVal < splitPos) {
                 left++;
             } else {
-                u32 tmp = self.primIndices[(bytes) left];
-                self.primIndices[(bytes) left] = self.primIndices[(bytes) right];
-                self.primIndices[(bytes) right] = tmp;
+                u32 tmp = lPIdx[(bytes) left];
+                lPIdx[(bytes) left] = lPIdx[(bytes) right];
+                lPIdx[(bytes) right] = tmp;
                 right--;
             }
         }
@@ -526,9 +579,9 @@ class Bvh {
         i32 leftChild = Bvh.buildRecursive(self, offset, leftCount, maxLeafPrims);
         i32 rightChild = Bvh.buildRecursive(self, offset + leftCount, count - leftCount, maxLeafPrims);
 
-        self.nodeLeftChild[n] = leftChild;
-        self.nodeRightChild[n] = rightChild;
-        self.nodeIsLeaf[n] = false;
+        lNLeft[n] = leftChild;
+        lNRight[n] = rightChild;
+        lNLeaf[n] = false;
         return (i32) nodeIdx;
     }
 
@@ -549,8 +602,9 @@ class Bvh {
         if (self.nodeCapacity == 0) {
             return false;
         }
-        for (u32 i = 0; i < self.primitiveCount; i++) {
-            self.primIndices[(bytes) i] = i;
+        u32[] lPIdx = self.primIndices;
+        for (u32 i = 0; i < self.primitiveCount && (bytes) i < lPIdx.len; i++) {
+            lPIdx[(bytes) i] = i;
         }
         Bvh.buildRecursive(self, 0, self.primitiveCount, 2);
         return true;
@@ -598,6 +652,26 @@ class Bvh {
             outNormal[2] = 1.0;
         }
 
+        f32[] lNMinX = self.nodeMinX;
+        f32[] lNMinY = self.nodeMinY;
+        f32[] lNMinZ = self.nodeMinZ;
+        f32[] lNMaxX = self.nodeMaxX;
+        f32[] lNMaxY = self.nodeMaxY;
+        f32[] lNMaxZ = self.nodeMaxZ;
+        i32[] lNLeft = self.nodeLeftChild;
+        i32[] lNRight = self.nodeRightChild;
+        u32[] lNPOff = self.nodePrimOffset;
+        u32[] lNPCnt = self.nodePrimCount;
+        bool[] lNLeaf = self.nodeIsLeaf;
+        u32[] lPIdx = self.primIndices;
+        u32[] lPId = self.primId;
+        f32[] lPMinX = self.primMinX;
+        f32[] lPMinY = self.primMinY;
+        f32[] lPMinZ = self.primMinZ;
+        f32[] lPMaxX = self.primMaxX;
+        f32[] lPMaxY = self.primMaxY;
+        f32[] lPMaxZ = self.primMaxZ;
+
         i32[] stack = i32[64];
         f32[] tDummy = f32[1];
         i32 stackPtr = 0;
@@ -606,46 +680,62 @@ class Bvh {
 
         while (stackPtr > 0) {
             stackPtr--;
+            if (stackPtr < 0 || (bytes) stackPtr >= stack.len) {
+                break;
+            }
             i32 nodeIdx = stack[(bytes) stackPtr];
+            if (nodeIdx < 0) {
+                continue;
+            }
             bytes n = (bytes) nodeIdx;
+            if (n >= lNMinX.len || n >= lNMinY.len || n >= lNMinZ.len || n >= lNMaxX.len || n >= lNMaxY.len || n >= lNMaxZ.len || n >= lNLeft.len || n >= lNRight.len || n >= lNPOff.len || n >= lNPCnt.len || n >= lNLeaf.len) {
+                continue;
+            }
 
             if (!Bvh.intersectAabb(
                 ox, oy, oz, dx, dy, dz, tMin, bestT,
-                self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
-                self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+                lNMinX[n], lNMinY[n], lNMinZ[n],
+                lNMaxX[n], lNMaxY[n], lNMaxZ[n],
                 tDummy
             )) {
                 continue;
             }
 
-            if (self.nodeIsLeaf[n]) {
-                u32 pOff = self.nodePrimOffset[n];
-                u32 pCnt = self.nodePrimCount[n];
+            if (lNLeaf[n]) {
+                u32 pOff = lNPOff[n];
+                u32 pCnt = lNPCnt[n];
                 for (u32 i = 0; i < pCnt; i++) {
-                    u32 pid = self.primIndices[(bytes) (pOff + i)];
+                    bytes pi = (bytes) (pOff + i);
+                    if (pi >= lPIdx.len) {
+                        break;
+                    }
+                    u32 pid = lPIdx[pi];
                     bytes p = (bytes) pid;
+                    if (p >= lPMinX.len || p >= lPMinY.len || p >= lPMinZ.len || p >= lPMaxX.len || p >= lPMaxY.len || p >= lPMaxZ.len || p >= lPId.len) {
+                        continue;
+                    }
                     if (Bvh.intersectAabb(
                         ox, oy, oz, dx, dy, dz, tMin, bestT,
-                        self.primMinX[p], self.primMinY[p], self.primMinZ[p],
-                        self.primMaxX[p], self.primMaxY[p], self.primMaxZ[p],
+                        lPMinX[p], lPMinY[p], lPMinZ[p],
+                        lPMaxX[p], lPMaxY[p], lPMaxZ[p],
                         tDummy
                     )) {
                         f32 tPrim = tDummy[0];
                         if (tPrim < bestT) {
                             hit = true;
                             bestT = tPrim;
-                            bestPrimId = self.primId[p];
+                            bestPrimId = lPId[p];
                         }
                     }
                 }
             } else {
-                i32 lc = self.nodeLeftChild[n];
-                i32 rc = self.nodeRightChild[n];
-                if (lc >= 0 && stackPtr < 64) {
+                i32 lc = lNLeft[n];
+                i32 rc = lNRight[n];
+                if (lc >= 0 && stackPtr >= 0 && (bytes) stackPtr < stack.len) {
                     stack[(bytes) stackPtr] = lc;
                     stackPtr++;
                 }
-                if (rc >= 0 && stackPtr < 64) {
+                if (rc >= 0 && stackPtr >= 0 && (bytes) stackPtr < stack.len) {
                     stack[(bytes) stackPtr] = rc;
                     stackPtr++;
                 }
@@ -656,10 +746,10 @@ class Bvh {
         deconstruct(tDummy);
 
         if (hit) {
-            if (outT.len > 0) {
+            if (outT.len >= 1) {
                 outT[0] = bestT;
             }
-            if (outPrimitiveId.len > 0) {
+            if (outPrimitiveId.len >= 1) {
                 outPrimitiveId[0] = bestPrimId;
             }
         }

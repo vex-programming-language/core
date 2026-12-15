@@ -91,20 +91,30 @@ class MinHeap {
      * @param index 1-based starting slot index
      */
     private fn siftUp(self, bytes index) {
-        i32 item = self.items[index];
-        f32 prio = self.priorities[index];
+        i32[] it = self.items;
+        f32[] pr = self.priorities;
+        if (index >= it.len || index >= pr.len) {
+            return;
+        }
+        i32 item = it[index];
+        f32 prio = pr[index];
         while (index > 1) {
             bytes parent = index / 2;
-            f32 parentPrio = self.priorities[parent];
+            if (parent >= pr.len || parent >= it.len || index >= it.len || index >= pr.len) {
+                break;
+            }
+            f32 parentPrio = pr[parent];
             if (prio >= parentPrio) {
                 break;
             }
-            self.items[index] = self.items[parent];
-            self.priorities[index] = parentPrio;
+            it[index] = it[parent];
+            pr[index] = parentPrio;
             index = parent;
         }
-        self.items[index] = item;
-        self.priorities[index] = prio;
+        if (index < it.len && index < pr.len) {
+            it[index] = item;
+            pr[index] = prio;
+        }
     }
 
     /**
@@ -114,17 +124,25 @@ class MinHeap {
      * @param index 1-based starting slot index
      */
     private fn siftDown(self, bytes index) {
+        i32[] it = self.items;
+        f32[] pr = self.priorities;
         bytes sz = self.size;
-        i32 item = self.items[index];
-        f32 prio = self.priorities[index];
+        if (index >= it.len || index >= pr.len) {
+            return;
+        }
+        i32 item = it[index];
+        f32 prio = pr[index];
         bytes half = sz / 2;
         while (index <= half) {
             bytes left = index * 2;
             bytes right = left + 1;
             bytes best = left;
-            f32 bestPrio = self.priorities[left];
-            if (right <= sz) {
-                f32 rightPrio = self.priorities[right];
+            if (left >= pr.len || left >= it.len || index >= it.len || index >= pr.len) {
+                break;
+            }
+            f32 bestPrio = pr[left];
+            if (right <= sz && right < pr.len) {
+                f32 rightPrio = pr[right];
                 if (rightPrio < bestPrio) {
                     best = right;
                     bestPrio = rightPrio;
@@ -133,12 +151,17 @@ class MinHeap {
             if (prio <= bestPrio) {
                 break;
             }
-            self.items[index] = self.items[best];
-            self.priorities[index] = bestPrio;
+            if (best >= it.len || best >= pr.len) {
+                break;
+            }
+            it[index] = it[best];
+            pr[index] = bestPrio;
             index = best;
         }
-        self.items[index] = item;
-        self.priorities[index] = prio;
+        if (index < it.len && index < pr.len) {
+            it[index] = item;
+            pr[index] = prio;
+        }
     }
 
     /**
@@ -200,15 +223,22 @@ class MinHeap {
      * @return 1 if inserted, 0 if the heap is full
      */
     i32 push(self, i32 item, f32 priority) {
+        i32[] it = self.items;
+        f32[] pr = self.priorities;
         if (self.size >= self.capacity) {
             self.exhaustionCount = self.exhaustionCount + (u64) 1;
             self.exhaustionReported = true;
             return 0;
         }
-        self.size = self.size + 1;
-        bytes index = self.size;
-        self.items[index] = item;
-        self.priorities[index] = priority;
+        bytes index = self.size + 1;
+        if (index >= it.len || index >= pr.len) {
+            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionReported = true;
+            return 0;
+        }
+        self.size = index;
+        it[index] = item;
+        pr[index] = priority;
         MinHeap.siftUp(self, index);
         return 1;
     }
@@ -222,13 +252,15 @@ class MinHeap {
      * @return lowest-priority item, or 0 if empty
      */
     i32 popItem(self) {
-        if (self.size == 0) {
+        i32[] it = self.items;
+        f32[] pr = self.priorities;
+        bytes sz = self.size;
+        if (sz < 1 || it.len < 2 || pr.len < 2 || sz >= it.len || sz >= pr.len) {
             return 0;
         }
-        i32 result = self.items[1];
-        bytes sz = self.size;
-        self.items[1] = self.items[sz];
-        self.priorities[1] = self.priorities[sz];
+        i32 result = it[1];
+        it[1] = it[sz];
+        pr[1] = pr[sz];
         self.size = sz - 1;
         if (self.size > 0) {
             MinHeap.siftDown(self, 1);
@@ -245,10 +277,11 @@ class MinHeap {
      * @return lowest-priority item, or 0 if empty
      */
     i32 peekItem(self) {
-        if (self.size == 0) {
+        i32[] it = self.items;
+        if (self.size < 1 || it.len < 2) {
             return 0;
         }
-        return self.items[1];
+        return it[1];
     }
 
     /**

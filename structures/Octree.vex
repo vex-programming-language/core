@@ -285,19 +285,40 @@ class Octree {
         i32[] nFirst = i32[newCap];
         u32[] nCount = u32[newCap];
 
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        bool[] lLeaf = self.nodeIsLeaf;
+        i32[] lChildren = self.nodeChildren;
+        i32[] lFirst = self.nodeFirstItem;
+        u32[] lCount = self.nodeItemCount;
+
         for (bytes i = 0; i < self.nodeCount; i++) {
-            nMinX[i] = self.nodeMinX[i];
-            nMinY[i] = self.nodeMinY[i];
-            nMinZ[i] = self.nodeMinZ[i];
-            nMaxX[i] = self.nodeMaxX[i];
-            nMaxY[i] = self.nodeMaxY[i];
-            nMaxZ[i] = self.nodeMaxZ[i];
-            nLeaf[i] = self.nodeIsLeaf[i];
-            nFirst[i] = self.nodeFirstItem[i];
-            nCount[i] = self.nodeItemCount[i];
+            if (i >= nMinX.len || i >= nMinY.len || i >= nMinZ.len || i >= nMaxX.len ||
+                i >= nMaxY.len || i >= nMaxZ.len || i >= nLeaf.len || i >= nFirst.len || i >= nCount.len ||
+                i >= lMinX.len || i >= lMinY.len || i >= lMinZ.len || i >= lMaxX.len ||
+                i >= lMaxY.len || i >= lMaxZ.len || i >= lLeaf.len || i >= lFirst.len || i >= lCount.len) {
+                break;
+            }
+            nMinX[i] = lMinX[i];
+            nMinY[i] = lMinY[i];
+            nMinZ[i] = lMinZ[i];
+            nMaxX[i] = lMaxX[i];
+            nMaxY[i] = lMaxY[i];
+            nMaxZ[i] = lMaxZ[i];
+            nLeaf[i] = lLeaf[i];
+            nFirst[i] = lFirst[i];
+            nCount[i] = lCount[i];
         }
-        for (bytes i = 0; i < self.nodeCount * 8; i++) {
-            nChildren[i] = self.nodeChildren[i];
+        bytes childTotal = self.nodeCount * 8;
+        for (bytes i = 0; i < childTotal; i++) {
+            if (i >= nChildren.len || i >= lChildren.len) {
+                break;
+            }
+            nChildren[i] = lChildren[i];
         }
 
         deconstruct(self.nodeMinX);
@@ -339,12 +360,22 @@ class Octree {
         u64[] nPayload = u64[newCap];
         i32[] nNext = i32[newCap];
 
+        f32[] lX = self.itemX;
+        f32[] lY = self.itemY;
+        f32[] lZ = self.itemZ;
+        u64[] lPayload = self.itemPayload;
+        i32[] lNext = self.itemNext;
+
         for (bytes i = 0; i < self.itemCount; i++) {
-            nX[i] = self.itemX[i];
-            nY[i] = self.itemY[i];
-            nZ[i] = self.itemZ[i];
-            nPayload[i] = self.itemPayload[i];
-            nNext[i] = self.itemNext[i];
+            if (i >= nX.len || i >= nY.len || i >= nZ.len || i >= nPayload.len || i >= nNext.len ||
+                i >= lX.len || i >= lY.len || i >= lZ.len || i >= lPayload.len || i >= lNext.len) {
+                break;
+            }
+            nX[i] = lX[i];
+            nY[i] = lY[i];
+            nZ[i] = lZ[i];
+            nPayload[i] = lPayload[i];
+            nNext[i] = lNext[i];
         }
 
         deconstruct(self.itemX);
@@ -378,19 +409,36 @@ class Octree {
             Octree.growNodes(self);
         }
         bytes idx = self.nodeCount;
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        bool[] lLeaf = self.nodeIsLeaf;
+        i32[] lChildren = self.nodeChildren;
+        i32[] lFirst = self.nodeFirstItem;
+        u32[] lCount = self.nodeItemCount;
+        if (idx >= lMinX.len || idx >= lMinY.len || idx >= lMinZ.len || idx >= lMaxX.len ||
+            idx >= lMaxY.len || idx >= lMaxZ.len || idx >= lLeaf.len || idx >= lFirst.len || idx >= lCount.len) {
+            return -1;
+        }
         self.nodeCount = idx + 1;
-        self.nodeMinX[idx] = minX;
-        self.nodeMinY[idx] = minY;
-        self.nodeMinZ[idx] = minZ;
-        self.nodeMaxX[idx] = maxX;
-        self.nodeMaxY[idx] = maxY;
-        self.nodeMaxZ[idx] = maxZ;
-        self.nodeIsLeaf[idx] = true;
-        self.nodeFirstItem[idx] = -1;
-        self.nodeItemCount[idx] = (u32) 0;
+        lMinX[idx] = minX;
+        lMinY[idx] = minY;
+        lMinZ[idx] = minZ;
+        lMaxX[idx] = maxX;
+        lMaxY[idx] = maxY;
+        lMaxZ[idx] = maxZ;
+        lLeaf[idx] = true;
+        lFirst[idx] = -1;
+        lCount[idx] = (u32) 0;
         bytes childBase = idx * 8;
         for (bytes c = 0; c < 8; c++) {
-            self.nodeChildren[childBase + c] = -1;
+            bytes ci = childBase + c;
+            if (ci < lChildren.len) {
+                lChildren[ci] = -1;
+            }
         }
         return (i32) idx;
     }
@@ -410,12 +458,20 @@ class Octree {
             Octree.growItems(self);
         }
         bytes idx = self.itemCount;
+        f32[] lX = self.itemX;
+        f32[] lY = self.itemY;
+        f32[] lZ = self.itemZ;
+        u64[] lPayload = self.itemPayload;
+        i32[] lNext = self.itemNext;
+        if (idx >= lX.len || idx >= lY.len || idx >= lZ.len || idx >= lPayload.len || idx >= lNext.len) {
+            return -1;
+        }
         self.itemCount = idx + 1;
-        self.itemX[idx] = x;
-        self.itemY[idx] = y;
-        self.itemZ[idx] = z;
-        self.itemPayload[idx] = payload;
-        self.itemNext[idx] = -1;
+        lX[idx] = x;
+        lY[idx] = y;
+        lZ[idx] = z;
+        lPayload[idx] = payload;
+        lNext[idx] = -1;
         return (i32) idx;
     }
 
@@ -426,13 +482,26 @@ class Octree {
      * @param nodeIdx index of the leaf node to subdivide
      */
     private fn subdivideNode(self, i32 nodeIdx) {
+        if (nodeIdx < 0) {
+            return;
+        }
         bytes n = (bytes) nodeIdx;
-        f32 minX = self.nodeMinX[n];
-        f32 minY = self.nodeMinY[n];
-        f32 minZ = self.nodeMinZ[n];
-        f32 maxX = self.nodeMaxX[n];
-        f32 maxY = self.nodeMaxY[n];
-        f32 maxZ = self.nodeMaxZ[n];
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        if (n >= lMinX.len || n >= lMinY.len || n >= lMinZ.len ||
+            n >= lMaxX.len || n >= lMaxY.len || n >= lMaxZ.len) {
+            return;
+        }
+        f32 minX = lMinX[n];
+        f32 minY = lMinY[n];
+        f32 minZ = lMinZ[n];
+        f32 maxX = lMaxX[n];
+        f32 maxY = lMaxY[n];
+        f32 maxZ = lMaxZ[n];
         f32 midX = (minX + maxX) * 0.5;
         f32 midY = (minY + maxY) * 0.5;
         f32 midZ = (minZ + maxZ) * 0.5;
@@ -446,16 +515,22 @@ class Octree {
         i32 c6 = Octree.allocNode(self, minX, midY, midZ, midX, maxY, maxZ);
         i32 c7 = Octree.allocNode(self, midX, midY, midZ, maxX, maxY, maxZ);
 
+        i32[] lChildren = self.nodeChildren;
+        bool[] lLeaf = self.nodeIsLeaf;
         bytes base = n * 8;
-        self.nodeChildren[base + 0] = c0;
-        self.nodeChildren[base + 1] = c1;
-        self.nodeChildren[base + 2] = c2;
-        self.nodeChildren[base + 3] = c3;
-        self.nodeChildren[base + 4] = c4;
-        self.nodeChildren[base + 5] = c5;
-        self.nodeChildren[base + 6] = c6;
-        self.nodeChildren[base + 7] = c7;
-        self.nodeIsLeaf[n] = false;
+        if (base + 7 < lChildren.len) {
+            lChildren[base + 0] = c0;
+            lChildren[base + 1] = c1;
+            lChildren[base + 2] = c2;
+            lChildren[base + 3] = c3;
+            lChildren[base + 4] = c4;
+            lChildren[base + 5] = c5;
+            lChildren[base + 6] = c6;
+            lChildren[base + 7] = c7;
+        }
+        if (n < lLeaf.len) {
+            lLeaf[n] = false;
+        }
     }
 
     /**
@@ -468,47 +543,95 @@ class Octree {
      * @return true if inserted
      */
     private bool insertItemIntoNode(self, i32 nodeIdx, i32 itemIdx, u32 depth) {
+        if (nodeIdx < 0 || itemIdx < 0) {
+            return false;
+        }
         bytes n = (bytes) nodeIdx;
         bytes it = (bytes) itemIdx;
-        f32 px = self.itemX[it];
-        f32 py = self.itemY[it];
-        f32 pz = self.itemZ[it];
+        f32[] lItemX = self.itemX;
+        f32[] lItemY = self.itemY;
+        f32[] lItemZ = self.itemZ;
+        i32[] lItemNext = self.itemNext;
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        bool[] lLeaf = self.nodeIsLeaf;
+        i32[] lFirst = self.nodeFirstItem;
+        u32[] lCount = self.nodeItemCount;
+        if (it >= lItemX.len || it >= lItemY.len || it >= lItemZ.len || it >= lItemNext.len) {
+            return false;
+        }
+        if (n >= lMinX.len || n >= lMinY.len || n >= lMinZ.len ||
+            n >= lMaxX.len || n >= lMaxY.len || n >= lMaxZ.len ||
+            n >= lLeaf.len || n >= lFirst.len || n >= lCount.len) {
+            return false;
+        }
+        f32 px = lItemX[it];
+        f32 py = lItemY[it];
+        f32 pz = lItemZ[it];
 
-        if (!Octree.aabbContainsPoint(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
-                                      self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+        if (!Octree.aabbContainsPoint(lMinX[n], lMinY[n], lMinZ[n],
+                                      lMaxX[n], lMaxY[n], lMaxZ[n],
                                       px, py, pz)) {
             return false;
         }
 
-        if (self.nodeIsLeaf[n]) {
-            if (self.nodeItemCount[n] < self.maxItemsPerNode || depth >= self.maxDepth) {
-                self.itemNext[it] = self.nodeFirstItem[n];
-                self.nodeFirstItem[n] = itemIdx;
-                self.nodeItemCount[n] = self.nodeItemCount[n] + (u32) 1;
+        if (lLeaf[n]) {
+            if (lCount[n] < self.maxItemsPerNode || depth >= self.maxDepth) {
+                lItemNext[it] = lFirst[n];
+                lFirst[n] = itemIdx;
+                lCount[n] = lCount[n] + (u32) 1;
                 return true;
             }
 
             Octree.subdivideNode(self, nodeIdx);
-            i32 cur = self.nodeFirstItem[n];
-            self.nodeFirstItem[n] = -1;
-            self.nodeItemCount[n] = (u32) 0;
+            lFirst = self.nodeFirstItem;
+            lCount = self.nodeItemCount;
+            lItemNext = self.itemNext;
+            if (n >= lFirst.len || n >= lCount.len) {
+                return false;
+            }
+            i32 cur = lFirst[n];
+            lFirst[n] = -1;
+            lCount[n] = (u32) 0;
             while (cur != -1) {
-                i32 next = self.itemNext[(bytes) cur];
-                self.itemNext[(bytes) cur] = -1;
+                if (cur < 0) {
+                    break;
+                }
+                bytes cb = (bytes) cur;
+                if (cb >= lItemNext.len) {
+                    break;
+                }
+                i32 next = lItemNext[cb];
+                lItemNext[cb] = -1;
                 bytes childBase = n * 8;
                 for (bytes c = 0; c < 8; c++) {
-                    i32 childIdx = self.nodeChildren[childBase + c];
+                    i32[] lChildren = self.nodeChildren;
+                    bytes cSlot = childBase + c;
+                    if (cSlot >= lChildren.len) {
+                        break;
+                    }
+                    i32 childIdx = lChildren[cSlot];
                     if (Octree.insertItemIntoNode(self, childIdx, cur, depth + (u32) 1)) {
                         break;
                     }
                 }
+                lItemNext = self.itemNext;
                 cur = next;
             }
         }
 
         bytes childBase = n * 8;
         for (bytes c = 0; c < 8; c++) {
-            i32 childIdx = self.nodeChildren[childBase + c];
+            i32[] lChildren = self.nodeChildren;
+            bytes cSlot = childBase + c;
+            if (cSlot >= lChildren.len) {
+                break;
+            }
+            i32 childIdx = lChildren[cSlot];
             if (childIdx != -1 && Octree.insertItemIntoNode(self, childIdx, itemIdx, depth + (u32) 1)) {
                 return true;
             }
@@ -533,12 +656,25 @@ class Octree {
         if (self.nodeCount == 0) {
             return false;
         }
-        if (!Octree.aabbContainsPoint(self.nodeMinX[0], self.nodeMinY[0], self.nodeMinZ[0],
-                                      self.nodeMaxX[0], self.nodeMaxY[0], self.nodeMaxZ[0],
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        if (lMinX.len < 1 || lMinY.len < 1 || lMinZ.len < 1 ||
+            lMaxX.len < 1 || lMaxY.len < 1 || lMaxZ.len < 1) {
+            return false;
+        }
+        if (!Octree.aabbContainsPoint(lMinX[0], lMinY[0], lMinZ[0],
+                                      lMaxX[0], lMaxY[0], lMaxZ[0],
                                       x, y, z)) {
             return false;
         }
         i32 itemIdx = Octree.allocItem(self, x, y, z, payload);
+        if (itemIdx < 0) {
+            return false;
+        }
         bool ok = Octree.insertItemIntoNode(self, 0, itemIdx, (u32) 0);
         if (ok) {
             self.totalItems = self.totalItems + 1;
@@ -563,31 +699,61 @@ class Octree {
      */
     private bytes queryRangeNode(self, i32 nodeIdx, f32 minX, f32 minY, f32 minZ,
                                  f32 maxX, f32 maxY, f32 maxZ, u64[] outPayloads, bytes count) {
-        if (nodeIdx == -1 || count >= outPayloads.len) {
+        if (nodeIdx < 0 || count >= outPayloads.len) {
             return count;
         }
         bytes n = (bytes) nodeIdx;
-        if (!Octree.aabbIntersects(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
-                                   self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        bool[] lLeaf = self.nodeIsLeaf;
+        i32[] lFirst = self.nodeFirstItem;
+        i32[] lChildren = self.nodeChildren;
+        if (n >= lMinX.len || n >= lMinY.len || n >= lMinZ.len ||
+            n >= lMaxX.len || n >= lMaxY.len || n >= lMaxZ.len ||
+            n >= lLeaf.len || n >= lFirst.len) {
+            return count;
+        }
+        if (!Octree.aabbIntersects(lMinX[n], lMinY[n], lMinZ[n],
+                                   lMaxX[n], lMaxY[n], lMaxZ[n],
                                    minX, minY, minZ, maxX, maxY, maxZ)) {
             return count;
         }
-        if (self.nodeIsLeaf[n]) {
-            i32 cur = self.nodeFirstItem[n];
+        if (lLeaf[n]) {
+            f32[] lItemX = self.itemX;
+            f32[] lItemY = self.itemY;
+            f32[] lItemZ = self.itemZ;
+            u64[] lItemPayload = self.itemPayload;
+            i32[] lItemNext = self.itemNext;
+            i32 cur = lFirst[n];
             while (cur != -1 && count < outPayloads.len) {
+                if (cur < 0) {
+                    break;
+                }
                 bytes it = (bytes) cur;
+                if (it >= lItemX.len || it >= lItemY.len || it >= lItemZ.len ||
+                    it >= lItemPayload.len || it >= lItemNext.len) {
+                    break;
+                }
                 if (Octree.aabbContainsPoint(minX, minY, minZ, maxX, maxY, maxZ,
-                                             self.itemX[it], self.itemY[it], self.itemZ[it])) {
-                    outPayloads[count] = self.itemPayload[it];
+                                             lItemX[it], lItemY[it], lItemZ[it])) {
+                    outPayloads[count] = lItemPayload[it];
                     count = count + 1;
                 }
-                cur = self.itemNext[it];
+                cur = lItemNext[it];
             }
             return count;
         }
         bytes childBase = n * 8;
         for (bytes c = 0; c < 8 && count < outPayloads.len; c++) {
-            count = Octree.queryRangeNode(self, self.nodeChildren[childBase + c],
+            bytes cSlot = childBase + c;
+            if (cSlot >= lChildren.len) {
+                break;
+            }
+            count = Octree.queryRangeNode(self, lChildren[cSlot],
                                           minX, minY, minZ, maxX, maxY, maxZ, outPayloads, count);
         }
         return count;
@@ -630,34 +796,64 @@ class Octree {
      */
     private bytes querySphereNode(self, i32 nodeIdx, f32 cx, f32 cy, f32 cz,
                                   f32 radius, u64[] outPayloads, bytes count) {
-        if (nodeIdx == -1 || count >= outPayloads.len) {
+        if (nodeIdx < 0 || count >= outPayloads.len) {
             return count;
         }
         bytes n = (bytes) nodeIdx;
-        if (!Octree.aabbIntersectsSphere(self.nodeMinX[n], self.nodeMinY[n], self.nodeMinZ[n],
-                                         self.nodeMaxX[n], self.nodeMaxY[n], self.nodeMaxZ[n],
+        f32[] lMinX = self.nodeMinX;
+        f32[] lMinY = self.nodeMinY;
+        f32[] lMinZ = self.nodeMinZ;
+        f32[] lMaxX = self.nodeMaxX;
+        f32[] lMaxY = self.nodeMaxY;
+        f32[] lMaxZ = self.nodeMaxZ;
+        bool[] lLeaf = self.nodeIsLeaf;
+        i32[] lFirst = self.nodeFirstItem;
+        i32[] lChildren = self.nodeChildren;
+        if (n >= lMinX.len || n >= lMinY.len || n >= lMinZ.len ||
+            n >= lMaxX.len || n >= lMaxY.len || n >= lMaxZ.len ||
+            n >= lLeaf.len || n >= lFirst.len) {
+            return count;
+        }
+        if (!Octree.aabbIntersectsSphere(lMinX[n], lMinY[n], lMinZ[n],
+                                         lMaxX[n], lMaxY[n], lMaxZ[n],
                                          cx, cy, cz, radius)) {
             return count;
         }
         f32 rSq = radius * radius;
-        if (self.nodeIsLeaf[n]) {
-            i32 cur = self.nodeFirstItem[n];
+        if (lLeaf[n]) {
+            f32[] lItemX = self.itemX;
+            f32[] lItemY = self.itemY;
+            f32[] lItemZ = self.itemZ;
+            u64[] lItemPayload = self.itemPayload;
+            i32[] lItemNext = self.itemNext;
+            i32 cur = lFirst[n];
             while (cur != -1 && count < outPayloads.len) {
+                if (cur < 0) {
+                    break;
+                }
                 bytes it = (bytes) cur;
-                f32 dx = self.itemX[it] - cx;
-                f32 dy = self.itemY[it] - cy;
-                f32 dz = self.itemZ[it] - cz;
+                if (it >= lItemX.len || it >= lItemY.len || it >= lItemZ.len ||
+                    it >= lItemPayload.len || it >= lItemNext.len) {
+                    break;
+                }
+                f32 dx = lItemX[it] - cx;
+                f32 dy = lItemY[it] - cy;
+                f32 dz = lItemZ[it] - cz;
                 if (dx * dx + dy * dy + dz * dz <= rSq) {
-                    outPayloads[count] = self.itemPayload[it];
+                    outPayloads[count] = lItemPayload[it];
                     count = count + 1;
                 }
-                cur = self.itemNext[it];
+                cur = lItemNext[it];
             }
             return count;
         }
         bytes childBase = n * 8;
         for (bytes c = 0; c < 8 && count < outPayloads.len; c++) {
-            count = Octree.querySphereNode(self, self.nodeChildren[childBase + c],
+            bytes cSlot = childBase + c;
+            if (cSlot >= lChildren.len) {
+                break;
+            }
+            count = Octree.querySphereNode(self, lChildren[cSlot],
                                            cx, cy, cz, radius, outPayloads, count);
         }
         return count;

@@ -73,27 +73,27 @@ class SphereArray {
             self.capacity = 0;
             self.data = u8[0];
         } else {
-            i32 diameter = 2 * radius + 1;
-            bytes d = (bytes) diameter;
+            i32 diam = 2 * radius + 1;
+            bytes d = (bytes) diam;
             bytes totalVoxels = d * d * d;
             self.radius = radius;
-            self.diameter = diameter;
+            self.diameter = diam;
             self.stride = stride;
             self.capacity = totalVoxels;
             self.data = u8[totalVoxels * stride];
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
-            for (i32 gz = 0; gz < diameter; gz++) {
+            for (i32 gz = 0; gz < diam; gz++) {
                 i64 dz = (i64) gz - (i64) radius;
                 i64 dzSq = dz * dz;
-                for (i32 gy = 0; gy < diameter; gy++) {
+                for (i32 gy = 0; gy < diam; gy++) {
                     i64 dy = (i64) gy - (i64) radius;
                     i64 dyzSq = dzSq + dy * dy;
                     if (dyzSq > rSq) {
                         continue;
                     }
-                    for (i32 gx = 0; gx < diameter; gx++) {
+                    for (i32 gx = 0; gx < diam; gx++) {
                         i64 dx = (i64) gx - (i64) radius;
                         if (dyzSq + dx * dx <= rSq) {
                             active = active + 1;
@@ -264,12 +264,18 @@ class SphereArray {
      * @return slice of length stride, or empty slice
      */
     u8[] slotGrid(self, i32 gx, i32 gy, i32 gz) {
-        if (!SphereArray.containsGrid(self, gx, gy, gz) || self.stride == 0) {
-            return self.data[0, 0];
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (!SphereArray.containsGrid(self, gx, gy, gz) || s == 0) {
+            return u8[0];
         }
         bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
-        bytes start = idx * self.stride;
-        return self.data[start, start + self.stride];
+        bytes start = idx * s;
+        bytes end = start + s;
+        if (start > end || end > buf.len) {
+            return u8[0];
+        }
+        return buf[start, end];
     }
 
     /**
@@ -285,7 +291,7 @@ class SphereArray {
      */
     u8[] slotOffset(self, i32 dx, i32 dy, i32 dz) {
         if (self.diameter <= 0) {
-            return self.data[0, 0];
+            return u8[0];
         }
         i32 r = self.radius;
         return SphereArray.slotGrid(self, dx + r, dy + r, dz + r);
@@ -305,13 +311,18 @@ class SphereArray {
      * @return true if valid and copied
      */
     bool getGrid(self, i32 gx, i32 gy, i32 gz, u8[] dest) {
-        if (dest.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (dest.len < s || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
         }
         bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
-        bytes start = idx * self.stride;
-        for (bytes i = 0; i < self.stride; i++) {
-            dest[i] = self.data[start + i];
+        bytes start = idx * s;
+        if (start + s > buf.len) {
+            return false;
+        }
+        for (bytes i = 0; i < s; i++) {
+            dest[i] = buf[start + i];
         }
         return true;
     }
@@ -330,13 +341,18 @@ class SphereArray {
      * @return true if valid and stored
      */
     bool setGrid(self, i32 gx, i32 gy, i32 gz, u8[] src) {
-        if (src.len < self.stride || !SphereArray.containsGrid(self, gx, gy, gz)) {
+        u8[] buf = self.data;
+        bytes s = self.stride;
+        if (src.len < s || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
         }
         bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
-        bytes start = idx * self.stride;
-        for (bytes i = 0; i < self.stride; i++) {
-            self.data[start + i] = src[i];
+        bytes start = idx * s;
+        if (start + s > buf.len) {
+            return false;
+        }
+        for (bytes i = 0; i < s; i++) {
+            buf[start + i] = src[i];
         }
         return true;
     }

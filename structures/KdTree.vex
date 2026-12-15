@@ -163,12 +163,21 @@ class KdTree {
      */
     private f32 coordAt(f32[] xs, f32[] ys, f32[] zs, bytes idx, u8 axis) {
         if (axis == 0) {
-            return xs[idx];
+            if (idx < xs.len) {
+                return xs[idx];
+            }
+            return 0.0;
         }
         if (axis == 1) {
-            return ys[idx];
+            if (idx < ys.len) {
+                return ys[idx];
+            }
+            return 0.0;
         }
-        return zs[idx];
+        if (idx < zs.len) {
+            return zs[idx];
+        }
+        return 0.0;
     }
 
     /**
@@ -184,19 +193,26 @@ class KdTree {
      * @return final pivot index
      */
     private bytes partitionAxis(f32[] xs, f32[] ys, f32[] zs, bytes[] order, bytes left, bytes right, u8 axis) {
+        if (right >= order.len || left >= order.len) {
+            return left;
+        }
         f32 pivot = KdTree.coordAt(xs, ys, zs, order[right], axis);
         bytes i = left;
         for (bytes j = left; j < right; j++) {
             if (KdTree.coordAt(xs, ys, zs, order[j], axis) < pivot) {
-                bytes tmp = order[i];
-                order[i] = order[j];
-                order[j] = tmp;
+                if (i < order.len) {
+                    bytes tmp = order[i];
+                    order[i] = order[j];
+                    order[j] = tmp;
+                }
                 i++;
             }
         }
-        bytes tmp = order[i];
-        order[i] = order[right];
-        order[right] = tmp;
+        if (i < order.len && right < order.len) {
+            bytes tmp = order[i];
+            order[i] = order[right];
+            order[right] = tmp;
+        }
         return i;
     }
 
@@ -258,15 +274,30 @@ class KdTree {
 
         bytes nodeIdx = self.nodeCount;
         self.nodeCount = nodeIdx + 1;
+        f32[] lNodeX = self.nodeX;
+        f32[] lNodeY = self.nodeY;
+        f32[] lNodeZ = self.nodeZ;
+        u64[] lNodePayload = self.nodePayload;
+        u8[] lNodeAxis = self.nodeAxis;
+        i32[] lNodeLeft = self.nodeLeft;
+        i32[] lNodeRight = self.nodeRight;
+        if (mid >= order.len || nodeIdx >= lNodeX.len || nodeIdx >= lNodeY.len || nodeIdx >= lNodeZ.len || nodeIdx >= lNodePayload.len || nodeIdx >= lNodeAxis.len || nodeIdx >= lNodeLeft.len || nodeIdx >= lNodeRight.len) {
+            return -1;
+        }
         bytes ptIdx = order[mid];
+        if (ptIdx >= xs.len || ptIdx >= ys.len || ptIdx >= zs.len || ptIdx >= payloads.len) {
+            return -1;
+        }
 
-        self.nodeX[nodeIdx] = xs[ptIdx];
-        self.nodeY[nodeIdx] = ys[ptIdx];
-        self.nodeZ[nodeIdx] = zs[ptIdx];
-        self.nodePayload[nodeIdx] = payloads[ptIdx];
-        self.nodeAxis[nodeIdx] = axis;
-        self.nodeLeft[nodeIdx] = (mid > left) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, left, mid - 1, depth + 1) : -1;
-        self.nodeRight[nodeIdx] = (mid < right) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, mid + 1, right, depth + 1) : -1;
+        lNodeX[nodeIdx] = xs[ptIdx];
+        lNodeY[nodeIdx] = ys[ptIdx];
+        lNodeZ[nodeIdx] = zs[ptIdx];
+        lNodePayload[nodeIdx] = payloads[ptIdx];
+        lNodeAxis[nodeIdx] = axis;
+        i32 lc = (mid > left) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, left, mid - 1, depth + 1) : -1;
+        i32 rc = (mid < right) ? KdTree.buildRecursive(self, xs, ys, zs, payloads, order, mid + 1, right, depth + 1) : -1;
+        lNodeLeft[nodeIdx] = lc;
+        lNodeRight[nodeIdx] = rc;
         return (i32) nodeIdx;
     }
 
@@ -306,20 +337,29 @@ class KdTree {
         i32[] bestNode,
         f32[] bestDistSq
     ) {
-        if (nodeIdx < 0) {
+        if (nodeIdx < 0 || bestNode.len < 1 || bestDistSq.len < 1) {
             return;
         }
         bytes n = (bytes) nodeIdx;
-        f32 nx = self.nodeX[n];
-        f32 ny = self.nodeY[n];
-        f32 nz = self.nodeZ[n];
+        f32[] lNodeX = self.nodeX;
+        f32[] lNodeY = self.nodeY;
+        f32[] lNodeZ = self.nodeZ;
+        u8[] lNodeAxis = self.nodeAxis;
+        i32[] lNodeLeft = self.nodeLeft;
+        i32[] lNodeRight = self.nodeRight;
+        if (n >= lNodeX.len || n >= lNodeY.len || n >= lNodeZ.len || n >= lNodeAxis.len || n >= lNodeLeft.len || n >= lNodeRight.len) {
+            return;
+        }
+        f32 nx = lNodeX[n];
+        f32 ny = lNodeY[n];
+        f32 nz = lNodeZ[n];
         f32 d = KdTree.distSq(qx, qy, qz, nx, ny, nz);
         if (d < bestDistSq[0]) {
             bestDistSq[0] = d;
             bestNode[0] = nodeIdx;
         }
 
-        u8 axis = self.nodeAxis[n];
+        u8 axis = lNodeAxis[n];
         f32 planeDelta = qx - nx;
         if (axis == 1) {
             planeDelta = qy - ny;
@@ -327,8 +367,8 @@ class KdTree {
             planeDelta = qz - nz;
         }
 
-        i32 nearChild = (planeDelta <= 0.0) ? self.nodeLeft[n] : self.nodeRight[n];
-        i32 farChild = (planeDelta <= 0.0) ? self.nodeRight[n] : self.nodeLeft[n];
+        i32 nearChild = (planeDelta <= 0.0) ? lNodeLeft[n] : lNodeRight[n];
+        i32 farChild = (planeDelta <= 0.0) ? lNodeRight[n] : lNodeLeft[n];
 
         KdTree.nearestRecursive(self, nearChild, qx, qy, qz, bestNode, bestDistSq);
         if (planeDelta * planeDelta < bestDistSq[0]) {
@@ -368,21 +408,33 @@ class KdTree {
 
         KdTree.nearestRecursive(self, self.root, qx, qy, qz, bestNode, bestDistSq);
 
-        bytes bn = (bytes) bestNode[0];
-        if (outCoord.len >= 3) {
-            outCoord[0] = self.nodeX[bn];
-            outCoord[1] = self.nodeY[bn];
-            outCoord[2] = self.nodeZ[bn];
-        }
-        if (outPayload.len > 0) {
-            outPayload[0] = self.nodePayload[bn];
-        }
-        if (outDistSq.len > 0) {
-            outDistSq[0] = bestDistSq[0];
-        }
-
+        i32 bnRaw = bestNode[0];
+        f32 bDist = bestDistSq[0];
         deconstruct(bestNode);
         deconstruct(bestDistSq);
+
+        if (bnRaw < 0) {
+            return false;
+        }
+        bytes bn = (bytes) bnRaw;
+        f32[] lNodeX = self.nodeX;
+        f32[] lNodeY = self.nodeY;
+        f32[] lNodeZ = self.nodeZ;
+        u64[] lNodePayload = self.nodePayload;
+        if (bn >= lNodeX.len || bn >= lNodeY.len || bn >= lNodeZ.len || bn >= lNodePayload.len) {
+            return false;
+        }
+        if (outCoord.len >= 3) {
+            outCoord[0] = lNodeX[bn];
+            outCoord[1] = lNodeY[bn];
+            outCoord[2] = lNodeZ[bn];
+        }
+        if (outPayload.len >= 1) {
+            outPayload[0] = lNodePayload[bn];
+        }
+        if (outDistSq.len >= 1) {
+            outDistSq[0] = bDist;
+        }
         return true;
     }
 
@@ -409,23 +461,33 @@ class KdTree {
         bytes maxCount,
         bytes count
     ) {
-        if (nodeIdx < 0 || count >= maxCount) {
+        if (nodeIdx < 0 || count >= maxCount || count >= outPayloads.len) {
             return count;
         }
         bytes n = (bytes) nodeIdx;
-        f32 nx = self.nodeX[n];
-        f32 ny = self.nodeY[n];
-        f32 nz = self.nodeZ[n];
+        f32[] lNodeX = self.nodeX;
+        f32[] lNodeY = self.nodeY;
+        f32[] lNodeZ = self.nodeZ;
+        u64[] lNodePayload = self.nodePayload;
+        u8[] lNodeAxis = self.nodeAxis;
+        i32[] lNodeLeft = self.nodeLeft;
+        i32[] lNodeRight = self.nodeRight;
+        if (n >= lNodeX.len || n >= lNodeY.len || n >= lNodeZ.len || n >= lNodePayload.len || n >= lNodeAxis.len || n >= lNodeLeft.len || n >= lNodeRight.len) {
+            return count;
+        }
+        f32 nx = lNodeX[n];
+        f32 ny = lNodeY[n];
+        f32 nz = lNodeZ[n];
         f32 d = KdTree.distSq(qx, qy, qz, nx, ny, nz);
         if (d <= radiusSq) {
-            outPayloads[count] = self.nodePayload[n];
+            outPayloads[count] = lNodePayload[n];
             count++;
             if (count >= maxCount) {
                 return count;
             }
         }
 
-        u8 axis = self.nodeAxis[n];
+        u8 axis = lNodeAxis[n];
         f32 planeDelta = qx - nx;
         if (axis == 1) {
             planeDelta = qy - ny;
@@ -433,8 +495,8 @@ class KdTree {
             planeDelta = qz - nz;
         }
 
-        i32 nearChild = (planeDelta <= 0.0) ? self.nodeLeft[n] : self.nodeRight[n];
-        i32 farChild = (planeDelta <= 0.0) ? self.nodeRight[n] : self.nodeLeft[n];
+        i32 nearChild = (planeDelta <= 0.0) ? lNodeLeft[n] : lNodeRight[n];
+        i32 farChild = (planeDelta <= 0.0) ? lNodeRight[n] : lNodeLeft[n];
 
         count = KdTree.radiusRecursive(self, nearChild, qx, qy, qz, radiusSq, outPayloads, maxCount, count);
         if (count < maxCount && (planeDelta * planeDelta <= radiusSq)) {
