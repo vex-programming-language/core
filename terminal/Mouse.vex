@@ -231,17 +231,21 @@ class Mouse {
         if (self.listenerCount >= self.listenerCap) {
             i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
             MouseHandler[] nb = MouseHandler[newCap];
-            for (i32 i = 0; i < self.listenerCount; i++) {
-                nb[i] = self.listeners[i];
+            MouseHandler[] lOld = self.listeners;
+            for (i32 i = 0; i < self.listenerCount && (bytes) i < lOld.len && (bytes) i < nb.len; i++) {
+                nb[(bytes) i] = lOld[(bytes) i];
             }
-            if (self.listeners.len > 0) {
+            if (lOld.len > 0) {
                 deconstruct(self.listeners);
             }
             self.listeners = nb;
             self.listenerCap = newCap;
         }
-        self.listeners[self.listenerCount] = listener;
-        self.listenerCount = self.listenerCount + 1;
+        MouseHandler[] lCur = self.listeners;
+        if (self.listenerCount >= 0 && (bytes) self.listenerCount < lCur.len) {
+            lCur[(bytes) self.listenerCount] = listener;
+            self.listenerCount = self.listenerCount + 1;
+        }
     }
 
     /**
@@ -255,11 +259,15 @@ class Mouse {
      * @return true if found and removed
      */
     bool removeListener(self, MouseHandler listener) {
-        for (i32 i = 0; i < self.listenerCount; i++) {
-            if (Class.equals(self.listeners[i], listener)) {
-                self.listenerCount = self.listenerCount - 1;
-                self.listeners[i] = self.listeners[self.listenerCount];
-                self.listeners[self.listenerCount] = null;
+        MouseHandler[] lCur = self.listeners;
+        for (i32 i = 0; i < self.listenerCount && (bytes) i < lCur.len; i++) {
+            if (Class.equals(lCur[(bytes) i], listener)) {
+                i32 last = self.listenerCount - 1;
+                if (last >= 0 && (bytes) last < lCur.len) {
+                    self.listenerCount = last;
+                    lCur[(bytes) i] = lCur[(bytes) last];
+                    lCur[(bytes) last] = null;
+                }
                 return true;
             }
         }
@@ -283,23 +291,29 @@ class Mouse {
             i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
             u32[] nIds = u32[newCap];
             MouseHandler[] nHandlers = MouseHandler[newCap];
-            for (i32 i = 0; i < self.winListenerCount; i++) {
-                nIds[i] = self.winListenerWindowIds[i];
-                nHandlers[i] = self.winListeners[i];
+            u32[] lOldIds = self.winListenerWindowIds;
+            MouseHandler[] lOldHandlers = self.winListeners;
+            for (i32 i = 0; i < self.winListenerCount && (bytes) i < lOldIds.len && (bytes) i < lOldHandlers.len && (bytes) i < nIds.len && (bytes) i < nHandlers.len; i++) {
+                nIds[(bytes) i] = lOldIds[(bytes) i];
+                nHandlers[(bytes) i] = lOldHandlers[(bytes) i];
             }
-            if (self.winListenerWindowIds.len > 0) {
+            if (lOldIds.len > 0) {
                 deconstruct(self.winListenerWindowIds);
             }
-            if (self.winListeners.len > 0) {
+            if (lOldHandlers.len > 0) {
                 deconstruct(self.winListeners);
             }
             self.winListenerWindowIds = nIds;
             self.winListeners = nHandlers;
             self.winListenerCap = newCap;
         }
-        self.winListenerWindowIds[self.winListenerCount] = windowId;
-        self.winListeners[self.winListenerCount] = listener;
-        self.winListenerCount = self.winListenerCount + 1;
+        u32[] lWinIds = self.winListenerWindowIds;
+        MouseHandler[] lWinHandlers = self.winListeners;
+        if (self.winListenerCount >= 0 && (bytes) self.winListenerCount < lWinIds.len && (bytes) self.winListenerCount < lWinHandlers.len) {
+            lWinIds[(bytes) self.winListenerCount] = windowId;
+            lWinHandlers[(bytes) self.winListenerCount] = listener;
+            self.winListenerCount = self.winListenerCount + 1;
+        }
     }
 
     /**
@@ -317,12 +331,17 @@ class Mouse {
         if (listener == null || windowId == 0) {
             return false;
         }
-        for (i32 i = 0; i < self.winListenerCount; i++) {
-            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+        u32[] lWinIds = self.winListenerWindowIds;
+        MouseHandler[] lWinHandlers = self.winListeners;
+        for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+            if (lWinIds[(bytes) i] == windowId && Class.equals(lWinHandlers[(bytes) i], listener)) {
+                i32 last = self.winListenerCount - 1;
+                if (last >= 0 && (bytes) last < lWinIds.len && (bytes) last < lWinHandlers.len) {
+                    self.winListenerCount = last;
+                    lWinIds[(bytes) i] = lWinIds[(bytes) last];
+                    lWinHandlers[(bytes) i] = lWinHandlers[(bytes) last];
+                    lWinHandlers[(bytes) last] = null;
+                }
                 return true;
             }
         }
@@ -341,13 +360,20 @@ class Mouse {
         if (windowId == 0) {
             return;
         }
+        u32[] lWinIds = self.winListenerWindowIds;
+        MouseHandler[] lWinHandlers = self.winListeners;
         i32 i = 0;
-        while (i < self.winListenerCount) {
-            if (self.winListenerWindowIds[i] == windowId) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+        while (i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len) {
+            if (lWinIds[(bytes) i] == windowId) {
+                i32 last = self.winListenerCount - 1;
+                if (last >= 0 && (bytes) last < lWinIds.len && (bytes) last < lWinHandlers.len) {
+                    self.winListenerCount = last;
+                    lWinIds[(bytes) i] = lWinIds[(bytes) last];
+                    lWinHandlers[(bytes) i] = lWinHandlers[(bytes) last];
+                    lWinHandlers[(bytes) last] = null;
+                } else {
+                    break;
+                }
             } else {
                 i = i + 1;
             }
@@ -367,9 +393,17 @@ class Mouse {
         if (self.queueCount >= Mouse.QUEUE_CAPACITY) {
             return;
         }
-        self.queuePacked[self.queueTail] = packed;
-        self.queueWindowIds[self.queueTail] = windowId;
-        self.queueTail = (self.queueTail + 1) % Mouse.QUEUE_CAPACITY;
+        u64[] lQP = self.queuePacked;
+        u32[] lQW = self.queueWindowIds;
+        if (self.queueTail < 0 || (bytes) self.queueTail >= lQP.len || (bytes) self.queueTail >= lQW.len) {
+            return;
+        }
+        lQP[(bytes) self.queueTail] = packed;
+        lQW[(bytes) self.queueTail] = windowId;
+        i32 qCap = Mouse.QUEUE_CAPACITY;
+        if (qCap > 0) {
+            self.queueTail = (self.queueTail + 1) % qCap;
+        }
         self.queueCount = self.queueCount + 1;
     }
 
@@ -428,12 +462,23 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return;
         }
+        bytes b = (bytes) button;
+        u64[] lPress = self.pressTimes;
+        u64[] lLastRel = self.lastReleaseTimes;
+        u64[] lPending = self.pendingUntils;
+        u64[] lHold = self.lastHoldDurations;
+        i32[] lTaps = self.taps;
+        u8[] lMods = self.lastTapMods;
+        bool[] lLPF = self.longPressFired;
+        if (b >= lPress.len || b >= lLastRel.len || b >= lPending.len || b >= lHold.len || b >= lTaps.len || b >= lMods.len || b >= lLPF.len) {
+            return;
+        }
         u64 now = Nanotime.now();
         u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
         i32 rawMods = (self.keys != null) ? (Key.modifierMask(self.keys) & 0xF) : 0;
 
         if (action == Key.KEY_ACTION_DOWN) {
-            if (self.pressTimes[button] != 0) {
+            if (lPress[b] != 0) {
                 u64 repPacked = (micros << 18)
                     | (((u64) rawMods & 0xF) << 14)
                     | (((u64) button & 0xFFF) << 2)
@@ -441,23 +486,23 @@ class Mouse {
                 Mouse.enqueue(self, windowId, repPacked);
                 return;
             }
-            u64 lastRelease = self.lastReleaseTimes[button];
+            u64 lastRelease = lLastRel[b];
             u8 modsNow = (u8) rawMods;
-            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && self.lastTapMods[button] == modsNow) {
-                self.taps[button] = self.taps[button] + 1;
+            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && lMods[b] == modsNow) {
+                lTaps[b] = lTaps[b] + 1;
             } else {
-                self.taps[button] = 1;
+                lTaps[b] = 1;
             }
-            self.lastTapMods[button] = modsNow;
-            self.pendingUntils[button] = now + tapWindowNanos;
-            self.pressTimes[button] = now;
+            lMods[b] = modsNow;
+            lPending[b] = now + tapWindowNanos;
+            lPress[b] = now;
         } else if (action == Key.KEY_ACTION_UP) {
-            if (self.pressTimes[button] != 0 && now >= self.pressTimes[button]) {
-                self.lastHoldDurations[button] = now - self.pressTimes[button];
+            if (lPress[b] != 0 && now >= lPress[b]) {
+                lHold[b] = now - lPress[b];
             }
-            self.lastReleaseTimes[button] = now;
-            self.pressTimes[button] = 0;
-            self.longPressFired[button] = false;
+            lLastRel[b] = now;
+            lPress[b] = 0;
+            lLPF[b] = false;
         }
 
         u64 packed = (micros << 18)
@@ -622,10 +667,21 @@ class Mouse {
         if (!self.ready) {
             return;
         }
+        u64[] lQP = self.queuePacked;
+        u32[] lQW = self.queueWindowIds;
+        MouseHandler[] lListeners = self.listeners;
+        u32[] lWinIds = self.winListenerWindowIds;
+        MouseHandler[] lWinHandlers = self.winListeners;
         while (self.queueCount > 0) {
-            u64 packed = self.queuePacked[self.queueHead];
-            u32 windowId = self.queueWindowIds[self.queueHead];
-            self.queueHead = (self.queueHead + 1) % Mouse.QUEUE_CAPACITY;
+            if (self.queueHead < 0 || (bytes) self.queueHead >= lQP.len || (bytes) self.queueHead >= lQW.len) {
+                break;
+            }
+            u64 packed = lQP[(bytes) self.queueHead];
+            u32 windowId = lQW[(bytes) self.queueHead];
+            i32 qCap = Mouse.QUEUE_CAPACITY;
+            if (qCap > 0) {
+                self.queueHead = (self.queueHead + 1) % qCap;
+            }
             self.queueCount = self.queueCount - 1;
 
             i32 action8 = (i32) (packed & 0xFF);
@@ -635,34 +691,34 @@ class Mouse {
                 if (action8 == 5) {
                     self.posX = Mouse.coordA(packed);
                     self.posY = Mouse.coordB(packed);
-                    for (i32 i = 0; i < self.listenerCount; i++) {
-                        Mouse.deliverMotionOne(self.listeners[i], 5, 0, self.posX, self.posY);
+                    for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                        Mouse.deliverMotionOne(lListeners[(bytes) i], 5, 0, self.posX, self.posY);
                     }
-                    for (i32 i = 0; i < self.winListenerCount; i++) {
-                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                            Mouse.deliverMotionOne(self.winListeners[i], 5, 0, self.posX, self.posY);
+                    for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                            Mouse.deliverMotionOne(lWinHandlers[(bytes) i], 5, 0, self.posX, self.posY);
                         }
                     }
                 } else if (action8 == 9) {
                     f64 dx = Mouse.coordA(packed);
                     f64 dy = Mouse.coordB(packed);
-                    for (i32 i = 0; i < self.listenerCount; i++) {
-                        Mouse.deliverMotionOne(self.listeners[i], 9, 0, dx, dy);
+                    for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                        Mouse.deliverMotionOne(lListeners[(bytes) i], 9, 0, dx, dy);
                     }
-                    for (i32 i = 0; i < self.winListenerCount; i++) {
-                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                            Mouse.deliverMotionOne(self.winListeners[i], 9, 0, dx, dy);
+                    for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                            Mouse.deliverMotionOne(lWinHandlers[(bytes) i], 9, 0, dx, dy);
                         }
                     }
                 } else if (action8 == 8) {
                     i32 scaled = (i32) ((u32) ((packed >> 16) & 0xFFFFFFFF));
                     f64 mag = (f64) scaled / 1000000.0;
-                    for (i32 i = 0; i < self.listenerCount; i++) {
-                        MouseHandler.dispatchMouseZoom(self.listeners[i], mag);
+                    for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                        MouseHandler.dispatchMouseZoom(lListeners[(bytes) i], mag);
                     }
-                    for (i32 i = 0; i < self.winListenerCount; i++) {
-                        if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                            MouseHandler.dispatchMouseZoom(self.winListeners[i], mag);
+                    for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                        if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                            MouseHandler.dispatchMouseZoom(lWinHandlers[(bytes) i], mag);
                         }
                     }
                 }
@@ -672,12 +728,12 @@ class Mouse {
             if (marker == 254 && action8 == 6) {
                 f64 dx = Mouse.coordA(packed) / 100.0;
                 f64 dy = Mouse.coordB(packed) / 100.0;
-                for (i32 i = 0; i < self.listenerCount; i++) {
-                    Mouse.deliverMotionOne(self.listeners[i], 6, 0, dx, dy);
+                for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                    Mouse.deliverMotionOne(lListeners[(bytes) i], 6, 0, dx, dy);
                 }
-                for (i32 i = 0; i < self.winListenerCount; i++) {
-                    if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                        Mouse.deliverMotionOne(self.winListeners[i], 6, 0, dx, dy);
+                for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                    if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                        Mouse.deliverMotionOne(lWinHandlers[(bytes) i], 6, 0, dx, dy);
                     }
                 }
                 continue;
@@ -687,12 +743,12 @@ class Mouse {
                 self.posX = Mouse.coordA(packed);
                 self.posY = Mouse.coordB(packed);
                 i32 btn = marker;
-                for (i32 i = 0; i < self.listenerCount; i++) {
-                    Mouse.deliverMotionOne(self.listeners[i], 7, btn, self.posX, self.posY);
+                for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                    Mouse.deliverMotionOne(lListeners[(bytes) i], 7, btn, self.posX, self.posY);
                 }
-                for (i32 i = 0; i < self.winListenerCount; i++) {
-                    if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                        Mouse.deliverMotionOne(self.winListeners[i], 7, btn, self.posX, self.posY);
+                for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                    if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                        Mouse.deliverMotionOne(lWinHandlers[(bytes) i], 7, btn, self.posX, self.posY);
                     }
                 }
                 continue;
@@ -704,12 +760,12 @@ class Mouse {
             u64 exactNanos = Nanotime.startNanos() + (((packed >> 18) & 0x3FFFFFFFFFFF) * 1000);
             i32 mouseEvent = button | Key.mapWireModifiers(modifiers);
 
-            for (i32 i = 0; i < self.listenerCount; i++) {
-                Mouse.deliverButtonOne(self.listeners[i], action, mouseEvent, exactNanos);
+            for (i32 i = 0; i < self.listenerCount && (bytes) i < lListeners.len; i++) {
+                Mouse.deliverButtonOne(lListeners[(bytes) i], action, mouseEvent, exactNanos);
             }
-            for (i32 i = 0; i < self.winListenerCount; i++) {
-                if (windowId == Mouse.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                    Mouse.deliverButtonOne(self.winListeners[i], action, mouseEvent, exactNanos);
+            for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
+                if (windowId == Mouse.FOCUS_BROADCAST || lWinIds[(bytes) i] == windowId) {
+                    Mouse.deliverButtonOne(lWinHandlers[(bytes) i], action, mouseEvent, exactNanos);
                 }
             }
         }
@@ -729,7 +785,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return false;
         }
-        return self.pressTimes[button] != 0;
+        u64[] lPress = self.pressTimes;
+        if ((bytes) button >= lPress.len) {
+            return false;
+        }
+        return lPress[(bytes) button] != 0;
     }
 
     /**
@@ -745,7 +805,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        return self.pressTimes[button];
+        u64[] lPress = self.pressTimes;
+        if ((bytes) button >= lPress.len) {
+            return 0;
+        }
+        return lPress[(bytes) button];
     }
 
     /**
@@ -761,7 +825,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        return self.lastReleaseTimes[button];
+        u64[] lLastRel = self.lastReleaseTimes;
+        if ((bytes) button >= lLastRel.len) {
+            return 0;
+        }
+        return lLastRel[(bytes) button];
     }
 
     /**
@@ -777,7 +845,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        return self.lastHoldDurations[button];
+        u64[] lHold = self.lastHoldDurations;
+        if ((bytes) button >= lHold.len) {
+            return 0;
+        }
+        return lHold[(bytes) button];
     }
 
     /**
@@ -810,7 +882,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        return self.taps[button];
+        i32[] lTaps = self.taps;
+        if ((bytes) button >= lTaps.len) {
+            return 0;
+        }
+        return lTaps[(bytes) button];
     }
 
     /**
@@ -825,7 +901,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return;
         }
-        self.taps[button] = 0;
+        i32[] lTaps = self.taps;
+        if ((bytes) button >= lTaps.len) {
+            return;
+        }
+        lTaps[(bytes) button] = 0;
     }
 
     /**
@@ -841,11 +921,16 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return Mouse.MOUSE_TAP_NONE;
         }
-        i32 count = self.taps[button];
+        i32[] lTaps = self.taps;
+        u64[] lPending = self.pendingUntils;
+        if ((bytes) button >= lTaps.len || (bytes) button >= lPending.len) {
+            return Mouse.MOUSE_TAP_NONE;
+        }
+        i32 count = lTaps[(bytes) button];
         if (count == 0) {
             return Mouse.MOUSE_TAP_NONE;
         }
-        if (Nanotime.now() < self.pendingUntils[button]) {
+        if (Nanotime.now() < lPending[(bytes) button]) {
             return Mouse.MOUSE_TAP_PENDING;
         }
         if (count >= 3) {
@@ -871,7 +956,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return false;
         }
-        return self.longPressFired[button];
+        bool[] lLPF = self.longPressFired;
+        if ((bytes) button >= lLPF.len) {
+            return false;
+        }
+        return lLPF[(bytes) button];
     }
 
     /**
@@ -887,7 +976,11 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return;
         }
-        self.longPressFired[button] = fired;
+        bool[] lLPF = self.longPressFired;
+        if ((bytes) button >= lLPF.len) {
+            return;
+        }
+        lLPF[(bytes) button] = fired;
     }
 
     /**

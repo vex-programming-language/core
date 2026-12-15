@@ -249,20 +249,22 @@ class PianoKey {
      * @param pitchBend pitch wheel bend [-1.0, +1.0]
      */
     fn processEvent(self, u8 note, bool isDown, f32 velocity, f32 pressure, f32 pitchBend) {
-        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+        f32[] vel = self.velocities;
+        f32[] pres = self.pressures;
+        bytes idx = (bytes) note;
+        if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len || idx >= pres.len) {
             return;
         }
-        bytes idx = (bytes) note;
-        bool wasDown = self.velocities[idx] > 0.0;
+        bool wasDown = vel[idx] > 0.0;
         if (isDown) {
-            self.velocities[idx] = (velocity > 0.0) ? velocity : 0.8;
-            self.pressures[idx] = pressure;
+            vel[idx] = (velocity > 0.0) ? velocity : 0.8;
+            pres[idx] = pressure;
             if (!wasDown) {
                 self.activeNotesCount = self.activeNotesCount + 1;
             }
         } else {
-            self.velocities[idx] = 0.0;
-            self.pressures[idx] = 0.0;
+            vel[idx] = 0.0;
+            pres[idx] = 0.0;
             if (wasDown && self.activeNotesCount > 0) {
                 self.activeNotesCount = self.activeNotesCount - 1;
             }
@@ -281,10 +283,12 @@ class PianoKey {
      * @return true when note velocity is positive
      */
     bool isNoteOn(self, u8 note) {
-        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+        f32[] vel = self.velocities;
+        bytes idx = (bytes) note;
+        if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len) {
             return false;
         }
-        return self.velocities[(bytes) note] > 0.0;
+        return vel[idx] > 0.0;
     }
 
     /**
@@ -297,9 +301,11 @@ class PianoKey {
      * @return normalized velocity [0.0, 1.0]
      */
     f32 noteVelocity(self, u8 note) {
-        if ((u32) note >= PianoKey.MAX_NOTES || self.velocities.len < 128) {
+        f32[] vel = self.velocities;
+        bytes idx = (bytes) note;
+        if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len) {
             return 0.0;
         }
-        return self.velocities[(bytes) note];
+        return vel[idx];
     }
 }

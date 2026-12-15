@@ -439,10 +439,18 @@ class Key {
             deconstruct(self.eventWatchKeys);
         }
         if (self.eventWatchSlots.len > 0) {
+            Key[] lEventSlots = self.eventWatchSlots;
             for (i32 i = 0; i < self.eventWatchCount; i++) {
-                Key entry = self.eventWatchSlots[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= lEventSlots.len) {
+                    break;
+                }
+                Key entry = lEventSlots[ib];
                 if (entry != null) {
-                    self.eventWatchSlots[i] = null;
+                    lEventSlots[ib] = null;
                     deconstruct(entry);
                 }
             }
@@ -470,10 +478,18 @@ class Key {
             deconstruct(self.liveWatchKeys);
         }
         if (self.liveWatchSlots.len > 0) {
+            Key[] lLiveSlots = self.liveWatchSlots;
             for (i32 i = 0; i < self.liveWatchCount; i++) {
-                Key entry = self.liveWatchSlots[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= lLiveSlots.len) {
+                    break;
+                }
+                Key entry = lLiveSlots[ib];
                 if (entry != null) {
-                    self.liveWatchSlots[i] = null;
+                    lLiveSlots[ib] = null;
                     deconstruct(entry);
                 }
             }
@@ -530,14 +546,22 @@ class Key {
      * @param listener KeyHandler instance to register
      */
     fn addListener(self, KeyHandler listener) {
-        if (listener == null) {
+        if (listener == null || self.listenerCount < 0) {
             return;
         }
         if (self.listenerCount >= self.listenerCap) {
             i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
             KeyHandler[] nb = KeyHandler[newCap];
+            KeyHandler[] lListeners = self.listeners;
             for (i32 i = 0; i < self.listenerCount; i++) {
-                nb[i] = self.listeners[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nb.len || ib >= lListeners.len) {
+                    break;
+                }
+                nb[ib] = lListeners[ib];
             }
             if (self.listeners.len > 0) {
                 deconstruct(self.listeners);
@@ -545,8 +569,12 @@ class Key {
             self.listeners = nb;
             self.listenerCap = newCap;
         }
-        self.listeners[self.listenerCount] = listener;
-        self.listenerCount = self.listenerCount + 1;
+        KeyHandler[] lCur = self.listeners;
+        bytes cnt = (bytes) self.listenerCount;
+        if (cnt < lCur.len) {
+            lCur[cnt] = listener;
+            self.listenerCount = self.listenerCount + 1;
+        }
     }
 
     /**
@@ -560,11 +588,26 @@ class Key {
      * @return true if found and removed
      */
     bool removeListener(self, KeyHandler listener) {
+        KeyHandler[] lListeners = self.listeners;
         for (i32 i = 0; i < self.listenerCount; i++) {
-            if (Class.equals(self.listeners[i], listener)) {
-                self.listenerCount = self.listenerCount - 1;
-                self.listeners[i] = self.listeners[self.listenerCount];
-                self.listeners[self.listenerCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lListeners.len) {
+                break;
+            }
+            if (Class.equals(lListeners[ib], listener)) {
+                i32 nextCount = self.listenerCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes last = (bytes) nextCount;
+                self.listenerCount = nextCount;
+                if (last < lListeners.len) {
+                    lListeners[ib] = lListeners[last];
+                    lListeners[last] = null;
+                }
                 return true;
             }
         }
@@ -581,16 +624,25 @@ class Key {
      * @param listener KeyHandler instance to attach
      */
     fn attachWindow(self, u32 windowId, KeyHandler listener) {
-        if (listener == null || windowId == 0) {
+        if (listener == null || windowId == 0 || self.winListenerCount < 0) {
             return;
         }
         if (self.winListenerCount >= self.winListenerCap) {
             i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
             u32[] nIds = u32[newCap];
             KeyHandler[] nHandlers = KeyHandler[newCap];
+            u32[] lIds = self.winListenerWindowIds;
+            KeyHandler[] lHandlers = self.winListeners;
             for (i32 i = 0; i < self.winListenerCount; i++) {
-                nIds[i] = self.winListenerWindowIds[i];
-                nHandlers[i] = self.winListeners[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nIds.len || ib >= nHandlers.len || ib >= lIds.len || ib >= lHandlers.len) {
+                    break;
+                }
+                nIds[ib] = lIds[ib];
+                nHandlers[ib] = lHandlers[ib];
             }
             if (self.winListenerWindowIds.len > 0) {
                 deconstruct(self.winListenerWindowIds);
@@ -602,9 +654,14 @@ class Key {
             self.winListeners = nHandlers;
             self.winListenerCap = newCap;
         }
-        self.winListenerWindowIds[self.winListenerCount] = windowId;
-        self.winListeners[self.winListenerCount] = listener;
-        self.winListenerCount = self.winListenerCount + 1;
+        u32[] lCurIds = self.winListenerWindowIds;
+        KeyHandler[] lCurHandlers = self.winListeners;
+        bytes cnt = (bytes) self.winListenerCount;
+        if (cnt < lCurIds.len && cnt < lCurHandlers.len) {
+            lCurIds[cnt] = windowId;
+            lCurHandlers[cnt] = listener;
+            self.winListenerCount = self.winListenerCount + 1;
+        }
     }
 
     /**
@@ -622,12 +679,28 @@ class Key {
         if (listener == null || windowId == 0) {
             return false;
         }
+        u32[] lIds = self.winListenerWindowIds;
+        KeyHandler[] lHandlers = self.winListeners;
         for (i32 i = 0; i < self.winListenerCount; i++) {
-            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lIds.len || ib >= lHandlers.len) {
+                break;
+            }
+            if (lIds[ib] == windowId && Class.equals(lHandlers[ib], listener)) {
+                i32 nextCount = self.winListenerCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes last = (bytes) nextCount;
+                self.winListenerCount = nextCount;
+                if (last < lIds.len && last < lHandlers.len) {
+                    lIds[ib] = lIds[last];
+                    lHandlers[ib] = lHandlers[last];
+                    lHandlers[last] = null;
+                }
                 return true;
             }
         }
@@ -646,13 +719,26 @@ class Key {
         if (windowId == 0) {
             return;
         }
+        u32[] lIds = self.winListenerWindowIds;
+        KeyHandler[] lHandlers = self.winListeners;
         i32 i = 0;
         while (i < self.winListenerCount) {
-            if (self.winListenerWindowIds[i] == windowId) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+            bytes ib = (bytes) i;
+            if (ib >= lIds.len || ib >= lHandlers.len) {
+                break;
+            }
+            if (lIds[ib] == windowId) {
+                i32 nextCount = self.winListenerCount - 1;
+                if (nextCount < 0) {
+                    break;
+                }
+                bytes last = (bytes) nextCount;
+                self.winListenerCount = nextCount;
+                if (last < lIds.len && last < lHandlers.len) {
+                    lIds[ib] = lIds[last];
+                    lHandlers[ib] = lHandlers[last];
+                    lHandlers[last] = null;
+                }
             } else {
                 i = i + 1;
             }
@@ -719,12 +805,19 @@ class Key {
      * @param packed   64-bit packed wire payload
      */
     fn enqueue(self, u32 windowId, u64 packed) {
-        if (self.queueCount >= Key.QUEUE_CAPACITY) {
+        i32 qCap = Key.QUEUE_CAPACITY;
+        if (self.queueCount >= qCap || qCap <= 0 || self.queueTail < 0) {
             return;
         }
-        self.queuePacked[self.queueTail] = packed;
-        self.queueWindowIds[self.queueTail] = windowId;
-        self.queueTail = (self.queueTail + 1) % Key.QUEUE_CAPACITY;
+        u64[] lPacked = self.queuePacked;
+        u32[] lWins = self.queueWindowIds;
+        bytes qt = (bytes) self.queueTail;
+        if (qt >= lPacked.len || qt >= lWins.len) {
+            return;
+        }
+        lPacked[qt] = packed;
+        lWins[qt] = windowId;
+        self.queueTail = (self.queueTail + 1) % qCap;
         self.queueCount = self.queueCount + 1;
     }
 
@@ -752,10 +845,19 @@ class Key {
         u64 nowNs,
         u64 holdNs
     ) {
+        i32[] lWatchKeys = self.eventWatchKeys;
+        Key[] lWatchSlots = self.eventWatchSlots;
         for (i32 i = 0; i < self.eventWatchCount; i++) {
-            i32 wk = self.eventWatchKeys[i];
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            i32 wk = lWatchKeys[ib];
             if (wk == keyCode || wk == Key.KEY_ANY) {
-                Key slot = self.eventWatchSlots[i];
+                Key slot = lWatchSlots[ib];
                 if (slot != null && slot.slotEventCb != null) {
                     slot.slotEventCb(keyCode, kind, windowId, modifiers, clicks, nowNs, holdNs);
                 }
@@ -785,12 +887,20 @@ class Key {
         i32 taps,
         u64 nowNs
     ) {
-        if (keyCode < 0 || keyCode >= Key.KEY_COUNT || self.eventWatchCount == 0) {
+        if (keyCode < 0 || keyCode >= Key.KEY_COUNT || self.eventWatchCount <= 0) {
             return;
         }
+        i32[] lWatchKeys = self.eventWatchKeys;
         bool hasWatcher = false;
         for (i32 i = 0; i < self.eventWatchCount; i++) {
-            i32 wk = self.eventWatchKeys[i];
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len) {
+                break;
+            }
+            i32 wk = lWatchKeys[ib];
             if (wk == keyCode || wk == Key.KEY_ANY) {
                 hasWatcher = true;
                 break;
@@ -799,18 +909,29 @@ class Key {
         if (!hasWatcher) {
             return;
         }
+        bytes kc = (bytes) keyCode;
+        bool[] lDown = self.eventSlotDown;
+        bool[] lHoldFired = self.eventSlotHoldFired;
+        u32[] lWinIds = self.eventSlotWindowIds;
+        u32[] lMods = self.eventSlotModifiers;
+        u32[] lClicks = self.eventSlotClickCounts;
+        u64[] lPressTimes = self.eventSlotPressTimes;
+        if (kc >= lDown.len || kc >= lHoldFired.len || kc >= lWinIds.len ||
+            kc >= lMods.len || kc >= lClicks.len || kc >= lPressTimes.len) {
+            return;
+        }
 
         if (action == Key.KEY_ACTION_DOWN) {
             u32 clicks = (taps > 0) ? (u32) taps : 1;
-            if (!self.eventSlotDown[keyCode]) {
+            if (!lDown[kc]) {
                 self.eventHeldCount = self.eventHeldCount + 1;
             }
-            self.eventSlotDown[keyCode] = true;
-            self.eventSlotHoldFired[keyCode] = false;
-            self.eventSlotWindowIds[keyCode] = windowId;
-            self.eventSlotModifiers[keyCode] = modifiers;
-            self.eventSlotClickCounts[keyCode] = clicks;
-            self.eventSlotPressTimes[keyCode] = nowNs;
+            lDown[kc] = true;
+            lHoldFired[kc] = false;
+            lWinIds[kc] = windowId;
+            lMods[kc] = modifiers;
+            lClicks[kc] = clicks;
+            lPressTimes[kc] = nowNs;
 
             i32 kind = Key.KEY_EVENT_PRESS;
             if (clicks >= 3) {
@@ -820,36 +941,36 @@ class Key {
             }
             Key.fireDiscreteWatchers(self, keyCode, kind, windowId, modifiers, clicks, nowNs, 0);
         } else if (action == Key.KEY_ACTION_REPEAT) {
-            if (self.eventSlotDown[keyCode] && !self.eventSlotHoldFired[keyCode]) {
-                u64 pTime = self.eventSlotPressTimes[keyCode];
+            if (lDown[kc] && !lHoldFired[kc]) {
+                u64 pTime = lPressTimes[kc];
                 u64 held = (nowNs >= pTime) ? (nowNs - pTime) : 0;
                 if (held >= self.eventHoldThresholdNs) {
-                    self.eventSlotHoldFired[keyCode] = true;
+                    lHoldFired[kc] = true;
                     Key.fireDiscreteWatchers(
                         self,
                         keyCode,
                         Key.KEY_EVENT_HOLD,
                         windowId,
                         modifiers,
-                        self.eventSlotClickCounts[keyCode],
+                        lClicks[kc],
                         nowNs,
                         held
                     );
                 }
             }
         } else if (action == Key.KEY_ACTION_UP) {
-            if (self.eventSlotDown[keyCode]) {
-                u64 pTime = self.eventSlotPressTimes[keyCode];
+            if (lDown[kc]) {
+                u64 pTime = lPressTimes[kc];
                 u64 held = (nowNs >= pTime) ? (nowNs - pTime) : 0;
-                u32 clicks = self.eventSlotClickCounts[keyCode];
-                bool alreadyHeld = self.eventSlotHoldFired[keyCode];
+                u32 clicks = lClicks[kc];
+                bool alreadyHeld = lHoldFired[kc];
 
-                self.eventSlotDown[keyCode] = false;
-                self.eventSlotHoldFired[keyCode] = false;
-                self.eventSlotWindowIds[keyCode] = 0;
-                self.eventSlotModifiers[keyCode] = 0;
-                self.eventSlotClickCounts[keyCode] = 0;
-                self.eventSlotPressTimes[keyCode] = 0;
+                lDown[kc] = false;
+                lHoldFired[kc] = false;
+                lWinIds[kc] = 0;
+                lMods[kc] = 0;
+                lClicks[kc] = 0;
+                lPressTimes[kc] = 0;
                 if (self.eventHeldCount > 0) {
                     self.eventHeldCount = self.eventHeldCount - 1;
                 }
@@ -882,7 +1003,22 @@ class Key {
         u64 hardwareTimeNs,
         bool fromRawHid
     ) {
-        if (!Key.isLiveWatched(self, keyCode)) {
+        if (keyCode < 0 || keyCode >= Key.KEY_COUNT || !Key.isLiveWatched(self, keyCode)) {
+            return;
+        }
+        bytes kc = (bytes) keyCode;
+        u64[] lRawTimes = self.liveLastRawHidTimes;
+        bool[] lLiveDown = self.liveDown;
+        u64[] lRelTimes = self.liveReleaseTimes;
+        u32[] lPressCounts = self.livePressCounts;
+        u64[] lPressTimes = self.livePressTimes;
+        u64[] lRelGaps = self.liveReleaseGaps;
+        u64[] lHoldDurs = self.liveLastHoldDurations;
+        bool[] lFromRaw = self.liveFromRawHid;
+        u64[] lLat = self.liveLastLatencies;
+        if (kc >= lRawTimes.len || kc >= lLiveDown.len || kc >= lRelTimes.len ||
+            kc >= lPressCounts.len || kc >= lPressTimes.len || kc >= lRelGaps.len ||
+            kc >= lHoldDurs.len || kc >= lFromRaw.len || kc >= lLat.len) {
             return;
         }
         u64 recvNs = Nanotime.now();
@@ -890,48 +1026,57 @@ class Key {
         u64 queueLat = (recvNs >= hwNs) ? (recvNs - hwNs) : 0;
 
         if (!fromRawHid && self.rawHidActive) {
-            u64 lastRaw = self.liveLastRawHidTimes[keyCode];
-            if (self.liveDown[keyCode] == down || (lastRaw > 0 && recvNs >= lastRaw && (recvNs - lastRaw) < 40000000)) {
+            u64 lastRaw = lRawTimes[kc];
+            if (lLiveDown[kc] == down || (lastRaw > 0 && recvNs >= lastRaw && (recvNs - lastRaw) < 40000000)) {
                 return;
             }
         }
-        if (self.liveDown[keyCode] == down) {
+        if (lLiveDown[kc] == down) {
             return;
         }
 
         u64 holdDur = 0;
-        u64 relGap = self.liveReleaseGaps[keyCode];
+        u64 relGap = lRelGaps[kc];
         if (down) {
-            if (self.liveReleaseTimes[keyCode] > 0 && hwNs >= self.liveReleaseTimes[keyCode]) {
-                relGap = hwNs - self.liveReleaseTimes[keyCode];
+            if (lRelTimes[kc] > 0 && hwNs >= lRelTimes[kc]) {
+                relGap = hwNs - lRelTimes[kc];
             } else {
                 relGap = 0;
             }
-            self.liveDown[keyCode] = true;
-            self.livePressCounts[keyCode] = self.livePressCounts[keyCode] + 1;
-            self.livePressTimes[keyCode] = hwNs;
-            self.liveReleaseGaps[keyCode] = relGap;
+            lLiveDown[kc] = true;
+            lPressCounts[kc] = lPressCounts[kc] + 1;
+            lPressTimes[kc] = hwNs;
+            lRelGaps[kc] = relGap;
         } else {
-            if (self.livePressTimes[keyCode] > 0 && hwNs >= self.livePressTimes[keyCode]) {
-                holdDur = hwNs - self.livePressTimes[keyCode];
+            if (lPressTimes[kc] > 0 && hwNs >= lPressTimes[kc]) {
+                holdDur = hwNs - lPressTimes[kc];
             }
-            self.liveDown[keyCode] = false;
-            self.liveReleaseTimes[keyCode] = hwNs;
-            self.liveLastHoldDurations[keyCode] = holdDur;
+            lLiveDown[kc] = false;
+            lRelTimes[kc] = hwNs;
+            lHoldDurs[kc] = holdDur;
         }
-        self.liveFromRawHid[keyCode] = fromRawHid;
-        self.liveLastLatencies[keyCode] = queueLat;
+        lFromRaw[kc] = fromRawHid;
+        lLat[kc] = queueLat;
         if (fromRawHid) {
-            self.liveLastRawHidTimes[keyCode] = recvNs;
+            lRawTimes[kc] = recvNs;
         }
 
-        u32 pressCount = self.livePressCounts[keyCode];
-        u64 pressTimeNs = self.livePressTimes[keyCode];
+        u32 pressCount = lPressCounts[kc];
+        u64 pressTimeNs = lPressTimes[kc];
         u64 releaseTimeNs = down ? (u64) 0 : hwNs;
 
+        i32[] lWatchKeys = self.liveWatchKeys;
+        Key[] lWatchSlots = self.liveWatchSlots;
         for (i32 i = 0; i < self.liveWatchCount; i++) {
-            if (self.liveWatchKeys[i] == keyCode) {
-                Key slot = self.liveWatchSlots[i];
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            if (lWatchKeys[ib] == keyCode) {
+                Key slot = lWatchSlots[ib];
                 if (slot != null && slot.slotLiveCb != null) {
                     slot.slotLiveCb(
                         keyCode,
@@ -974,6 +1119,18 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return;
         }
+        bytes kc = (bytes) keyCode;
+        u64[] lPressTimes = self.pressTimes;
+        i32[] lTaps = self.taps;
+        u64[] lLastRel = self.lastReleaseTimes;
+        u8[] lLastMods = self.lastTapMods;
+        u64[] lPending = self.pendingUntils;
+        u64[] lHoldDurs = self.lastHoldDurations;
+        bool[] lLongFired = self.longPressFired;
+        if (kc >= lPressTimes.len || kc >= lTaps.len || kc >= lLastRel.len ||
+            kc >= lLastMods.len || kc >= lPending.len || kc >= lHoldDurs.len || kc >= lLongFired.len) {
+            return;
+        }
         u64 now = (hardwareTimeNs > 0) ? hardwareTimeNs : Nanotime.now();
         u64 startNs = Nanotime.startNanos();
         u64 elapsed = (now >= startNs) ? (now - startNs) : 0;
@@ -982,7 +1139,7 @@ class Key {
         u32 keyMods = (u32) Key.mapWireModifiers(rawMods);
 
         if (action == Key.KEY_ACTION_DOWN) {
-            if (self.pressTimes[keyCode] != 0) {
+            if (lPressTimes[kc] != 0) {
                 u64 repPacked = (carrierMicros << 18)
                     | (((u64) rawMods & 0xF) << 14)
                     | (((u64) keyCode & 0xFFF) << 2)
@@ -994,29 +1151,29 @@ class Key {
                     keyCode,
                     Key.KEY_ACTION_REPEAT,
                     keyMods,
-                    self.taps[keyCode],
+                    lTaps[kc],
                     now
                 );
                 return;
             }
-            u64 lastRelease = self.lastReleaseTimes[keyCode];
+            u64 lastRelease = lLastRel[kc];
             u8 modsNow = (u8) rawMods;
-            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && self.lastTapMods[keyCode] == modsNow) {
-                self.taps[keyCode] = self.taps[keyCode] + 1;
+            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < tapWindowNanos && lLastMods[kc] == modsNow) {
+                lTaps[kc] = lTaps[kc] + 1;
             } else {
-                self.taps[keyCode] = 1;
+                lTaps[kc] = 1;
             }
-            self.lastTapMods[keyCode] = modsNow;
-            self.pendingUntils[keyCode] = now + tapWindowNanos;
-            self.pressTimes[keyCode] = now;
+            lLastMods[kc] = modsNow;
+            lPending[kc] = now + tapWindowNanos;
+            lPressTimes[kc] = now;
         } else if (action == Key.KEY_ACTION_UP) {
-            u64 prevPress = self.pressTimes[keyCode];
+            u64 prevPress = lPressTimes[kc];
             if (prevPress != 0 && now >= prevPress) {
-                self.lastHoldDurations[keyCode] = now - prevPress;
+                lHoldDurs[kc] = now - prevPress;
             }
-            self.lastReleaseTimes[keyCode] = now;
-            self.pressTimes[keyCode] = 0;
-            self.longPressFired[keyCode] = false;
+            lLastRel[kc] = now;
+            lPressTimes[kc] = 0;
+            lLongFired[kc] = false;
         }
 
         u64 packed = (carrierMicros << 18)
@@ -1024,7 +1181,7 @@ class Key {
             | (((u64) keyCode & 0xFFF) << 2)
             | ((u64) action & 0x3);
         Key.enqueue(self, windowId, packed);
-        Key.dispatchDiscreteKeyEvent(self, windowId, keyCode, action, keyMods, self.taps[keyCode], now);
+        Key.dispatchDiscreteKeyEvent(self, windowId, keyCode, action, keyMods, lTaps[kc], now);
 
         if (action == Key.KEY_ACTION_DOWN || action == Key.KEY_ACTION_UP) {
             Key.emitLiveEvent(self, windowId, keyCode, action == Key.KEY_ACTION_DOWN, now, false);
@@ -1092,13 +1249,26 @@ class Key {
      * @param self Key instance
      */
     fn dispatchEvents(self) {
-        if (!self.ready) {
+        i32 qCap = Key.QUEUE_CAPACITY;
+        if (!self.ready || qCap <= 0) {
             return;
         }
+        u64[] lPacked = self.queuePacked;
+        u32[] lWins = self.queueWindowIds;
+        KeyHandler[] lListeners = self.listeners;
+        KeyHandler[] lWinListeners = self.winListeners;
+        u32[] lWinIds = self.winListenerWindowIds;
         while (self.queueCount > 0) {
-            u64 packed = self.queuePacked[self.queueHead];
-            u32 windowId = self.queueWindowIds[self.queueHead];
-            self.queueHead = (self.queueHead + 1) % Key.QUEUE_CAPACITY;
+            if (self.queueHead < 0) {
+                break;
+            }
+            bytes qh = (bytes) self.queueHead;
+            if (qh >= lPacked.len || qh >= lWins.len) {
+                break;
+            }
+            u64 packed = lPacked[qh];
+            u32 windowId = lWins[qh];
+            self.queueHead = (self.queueHead + 1) % qCap;
             self.queueCount = self.queueCount - 1;
 
             i32 action = (i32) (packed & 0x3);
@@ -1107,11 +1277,25 @@ class Key {
             if (action == 3) {
                 u32 c = (u32) ((packed >> 2) & 0xFFFF);
                 for (i32 i = 0; i < self.listenerCount; i++) {
-                    KeyHandler.dispatchCharTyped(self.listeners[i], c);
+                    if (i < 0) {
+                        continue;
+                    }
+                    bytes ib = (bytes) i;
+                    if (ib >= lListeners.len) {
+                        break;
+                    }
+                    KeyHandler.dispatchCharTyped(lListeners[ib], c);
                 }
                 for (i32 i = 0; i < self.winListenerCount; i++) {
-                    if (windowId == Key.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                        KeyHandler.dispatchCharTyped(self.winListeners[i], c);
+                    if (i < 0) {
+                        continue;
+                    }
+                    bytes ib = (bytes) i;
+                    if (ib >= lWinIds.len || ib >= lWinListeners.len) {
+                        break;
+                    }
+                    if (windowId == Key.FOCUS_BROADCAST || lWinIds[ib] == windowId) {
+                        KeyHandler.dispatchCharTyped(lWinListeners[ib], c);
                     }
                 }
                 continue;
@@ -1122,11 +1306,25 @@ class Key {
             i32 keyEvent = keyCode | Key.mapWireModifiers(modifiers);
 
             for (i32 i = 0; i < self.listenerCount; i++) {
-                Key.deliverKeyOne(self.listeners[i], action, keyEvent, exactNanos);
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= lListeners.len) {
+                    break;
+                }
+                Key.deliverKeyOne(lListeners[ib], action, keyEvent, exactNanos);
             }
             for (i32 i = 0; i < self.winListenerCount; i++) {
-                if (windowId == Key.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                    Key.deliverKeyOne(self.winListeners[i], action, keyEvent, exactNanos);
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= lWinIds.len || ib >= lWinListeners.len) {
+                    break;
+                }
+                if (windowId == Key.FOCUS_BROADCAST || lWinIds[ib] == windowId) {
+                    Key.deliverKeyOne(lWinListeners[ib], action, keyEvent, exactNanos);
                 }
             }
         }
@@ -1146,7 +1344,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return false;
         }
-        return self.pressTimes[keyCode] != 0;
+        u64[] lPressTimes = self.pressTimes;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lPressTimes.len) {
+            return false;
+        }
+        return lPressTimes[kc] != 0;
     }
 
     /**
@@ -1162,7 +1365,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return 0;
         }
-        return self.pressTimes[keyCode];
+        u64[] lPressTimes = self.pressTimes;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lPressTimes.len) {
+            return 0;
+        }
+        return lPressTimes[kc];
     }
 
     /**
@@ -1178,7 +1386,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return 0;
         }
-        return self.lastReleaseTimes[keyCode];
+        u64[] lRelTimes = self.lastReleaseTimes;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lRelTimes.len) {
+            return 0;
+        }
+        return lRelTimes[kc];
     }
 
     /**
@@ -1194,7 +1407,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return 0;
         }
-        return self.lastHoldDurations[keyCode];
+        u64[] lHoldDurs = self.lastHoldDurations;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lHoldDurs.len) {
+            return 0;
+        }
+        return lHoldDurs[kc];
     }
 
     /**
@@ -1261,7 +1479,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return 0;
         }
-        return self.taps[keyCode];
+        i32[] lTaps = self.taps;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lTaps.len) {
+            return 0;
+        }
+        return lTaps[kc];
     }
 
     /**
@@ -1276,7 +1499,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return;
         }
-        self.taps[keyCode] = 0;
+        i32[] lTaps = self.taps;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lTaps.len) {
+            return;
+        }
+        lTaps[kc] = 0;
     }
 
     /**
@@ -1292,11 +1520,17 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return Key.KEY_TAP_NONE;
         }
-        i32 count = self.taps[keyCode];
+        i32[] lTaps = self.taps;
+        u64[] lPending = self.pendingUntils;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lTaps.len || kc >= lPending.len) {
+            return Key.KEY_TAP_NONE;
+        }
+        i32 count = lTaps[kc];
         if (count == 0) {
             return Key.KEY_TAP_NONE;
         }
-        if (Nanotime.now() < self.pendingUntils[keyCode]) {
+        if (Nanotime.now() < lPending[kc]) {
             return Key.KEY_TAP_PENDING;
         }
         if (count >= 3) {
@@ -1322,7 +1556,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return false;
         }
-        return self.longPressFired[keyCode];
+        bool[] lLongFired = self.longPressFired;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lLongFired.len) {
+            return false;
+        }
+        return lLongFired[kc];
     }
 
     /**
@@ -1338,7 +1577,12 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return;
         }
-        self.longPressFired[keyCode] = fired;
+        bool[] lLongFired = self.longPressFired;
+        bytes kc = (bytes) keyCode;
+        if (kc >= lLongFired.len) {
+            return;
+        }
+        lLongFired[kc] = fired;
     }
 
     /**
@@ -1413,15 +1657,24 @@ class Key {
      * @return true when registered
      */
     bool addEvent(self, i32 keyCode, fn(i32, i32, u32, u32, u32, u64, u64) cb) {
-        if (!self.ready || cb == null) {
+        if (!self.ready || cb == null || self.eventWatchCount < 0) {
             return false;
         }
         if (keyCode != Key.KEY_ANY && (keyCode < 0 || keyCode >= Key.KEY_COUNT)) {
             return false;
         }
+        i32[] lWatchKeys = self.eventWatchKeys;
+        Key[] lWatchSlots = self.eventWatchSlots;
         for (i32 i = 0; i < self.eventWatchCount; i++) {
-            Key slot = self.eventWatchSlots[i];
-            if (self.eventWatchKeys[i] == keyCode && slot != null && slot.slotEventCb == cb) {
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            Key slot = lWatchSlots[ib];
+            if (lWatchKeys[ib] == keyCode && slot != null && slot.slotEventCb == cb) {
                 return true;
             }
         }
@@ -1430,8 +1683,15 @@ class Key {
             i32[] nKeys = i32[newCap];
             Key[] nSlots = Key[newCap];
             for (i32 i = 0; i < self.eventWatchCount; i++) {
-                nKeys[i] = self.eventWatchKeys[i];
-                nSlots[i] = self.eventWatchSlots[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nKeys.len || ib >= nSlots.len || ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                    break;
+                }
+                nKeys[ib] = lWatchKeys[ib];
+                nSlots[ib] = lWatchSlots[ib];
             }
             if (self.eventWatchKeys.len > 0) {
                 deconstruct(self.eventWatchKeys);
@@ -1443,10 +1703,16 @@ class Key {
             self.eventWatchSlots = nSlots;
             self.eventWatchCap = newCap;
         }
+        i32[] lCurKeys = self.eventWatchKeys;
+        Key[] lCurSlots = self.eventWatchSlots;
+        bytes cnt = (bytes) self.eventWatchCount;
+        if (cnt >= lCurKeys.len || cnt >= lCurSlots.len) {
+            return false;
+        }
         Key entry = Key(true);
         entry.slotEventCb = cb;
-        self.eventWatchKeys[self.eventWatchCount] = keyCode;
-        self.eventWatchSlots[self.eventWatchCount] = entry;
+        lCurKeys[cnt] = keyCode;
+        lCurSlots[cnt] = entry;
         self.eventWatchCount = self.eventWatchCount + 1;
         return true;
     }
@@ -1466,13 +1732,29 @@ class Key {
         if (!self.ready || cb == null) {
             return false;
         }
+        i32[] lWatchKeys = self.eventWatchKeys;
+        Key[] lWatchSlots = self.eventWatchSlots;
         for (i32 i = 0; i < self.eventWatchCount; i++) {
-            Key entry = self.eventWatchSlots[i];
-            if (self.eventWatchKeys[i] == keyCode && entry != null && entry.slotEventCb == cb) {
-                self.eventWatchCount = self.eventWatchCount - 1;
-                self.eventWatchKeys[i] = self.eventWatchKeys[self.eventWatchCount];
-                self.eventWatchSlots[i] = self.eventWatchSlots[self.eventWatchCount];
-                self.eventWatchSlots[self.eventWatchCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            Key entry = lWatchSlots[ib];
+            if (lWatchKeys[ib] == keyCode && entry != null && entry.slotEventCb == cb) {
+                i32 nextCount = self.eventWatchCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes last = (bytes) nextCount;
+                self.eventWatchCount = nextCount;
+                if (last < lWatchKeys.len && last < lWatchSlots.len) {
+                    lWatchKeys[ib] = lWatchKeys[last];
+                    lWatchSlots[ib] = lWatchSlots[last];
+                    lWatchSlots[last] = null;
+                }
                 deconstruct(entry);
                 return true;
             }
@@ -1516,20 +1798,31 @@ class Key {
         if (!self.ready || self.eventHeldCount == 0) {
             return;
         }
+        bool[] lDown = self.eventSlotDown;
+        bool[] lHoldFired = self.eventSlotHoldFired;
+        u64[] lPressTimes = self.eventSlotPressTimes;
+        u32[] lWinIds = self.eventSlotWindowIds;
+        u32[] lMods = self.eventSlotModifiers;
+        u32[] lClicks = self.eventSlotClickCounts;
         u64 now = (nowNs > 0) ? nowNs : Nanotime.now();
         for (i32 k = 0; k < Key.KEY_COUNT; k++) {
-            if (self.eventSlotDown[k] && !self.eventSlotHoldFired[k]) {
-                u64 pTime = self.eventSlotPressTimes[k];
+            bytes kb = (bytes) k;
+            if (kb >= lDown.len || kb >= lHoldFired.len || kb >= lPressTimes.len ||
+                kb >= lWinIds.len || kb >= lMods.len || kb >= lClicks.len) {
+                break;
+            }
+            if (lDown[kb] && !lHoldFired[kb]) {
+                u64 pTime = lPressTimes[kb];
                 u64 held = (now >= pTime) ? (now - pTime) : 0;
                 if (held >= self.eventHoldThresholdNs) {
-                    self.eventSlotHoldFired[k] = true;
+                    lHoldFired[kb] = true;
                     Key.fireDiscreteWatchers(
                         self,
                         k,
                         Key.KEY_EVENT_HOLD,
-                        self.eventSlotWindowIds[k],
-                        self.eventSlotModifiers[k],
-                        self.eventSlotClickCounts[k],
+                        lWinIds[kb],
+                        lMods[kb],
+                        lClicks[kb],
                         now,
                         held
                     );
@@ -1576,8 +1869,16 @@ class Key {
         if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT) {
             return false;
         }
+        i32[] lWatchKeys = self.liveWatchKeys;
         for (i32 i = 0; i < self.liveWatchCount; i++) {
-            if (self.liveWatchKeys[i] == keyCode) {
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len) {
+                break;
+            }
+            if (lWatchKeys[ib] == keyCode) {
                 return true;
             }
         }
@@ -1608,12 +1909,21 @@ class Key {
      * @return true when registered
      */
     bool addLiveEvent(self, i32 keyCode, fn(i32, bool, bool, u32, u32, u64, u64, u64, u64, u64, u64) cb) {
-        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT || cb == null) {
+        if (!self.ready || keyCode < 0 || keyCode >= Key.KEY_COUNT || cb == null || self.liveWatchCount < 0) {
             return false;
         }
+        i32[] lWatchKeys = self.liveWatchKeys;
+        Key[] lWatchSlots = self.liveWatchSlots;
         for (i32 i = 0; i < self.liveWatchCount; i++) {
-            Key slot = self.liveWatchSlots[i];
-            if (self.liveWatchKeys[i] == keyCode && slot != null && slot.slotLiveCb == cb) {
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            Key slot = lWatchSlots[ib];
+            if (lWatchKeys[ib] == keyCode && slot != null && slot.slotLiveCb == cb) {
                 return true;
             }
         }
@@ -1622,8 +1932,15 @@ class Key {
             i32[] nKeys = i32[newCap];
             Key[] nSlots = Key[newCap];
             for (i32 i = 0; i < self.liveWatchCount; i++) {
-                nKeys[i] = self.liveWatchKeys[i];
-                nSlots[i] = self.liveWatchSlots[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nKeys.len || ib >= nSlots.len || ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                    break;
+                }
+                nKeys[ib] = lWatchKeys[ib];
+                nSlots[ib] = lWatchSlots[ib];
             }
             if (self.liveWatchKeys.len > 0) {
                 deconstruct(self.liveWatchKeys);
@@ -1635,10 +1952,16 @@ class Key {
             self.liveWatchSlots = nSlots;
             self.liveWatchCap = newCap;
         }
+        i32[] lCurKeys = self.liveWatchKeys;
+        Key[] lCurSlots = self.liveWatchSlots;
+        bytes cnt = (bytes) self.liveWatchCount;
+        if (cnt >= lCurKeys.len || cnt >= lCurSlots.len) {
+            return false;
+        }
         Key entry = Key(true);
         entry.slotLiveCb = cb;
-        self.liveWatchKeys[self.liveWatchCount] = keyCode;
-        self.liveWatchSlots[self.liveWatchCount] = entry;
+        lCurKeys[cnt] = keyCode;
+        lCurSlots[cnt] = entry;
         self.liveWatchCount = self.liveWatchCount + 1;
         return true;
     }
@@ -1658,13 +1981,29 @@ class Key {
         if (!self.ready || cb == null) {
             return false;
         }
+        i32[] lWatchKeys = self.liveWatchKeys;
+        Key[] lWatchSlots = self.liveWatchSlots;
         for (i32 i = 0; i < self.liveWatchCount; i++) {
-            Key entry = self.liveWatchSlots[i];
-            if (self.liveWatchKeys[i] == keyCode && entry != null && entry.slotLiveCb == cb) {
-                self.liveWatchCount = self.liveWatchCount - 1;
-                self.liveWatchKeys[i] = self.liveWatchKeys[self.liveWatchCount];
-                self.liveWatchSlots[i] = self.liveWatchSlots[self.liveWatchCount];
-                self.liveWatchSlots[self.liveWatchCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lWatchKeys.len || ib >= lWatchSlots.len) {
+                break;
+            }
+            Key entry = lWatchSlots[ib];
+            if (lWatchKeys[ib] == keyCode && entry != null && entry.slotLiveCb == cb) {
+                i32 nextCount = self.liveWatchCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes last = (bytes) nextCount;
+                self.liveWatchCount = nextCount;
+                if (last < lWatchKeys.len && last < lWatchSlots.len) {
+                    lWatchKeys[ib] = lWatchKeys[last];
+                    lWatchSlots[ib] = lWatchSlots[last];
+                    lWatchSlots[last] = null;
+                }
                 deconstruct(entry);
                 return true;
             }

@@ -159,21 +159,23 @@ class KeyMap {
      * @param self KeyMap instance
      */
     fn close(self) {
-        if (self.combos.len == 0 && self.bindingSlots.len == 0) {
+        i64[] cmbs = self.combos;
+        KeyMap[] slots = self.bindingSlots;
+        if (cmbs.len == 0 && slots.len == 0) {
             return;
         }
-        if (self.bindingSlots.len > 0) {
-            for (u32 i = 0; i < self.count; i++) {
-                KeyMap entry = self.bindingSlots[i];
+        if (slots.len > 0) {
+            for (u32 i = 0; i < self.count && (bytes) i < slots.len; i++) {
+                KeyMap entry = slots[i];
                 if (entry != null) {
-                    self.bindingSlots[i] = null;
+                    slots[i] = null;
                     deconstruct(entry);
                 }
             }
-            deconstruct(self.bindingSlots);
+            deconstruct(slots);
         }
-        if (self.combos.len > 0) {
-            deconstruct(self.combos);
+        if (cmbs.len > 0) {
+            deconstruct(cmbs);
         }
         self.count = 0;
         self.capacity = 0;
@@ -347,34 +349,41 @@ class KeyMap {
         if (cb == null) {
             return false;
         }
-        for (u32 i = 0; i < self.count; i++) {
-            KeyMap slot = self.bindingSlots[i];
-            if (self.combos[i] == combo && slot != null && slot.slotFn == cb) {
+        i64[] cmbs = self.combos;
+        KeyMap[] slots = self.bindingSlots;
+        for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len; i++) {
+            KeyMap slot = slots[i];
+            if (cmbs[i] == combo && slot != null && slot.slotFn == cb) {
                 return true;
             }
         }
-        if (self.count >= self.capacity) {
+        if (self.count >= self.capacity || (bytes) self.count >= cmbs.len || (bytes) self.count >= slots.len) {
             u32 newCap = (self.capacity == 0) ? KeyMap.INITIAL_CAPACITY : self.capacity * 2;
             i64[] nCombos = i64[(bytes) newCap];
             KeyMap[] nSlots = KeyMap[(bytes) newCap];
-            for (u32 i = 0; i < self.count; i++) {
-                nCombos[i] = self.combos[i];
-                nSlots[i] = self.bindingSlots[i];
+            for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len && (bytes) i < nCombos.len && (bytes) i < nSlots.len; i++) {
+                nCombos[i] = cmbs[i];
+                nSlots[i] = slots[i];
             }
-            if (self.combos.len > 0) {
-                deconstruct(self.combos);
+            if (cmbs.len > 0) {
+                deconstruct(cmbs);
             }
-            if (self.bindingSlots.len > 0) {
-                deconstruct(self.bindingSlots);
+            if (slots.len > 0) {
+                deconstruct(slots);
             }
             self.combos = nCombos;
             self.bindingSlots = nSlots;
+            cmbs = nCombos;
+            slots = nSlots;
             self.capacity = newCap;
+        }
+        if ((bytes) self.count >= cmbs.len || (bytes) self.count >= slots.len) {
+            return false;
         }
         KeyMap entry = KeyMap(true);
         entry.slotFn = cb;
-        self.combos[self.count] = combo;
-        self.bindingSlots[self.count] = entry;
+        cmbs[self.count] = combo;
+        slots[self.count] = entry;
         self.count = self.count + 1;
         return true;
     }
@@ -394,15 +403,20 @@ class KeyMap {
         if (cb == null) {
             return false;
         }
-        for (u32 i = 0; i < self.count; i++) {
-            KeyMap entry = self.bindingSlots[i];
-            if (self.combos[i] == combo && entry != null && entry.slotFn == cb) {
+        i64[] cmbs = self.combos;
+        KeyMap[] slots = self.bindingSlots;
+        for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len; i++) {
+            KeyMap entry = slots[i];
+            if (cmbs[i] == combo && entry != null && entry.slotFn == cb) {
                 self.count = self.count - 1;
-                if (i != self.count) {
-                    self.combos[i] = self.combos[self.count];
-                    self.bindingSlots[i] = self.bindingSlots[self.count];
+                u32 lastIdx = self.count;
+                if (i != lastIdx && (bytes) lastIdx < cmbs.len && (bytes) lastIdx < slots.len) {
+                    cmbs[i] = cmbs[lastIdx];
+                    slots[i] = slots[lastIdx];
                 }
-                self.bindingSlots[self.count] = null;
+                if ((bytes) lastIdx < slots.len) {
+                    slots[lastIdx] = null;
+                }
                 deconstruct(entry);
                 return true;
             }
@@ -421,9 +435,11 @@ class KeyMap {
      * @return matching KeyMap slot or null
      */
     KeyMap match(self, i64 liveCombo) {
-        for (u32 i = 0; i < self.count; i++) {
-            if (self.combos[i] == liveCombo && self.bindingSlots[i] != null) {
-                return self.bindingSlots[i];
+        i64[] cmbs = self.combos;
+        KeyMap[] slots = self.bindingSlots;
+        for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len; i++) {
+            if (cmbs[i] == liveCombo && slots[i] != null) {
+                return slots[i];
             }
         }
         return null;
@@ -572,13 +588,15 @@ class KeyMap {
         bool hasBest = false;
         u32 bestIdx = 0;
         i64 bestKm = -1;
+        i64[] cmbs = self.combos;
+        KeyMap[] slots = self.bindingSlots;
 
-        for (u32 i = 0; i < self.count; i++) {
-            KeyMap slot = self.bindingSlots[i];
+        for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len; i++) {
+            KeyMap slot = slots[i];
             if (slot == null || slot.slotFn == null) {
                 continue;
             }
-            i64 combo = self.combos[i];
+            i64 combo = cmbs[i];
             i64 bm = combo & KeyMap.KMODE_MASK;
             if (hasBest && bm <= bestKm) {
                 continue;
@@ -594,12 +612,12 @@ class KeyMap {
             bestKm = bm;
         }
 
-        for (u32 i = 0; i < self.count; i++) {
-            KeyMap slot = self.bindingSlots[i];
+        for (u32 i = 0; i < self.count && (bytes) i < cmbs.len && (bytes) i < slots.len; i++) {
+            KeyMap slot = slots[i];
             if (slot == null || slot.slotFn == null) {
                 continue;
             }
-            i64 combo = self.combos[i];
+            i64 combo = cmbs[i];
             if (!KeyMap.gestureMatches(self, combo)) {
                 continue;
             }
@@ -609,14 +627,14 @@ class KeyMap {
             KeyMap.consumeGesture(self, combo);
         }
 
-        if (!hasBest) {
+        if (!hasBest || (bytes) bestIdx >= cmbs.len || (bytes) bestIdx >= slots.len) {
             return false;
         }
 
-        i64 bestCombo = self.combos[bestIdx];
+        i64 bestCombo = cmbs[bestIdx];
         KeyMap.consumeGesture(self, bestCombo);
         self.lastCombo = bestCombo;
-        KeyMap.invoke(self.bindingSlots[bestIdx], bestCombo);
+        KeyMap.invoke(slots[bestIdx], bestCombo);
         return true;
     }
 
