@@ -1,0 +1,79 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.primitive
+
+/**
+ * Stack-allocated structural tagged union holding exactly one active value
+ * from a compile-time-verified set of distinct types.
+ *
+ * Use `coexist<T...>` for crash-free, exhaustive error and multi-type returns
+ * (such as `coexist<File, IoError>`) without heap allocation or exception
+ * unwinding. Duplicate arm types are rejected at compile time with
+ * `[COEXIST-DUP]`. Unpack values exhaustively with `switch (val) { case T x: { ... } }`
+ * or inspect the active variant with `Type.is(val, T)` / `Coexist.is(val, T)`.
+ *
+ * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
+ * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ *
+ * Example:
+ * ```vex
+ * coexist<u32, IoError> res = 42;
+ * switch (res) {
+ *     case u32 n: {
+ *         Console.print(n);
+ *     }
+ *     case IoError err: {
+ *         Console.print("err");
+ *     }
+ * }
+ * ```
+ *
+ * @field tag zero-based index of the currently active variant
+ * @see core.lang.Type
+ * @see core.io.IoError
+ */
+class Coexist<T...> {
+
+    #primitive coexist<T...> {
+        u8 tag
+    }
+
+    /**
+     * Reports whether the active variant in `val` matches the given type.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param val coexist value to inspect
+     * @param ty  target type name
+     * @return true when the active variant matches ty
+     */
+    #intrinsic
+    bool is(any val, Type ty);
+
+    /**
+     * Returns the runtime `Type` descriptor of the currently active variant in `val`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param val coexist value to inspect
+     * @return runtime Type descriptor of the active variant
+     */
+    #intrinsic
+    Type typeOf(any val);
+}
