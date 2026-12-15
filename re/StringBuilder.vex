@@ -96,9 +96,14 @@ class StringBuilder {
         while (newCap < needed) {
             newCap = newCap * 2;
         }
+        utf8[] oldBuf = self.buf;
         utf8[] next = utf8[newCap];
-        for (bytes i = 0; i < self.count; i++) {
-            next[i] = self.buf[i];
+        bytes copyLen = self.count;
+        if (copyLen > oldBuf.len || copyLen > next.len) {
+            copyLen = (oldBuf.len < next.len) ? oldBuf.len : next.len;
+        }
+        for (bytes i = 0; i < copyLen; i++) {
+            next[i] = oldBuf[i];
         }
         self.buf = next;
         self.cap = newCap;
@@ -118,10 +123,15 @@ class StringBuilder {
             return;
         }
         StringBuilder.ensureCap(self, n);
-        for (bytes i = 0; i < n; i++) {
-            self.buf[self.count + i] = s[i];
+        utf8[] dstBuf = self.buf;
+        bytes base = self.count;
+        if (base + n > dstBuf.len || n > s.len) {
+            return;
         }
-        self.count = self.count + n;
+        for (bytes i = 0; i < n; i++) {
+            dstBuf[base + i] = s[i];
+        }
+        self.count = base + n;
     }
 
     /**
@@ -138,10 +148,15 @@ class StringBuilder {
             return;
         }
         StringBuilder.ensureCap(self, n);
-        for (bytes i = 0; i < n; i++) {
-            self.buf[self.count + i] = c[i];
+        utf8[] dstBuf = self.buf;
+        bytes base = self.count;
+        if (base + n > dstBuf.len || n > c.len) {
+            return;
         }
-        self.count = self.count + n;
+        for (bytes i = 0; i < n; i++) {
+            dstBuf[base + i] = c[i];
+        }
+        self.count = base + n;
     }
 
     /**
@@ -154,6 +169,9 @@ class StringBuilder {
      */
     fn appendChar(self, utf8 ch) {
         StringBuilder.ensureCap(self, 1);
+        if (self.count >= self.buf.len) {
+            return;
+        }
         self.buf[self.count] = ch;
         self.count = self.count + 1;
     }
@@ -173,20 +191,27 @@ class StringBuilder {
             return;
         }
         utf8[] digits = utf8[24];
-        bytes n = 0;
+        bytes pos = 24;
         u64 cur = v;
-        while (cur > 0) {
+        while (cur > 0 && pos > 0) {
             u64 rem = cur % 10;
-            digits[n] = (utf8) ((u8) '0' + (u8) rem);
-            n = n + 1;
+            pos = pos - 1;
+            digits[pos] = (utf8) ((u8) '0' + (u8) (rem & 0x0F));
             cur = cur / 10;
         }
+        bytes n = 24 - pos;
         StringBuilder.ensureCap(self, n);
+        utf8[] dstBuf = self.buf;
+        bytes base = self.count;
+        if (base + n > dstBuf.len || pos + n > digits.len) {
+            deconstruct(digits);
+            return;
+        }
         for (bytes i = 0; i < n; i++) {
-            self.buf[self.count + i] = digits[n - 1 - i];
+            dstBuf[base + i] = digits[pos + i];
         }
         deconstruct(digits);
-        self.count = self.count + n;
+        self.count = base + n;
     }
 
     /**
@@ -241,8 +266,12 @@ class StringBuilder {
      * @return newly materialized `string`
      */
     string toString(self) {
-        utf8[] out = utf8[self.count];
-        for (bytes i = 0; i < self.count; i++) {
+        bytes n = self.count;
+        if (n > self.buf.len) {
+            n = self.buf.len;
+        }
+        utf8[] out = utf8[n];
+        for (bytes i = 0; i < n; i++) {
             out[i] = self.buf[i];
         }
         return UTF8.toString(out);
@@ -258,8 +287,12 @@ class StringBuilder {
      * @return newly allocated `utf8[]` copy of length `len(self)`
      */
     utf8[] toUtf8(self) {
-        utf8[] out = utf8[self.count];
-        for (bytes i = 0; i < self.count; i++) {
+        bytes n = self.count;
+        if (n > self.buf.len) {
+            n = self.buf.len;
+        }
+        utf8[] out = utf8[n];
+        for (bytes i = 0; i < n; i++) {
             out[i] = self.buf[i];
         }
         return out;

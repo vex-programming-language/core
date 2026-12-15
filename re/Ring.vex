@@ -92,8 +92,13 @@ class Ring {
         if (self.count == self.cap) {
             return false;
         }
-        self.buf[self.tail] = val;
-        self.tail = (self.tail + 1) % self.cap;
+        T[] b = self.buf;
+        bytes t = self.tail;
+        if (b.len < 1 || t >= b.len) {
+            return false;
+        }
+        b[t] = val;
+        self.tail = (t + 1) % b.len;
         self.count = self.count + 1;
         return true;
     }
@@ -114,11 +119,16 @@ class Ring {
         if (self.count == 0) {
             return false;
         }
-        if (outSlot.len == 0) {
+        if (outSlot.len < 1) {
             System.crash("Ring.tryPop: outSlot slice is empty");
         }
-        outSlot[0] = self.buf[self.head];
-        self.head = (self.head + 1) % self.cap;
+        T[] b = self.buf;
+        bytes h = self.head;
+        if (b.len < 1 || h >= b.len) {
+            return false;
+        }
+        outSlot[0] = b[h];
+        self.head = (h + 1) % b.len;
         self.count = self.count - 1;
         return true;
     }

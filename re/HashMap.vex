@@ -100,33 +100,42 @@ class HashMap {
      * @param newCap target power-of-two capacity
      */
     fn rehash(self, bytes newCap) {
+        if (newCap < 1) {
+            return;
+        }
         K[] oldKeys = self.keys;
         V[] oldVals = self.vals;
         u8[] oldStates = self.states;
         u64[] oldHashes = self.hashes;
         bytes oldCap = self.cap;
 
-        self.keys = K[newCap];
-        self.vals = V[newCap];
-        self.states = u8[newCap];
-        self.hashes = u64[newCap];
+        K[] newKeys = K[newCap];
+        V[] newVals = V[newCap];
+        u8[] newStates = u8[newCap];
+        u64[] newHashes = u64[newCap];
+        self.keys = newKeys;
+        self.vals = newVals;
+        self.states = newStates;
+        self.hashes = newHashes;
         self.cap = newCap;
         self.count = 0;
         self.tombstones = 0;
 
         bytes mask = newCap - 1;
-        for (bytes i = 0; i < oldCap; i++) {
+        for (bytes i = 0; i < oldCap && i < oldStates.len && i < oldHashes.len && i < oldKeys.len && i < oldVals.len; i++) {
             if (oldStates[i] == 1) {
                 u64 h = oldHashes[i];
                 bytes idx = (bytes) (h & (u64) mask);
-                while (self.states[idx] == 1) {
+                while (idx < newStates.len && newStates[idx] == 1) {
                     idx = (idx + 1) & mask;
                 }
-                self.keys[idx] = oldKeys[i];
-                self.vals[idx] = oldVals[i];
-                self.states[idx] = 1;
-                self.hashes[idx] = h;
-                self.count = self.count + 1;
+                if (idx < newKeys.len && idx < newVals.len && idx < newStates.len && idx < newHashes.len) {
+                    newKeys[idx] = oldKeys[i];
+                    newVals[idx] = oldVals[i];
+                    newStates[idx] = 1;
+                    newHashes[idx] = h;
+                    self.count = self.count + 1;
+                }
             }
         }
     }
@@ -151,33 +160,49 @@ class HashMap {
             self.rehash(nextCap);
         }
 
-        u64 h = Hash.mix64(hash);
-        bytes mask = self.cap - 1;
-        bytes idx = (bytes) (h & (u64) mask);
-        bytes firstTomb = self.cap;
+        K[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
+            return;
+        }
 
-        for (bytes probe = 0; probe < self.cap; probe++) {
-            u8 st = self.states[idx];
+        u64 h = Hash.mix64(hash);
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+        bytes firstTomb = c;
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                return;
+            }
+            u8 st = sts[idx];
             if (st == 0) {
                 bytes target = idx;
-                if (firstTomb < self.cap) {
+                if (firstTomb < c && firstTomb < sts.len && firstTomb < ks.len && firstTomb < vs.len && firstTomb < hs.len) {
                     target = firstTomb;
-                    self.tombstones = self.tombstones - 1;
+                    if (self.tombstones > 0) {
+                        self.tombstones = self.tombstones - 1;
+                    }
                 }
-                self.keys[target] = key;
-                self.vals[target] = val;
-                self.states[target] = 1;
-                self.hashes[target] = h;
-                self.count = self.count + 1;
+                if (target < sts.len && target < ks.len && target < vs.len && target < hs.len) {
+                    ks[target] = key;
+                    vs[target] = val;
+                    sts[target] = 1;
+                    hs[target] = h;
+                    self.count = self.count + 1;
+                }
                 return;
             }
             if (st == 1) {
-                if (self.hashes[idx] == h && self.keys[idx] == key) {
-                    self.vals[idx] = val;
+                if (hs[idx] == h && ks[idx] == key) {
+                    vs[idx] = val;
                     return;
                 }
             } else {
-                if (firstTomb == self.cap) {
+                if (firstTomb == c) {
                     firstTomb = idx;
                 }
             }
@@ -211,17 +236,28 @@ class HashMap {
      * @return stored value if found, otherwise `fallback`
      */
     V getHashedOr(self, u64 hash, K key, V fallback) {
+        K[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
+            return fallback;
+        }
         u64 h = Hash.mix64(hash);
-        bytes mask = self.cap - 1;
+        bytes mask = c - 1;
         bytes idx = (bytes) (h & (u64) mask);
 
-        for (bytes probe = 0; probe < self.cap; probe++) {
-            u8 st = self.states[idx];
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                return fallback;
+            }
+            u8 st = sts[idx];
             if (st == 0) {
                 return fallback;
             }
-            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
-                return self.vals[idx];
+            if (st == 1 && hs[idx] == h && ks[idx] == key) {
+                return vs[idx];
             }
             idx = (idx + 1) & mask;
         }
@@ -254,16 +290,26 @@ class HashMap {
      * @return true if present, false otherwise
      */
     bool containsHashed(self, u64 hash, K key) {
+        K[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
         u64 h = Hash.mix64(hash);
-        bytes mask = self.cap - 1;
+        bytes mask = c - 1;
         bytes idx = (bytes) (h & (u64) mask);
 
-        for (bytes probe = 0; probe < self.cap; probe++) {
-            u8 st = self.states[idx];
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
             if (st == 0) {
                 return false;
             }
-            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
+            if (st == 1 && hs[idx] == h && ks[idx] == key) {
                 return true;
             }
             idx = (idx + 1) & mask;
@@ -296,18 +342,30 @@ class HashMap {
      * @return true if present and removed, false if absent
      */
     bool removeHashed(self, u64 hash, K key) {
+        K[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
         u64 h = Hash.mix64(hash);
-        bytes mask = self.cap - 1;
+        bytes mask = c - 1;
         bytes idx = (bytes) (h & (u64) mask);
 
-        for (bytes probe = 0; probe < self.cap; probe++) {
-            u8 st = self.states[idx];
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
             if (st == 0) {
                 return false;
             }
-            if (st == 1 && self.hashes[idx] == h && self.keys[idx] == key) {
-                self.states[idx] = 2;
-                self.count = self.count - 1;
+            if (st == 1 && hs[idx] == h && ks[idx] == key) {
+                sts[idx] = 2;
+                if (self.count > 0) {
+                    self.count = self.count - 1;
+                }
                 self.tombstones = self.tombstones + 1;
                 return true;
             }
@@ -349,8 +407,9 @@ class HashMap {
      * @param self map instance
      */
     fn clear(self) {
-        for (bytes i = 0; i < self.cap; i++) {
-            self.states[i] = 0;
+        u8[] sts = self.states;
+        for (bytes i = 0; i < sts.len; i++) {
+            sts[i] = 0;
         }
         self.count = 0;
         self.tombstones = 0;
