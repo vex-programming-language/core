@@ -65,6 +65,9 @@ class Choice {
      */
     construct(u64[] objectPtrs, fn(bytes, u64, any) dispatcher, bytes count) {
         bytes n = (objectPtrs.len < count) ? objectPtrs.len : count;
+        if (n > objectPtrs.len) {
+            n = objectPtrs.len;
+        }
         u64[] copy = u64[n];
         for (bytes i = 0; i < n; i++) {
             copy[i] = objectPtrs[i];
@@ -96,7 +99,7 @@ class Choice {
      * @return option object payload or 0
      */
     u64 getObject(self, bytes index) {
-        if (index >= self.count) {
+        if (index >= self.count || index >= self.objectPtrs.len) {
             return (u64) 0;
         }
         return self.objectPtrs[index];
@@ -112,7 +115,7 @@ class Choice {
      * @param userdata caller context passed to the dispatcher
      */
     fn trigger(self, bytes index, any userdata) {
-        if (index >= self.count) {
+        if (index >= self.count || index >= self.objectPtrs.len) {
             return;
         }
         if (self.dispatcher != null) {

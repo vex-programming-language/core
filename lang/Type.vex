@@ -1,0 +1,151 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+/**
+ * Universal immutable runtime type descriptor covering every vex lang type:
+ * primitives, classes, enums, slices, function pointers, and `coexist<...>`
+ * tagged unions.
+ *
+ * Unlike `Class` (which describes heap-allocated class instances), `Type`
+ * uniformly identifies any value in the language with zero heap allocation.
+ * Calling `Type.of(val)` on a `coexist<...>` inspects its active variant at
+ * runtime; calling `Type.is(val, T)` checks whether `val` currently holds `T`.
+ *
+ * All methods on `Type` are zero-allocation compiler intrinsics (`#hotcode`-safe).
+ *
+ * Example:
+ * ```vex
+ * Type t = Type.of(42);
+ * if (Type.is(result, IoError)) {
+ *     Console.print("type=", Type.name(t), " size=", Type.size(t));
+ * }
+ * ```
+ *
+ * @field id          stable 64-bit type identity
+ * @field name        human-readable type name
+ * @field size        byte size of values of this type
+ * @field isClass     true when this type is a class
+ * @field isPrimitive true when this type is a built-in primitive
+ * @see core.lang.Class
+ * @see core.primitive.Coexist
+ */
+class Type {
+    struct {
+        #final u64 id,
+        #final string name,
+        #final bytes size,
+        #final bool isClass,
+        #final bool isPrimitive
+    }
+
+    /**
+     * Returns the runtime `Type` descriptor for any expression, including
+     * primitives, classes, enums, and the active arm of a `coexist<...>` value.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param value expression or value to inspect
+     * @return immutable runtime `Type` descriptor
+     */
+    #intrinsic
+    Type of(any value);
+
+    /**
+     * Reports whether `value` has runtime type `target`.
+     *
+     * For `coexist<...>` values this checks the active tag in O(1); for `any`
+     * it checks the boxed class descriptor; for statically typed values it
+     * resolves at compile time. Zero allocations (`#hotcode`-safe).
+     *
+     * @param value  value to test
+     * @param target expected type name
+     * @return true when value currently holds target
+     */
+    #intrinsic
+    bool is(any value, Type target);
+
+    /**
+     * Returns the exact case-sensitive name recorded in `t`, or `""` when null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param t runtime Type descriptor
+     * @return type name string
+     */
+    #intrinsic
+    string name(Type t);
+
+    /**
+     * Returns the byte size of values of type `t`, or `0` when null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param t runtime Type descriptor
+     * @return byte size
+     */
+    #intrinsic
+    bytes size(Type t);
+
+    /**
+     * Reports whether `t` describes a vex lang class.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param t runtime Type descriptor
+     * @return true when t is a class type
+     */
+    #intrinsic
+    bool isClass(Type t);
+
+    /**
+     * Reports whether `t` describes a built-in primitive value type.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param t runtime Type descriptor
+     * @return true when t is a primitive type
+     */
+    #intrinsic
+    bool isPrimitive(Type t);
+
+    /**
+     * Returns the backing `Class` descriptor for `t`, or `null` when `t` is not
+     * a class type.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param t runtime Type descriptor
+     * @return backing Class descriptor or null
+     */
+    #intrinsic
+    Class asClass(Type t);
+
+    /**
+     * Checks whether two `Type` descriptors represent the same type.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param a first Type descriptor
+     * @param b second Type descriptor
+     * @return true when both descriptors denote the same type
+     */
+    #intrinsic
+    bool equals(Type a, Type b);
+}

@@ -42,10 +42,10 @@
  * @see core.structures.ArrayList
  * @see core.structures.List
  */
-class Array<T> {
+class Array {
 
     private fn swapI32(i32[] data, bytes i, bytes j) {
-        if (i == j) {
+        if (i == j || i >= data.len || j >= data.len) {
             return;
         }
         i32 tmp = data[i];
@@ -54,6 +54,9 @@ class Array<T> {
     }
 
     private bytes partitionI32(i32[] data, bytes low, bytes high) {
+        if (low >= data.len || high >= data.len) {
+            return low;
+        }
         i32 pivot = data[high];
         bytes i = low;
         for (bytes j = low; j < high; j++) {
@@ -80,7 +83,7 @@ class Array<T> {
     }
 
     private fn swapI64(i64[] data, bytes i, bytes j) {
-        if (i == j) {
+        if (i == j || i >= data.len || j >= data.len) {
             return;
         }
         i64 tmp = data[i];
@@ -89,6 +92,9 @@ class Array<T> {
     }
 
     private bytes partitionI64(i64[] data, bytes low, bytes high) {
+        if (low >= data.len || high >= data.len) {
+            return low;
+        }
         i64 pivot = data[high];
         bytes i = low;
         for (bytes j = low; j < high; j++) {
@@ -115,7 +121,7 @@ class Array<T> {
     }
 
     private fn swapF64(f64[] data, bytes i, bytes j) {
-        if (i == j) {
+        if (i == j || i >= data.len || j >= data.len) {
             return;
         }
         f64 tmp = data[i];
@@ -124,6 +130,9 @@ class Array<T> {
     }
 
     private bytes partitionF64(f64[] data, bytes low, bytes high) {
+        if (low >= data.len || high >= data.len) {
+            return low;
+        }
         f64 pivot = data[high];
         bytes i = low;
         for (bytes j = low; j < high; j++) {
@@ -219,6 +228,9 @@ class Array<T> {
         bytes high = data.len;
         while (low < high) {
             bytes mid = low + (high - low) / 2;
+            if (mid >= data.len) {
+                break;
+            }
             i32 v = data[mid];
             if (v < key) {
                 low = mid + 1;
@@ -249,6 +261,9 @@ class Array<T> {
         bytes high = data.len;
         while (low < high) {
             bytes mid = low + (high - low) / 2;
+            if (mid >= data.len) {
+                break;
+            }
             i64 v = data[mid];
             if (v < key) {
                 low = mid + 1;
@@ -459,6 +474,9 @@ class Array<T> {
         }
         if (dest.len < limit) {
             limit = dest.len;
+        }
+        if (limit > src.len || limit > dest.len) {
+            return;
         }
         for (bytes i = 0; i < limit; i++) {
             dest[i] = src[i];

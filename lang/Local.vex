@@ -72,9 +72,14 @@ class Local {
         while (newCap < need) {
             newCap = newCap * 2;
         }
+        u64[] oldSlots = self.slots;
         u64[] nb = u64[newCap];
-        for (bytes i = 0; i < self.slotCap; i++) {
-            nb[i] = self.slots[i];
+        bytes copyLen = self.slotCap;
+        if (copyLen > oldSlots.len || copyLen > nb.len) {
+            copyLen = (oldSlots.len < nb.len) ? oldSlots.len : nb.len;
+        }
+        for (bytes i = 0; i < copyLen; i++) {
+            nb[i] = oldSlots[i];
         }
         self.slots = nb;
         self.slotCap = newCap;
@@ -92,7 +97,7 @@ class Local {
      */
     u64 get(self, u32 threadId) {
         bytes idx = (bytes) threadId;
-        if (idx >= self.slotCap) {
+        if (idx >= self.slotCap || idx >= self.slots.len) {
             return (u64) 0;
         }
         return self.slots[idx];
@@ -111,10 +116,14 @@ class Local {
     fn set(self, u32 threadId, u64 value) {
         bytes idx = (bytes) threadId;
 
-        if (idx >= self.slotCap)
-            if (!Local.grow(self, threadId))
+        if (idx >= self.slotCap || idx >= self.slots.len) {
+            if (!Local.grow(self, threadId)) {
                 return;
-
+            }
+        }
+        if (idx >= self.slots.len) {
+            return;
+        }
         self.slots[idx] = value;
     }
 }

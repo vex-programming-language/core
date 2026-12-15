@@ -81,14 +81,16 @@ class CoordFrame {
      * @param s2 sign multiplier (+1 or -1) for Z
      */
     construct(u8 a0, u8 a1, u8 a2, i8 s0, i8 s1, i8 s2) {
-        self.axis = u8[3];
-        self.axis[0] = a0;
-        self.axis[1] = a1;
-        self.axis[2] = a2;
-        self.sign = i8[3];
-        self.sign[0] = s0;
-        self.sign[1] = s1;
-        self.sign[2] = s2;
+        u8[] ax = u8[3];
+        ax[0] = a0;
+        ax[1] = a1;
+        ax[2] = a2;
+        i8[] sg = i8[3];
+        sg[0] = s0;
+        sg[1] = s1;
+        sg[2] = s2;
+        self.axis = ax;
+        self.sign = sg;
     }
 
     /**
@@ -210,14 +212,31 @@ class CoordFrame {
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
+        u8[] bfAxis = bf.axis;
+        i8[] bfSign = bf.sign;
+        u8[] btAxis = bt.axis;
+        i8[] btSign = bt.sign;
+        if (bfAxis.len < 3 || bfSign.len < 3 || btAxis.len < 3 || btSign.len < 3) {
+            return v;
+        }
         f32[] semantic = f32[3];
         for (bytes i = 0; i < 3; i++) {
-            semantic[(bytes) bf.axis[i]] = v[i] * (f32) bf.sign[i];
+            bytes ax = (bytes) bfAxis[i];
+            if (ax >= 3) {
+                return v;
+            }
+            semantic[ax] = v[i] * (f32) bfSign[i];
+        }
+        bytes b0 = (bytes) btAxis[0];
+        bytes b1 = (bytes) btAxis[1];
+        bytes b2 = (bytes) btAxis[2];
+        if (b0 >= 3 || b1 >= 3 || b2 >= 3) {
+            return v;
         }
         f32[] out = f32[3];
-        out[0] = semantic[(bytes) bt.axis[0]] * (f32) bt.sign[0];
-        out[1] = semantic[(bytes) bt.axis[1]] * (f32) bt.sign[1];
-        out[2] = semantic[(bytes) bt.axis[2]] * (f32) bt.sign[2];
+        out[0] = semantic[b0] * (f32) btSign[0];
+        out[1] = semantic[b1] * (f32) btSign[1];
+        out[2] = semantic[b2] * (f32) btSign[2];
         return out;
     }
 
@@ -239,14 +258,31 @@ class CoordFrame {
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
+        u8[] bfAxis = bf.axis;
+        i8[] bfSign = bf.sign;
+        u8[] btAxis = bt.axis;
+        i8[] btSign = bt.sign;
+        if (bfAxis.len < 3 || bfSign.len < 3 || btAxis.len < 3 || btSign.len < 3) {
+            return v;
+        }
         f64[] semantic = f64[3];
         for (bytes i = 0; i < 3; i++) {
-            semantic[(bytes) bf.axis[i]] = v[i] * (f64) bf.sign[i];
+            bytes ax = (bytes) bfAxis[i];
+            if (ax >= 3) {
+                return v;
+            }
+            semantic[ax] = v[i] * (f64) bfSign[i];
+        }
+        bytes b0 = (bytes) btAxis[0];
+        bytes b1 = (bytes) btAxis[1];
+        bytes b2 = (bytes) btAxis[2];
+        if (b0 >= 3 || b1 >= 3 || b2 >= 3) {
+            return v;
         }
         f64[] out = f64[3];
-        out[0] = semantic[(bytes) bt.axis[0]] * (f64) bt.sign[0];
-        out[1] = semantic[(bytes) bt.axis[1]] * (f64) bt.sign[1];
-        out[2] = semantic[(bytes) bt.axis[2]] * (f64) bt.sign[2];
+        out[0] = semantic[b0] * (f64) btSign[0];
+        out[1] = semantic[b1] * (f64) btSign[1];
+        out[2] = semantic[b2] * (f64) btSign[2];
         return out;
     }
 }
