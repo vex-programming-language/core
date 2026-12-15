@@ -172,10 +172,12 @@ class VexThread {
             bool popped = false;
             any task = (any) 0;
             if (SpinLock.tryLock(self.queueLock, (u64) 0)) {
-                if (self.queueLen > (bytes) 0 && self.queueCap > (bytes) 0) {
-                    task = self.queueBuf[self.queueHead];
-                    self.queueBuf[self.queueHead] = (any) 0;
-                    self.queueHead = (self.queueHead + (bytes) 1) % self.queueCap;
+                any[] qb = self.queueBuf;
+                bytes head = self.queueHead;
+                if (self.queueLen > (bytes) 0 && qb.len >= 1 && head < qb.len) {
+                    task = qb[head];
+                    qb[head] = (any) 0;
+                    self.queueHead = (head + (bytes) 1) % qb.len;
                     self.queueLen = self.queueLen - (bytes) 1;
                     popped = true;
                 }
@@ -259,9 +261,11 @@ class VexThread {
             return false;
         }
         bool ok = false;
-        if (self.queueLen < self.queueCap && self.queueCap > (bytes) 0) {
-            self.queueBuf[self.queueTail] = task;
-            self.queueTail = (self.queueTail + (bytes) 1) % self.queueCap;
+        any[] qb = self.queueBuf;
+        bytes tail = self.queueTail;
+        if (self.queueLen < self.queueCap && qb.len >= 1 && tail < qb.len) {
+            qb[tail] = task;
+            self.queueTail = (tail + (bytes) 1) % qb.len;
             self.queueLen = self.queueLen + (bytes) 1;
             ok = true;
         }

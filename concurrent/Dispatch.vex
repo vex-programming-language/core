@@ -144,16 +144,27 @@ class Dispatch {
         }
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 8;
+            Dispatch[] oldSlots = self.itemSlots;
             Dispatch[] nextSlots = Dispatch[nextCap];
-            for (bytes i = 0; i < self.count; i++) {
-                nextSlots[i] = self.itemSlots[i];
+            bytes copyLen = self.count;
+            if (copyLen > oldSlots.len || copyLen > nextSlots.len) {
+                copyLen = (oldSlots.len < nextSlots.len) ? oldSlots.len : nextSlots.len;
+            }
+            for (bytes i = 0; i < copyLen; i++) {
+                nextSlots[i] = oldSlots[i];
             }
             deconstruct(self.itemSlots);
             self.itemSlots = nextSlots;
             self.cap = nextCap;
         }
-        self.itemSlots[self.count] = Dispatch(callback, userdata);
-        self.count = self.count + 1;
+        Dispatch[] slots = self.itemSlots;
+        bytes idx = self.count;
+        if (idx >= slots.len) {
+            SpinLock.unlock(self.lock);
+            return false;
+        }
+        slots[idx] = Dispatch(callback, userdata);
+        self.count = idx + 1;
         self.pendingCount = (atomic) self.count;
         SpinLock.unlock(self.lock);
         return true;
@@ -199,8 +210,12 @@ class Dispatch {
         }
         SpinLock.unlock(self.lock);
 
+        Dispatch[] batch = self.batchSlots;
+        if (n > batch.len) {
+            n = batch.len;
+        }
         for (bytes i = 0; i < n; i++) {
-            Dispatch slot = self.batchSlots[i];
+            Dispatch slot = batch[i];
             Dispatch.invokeSlot(slot);
             deconstruct(slot);
             self.drainedCount = (atomic) ((u64) self.drainedCount + (u64) 1);
@@ -243,8 +258,13 @@ class Dispatch {
      * @param self Dispatch instance
      */
     fn close(self) {
-        for (bytes i = 0; i < self.count; i++) {
-            Dispatch slot = self.itemSlots[i];
+        Dispatch[] slots = self.itemSlots;
+        bytes n = self.count;
+        if (n > slots.len) {
+            n = slots.len;
+        }
+        for (bytes i = 0; i < n; i++) {
+            Dispatch slot = slots[i];
             deconstruct(slot);
         }
         deconstruct(self.itemSlots);
