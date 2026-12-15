@@ -125,12 +125,19 @@ class RegexProgram {
         if (self.count >= RegexProgram.MAX_PROGRAM) {
             return false;
         }
-        if (self.count < self.capacity) {
+        u8[] oops = self.ops;
+        u8[] olit = self.litBytes;
+        u32[] oa = self.a;
+        u32[] ob = self.b;
+        if (self.count < self.capacity && (bytes) self.count < oops.len && (bytes) self.count < olit.len && (bytes) self.count < oa.len && (bytes) self.count < ob.len) {
             return true;
         }
         u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : RegexProgram.SEED_CAPACITY;
         if (next > RegexProgram.MAX_PROGRAM) {
             next = RegexProgram.MAX_PROGRAM;
+        }
+        if (next <= self.count) {
+            next = self.count + (u32) 1;
         }
         bytes ncap = (bytes) next;
         u8[] nops = u8[ncap];
@@ -139,22 +146,25 @@ class RegexProgram {
         u32[] nb = u32[ncap];
         for (u32 i = 0; i < self.count; i++) {
             bytes idx = (bytes) i;
-            nops[idx] = self.ops[idx];
-            nlit[idx] = self.litBytes[idx];
-            na[idx] = self.a[idx];
-            nb[idx] = self.b[idx];
+            if (idx >= oops.len || idx >= olit.len || idx >= oa.len || idx >= ob.len || idx >= nops.len || idx >= nlit.len || idx >= na.len || idx >= nb.len) {
+                break;
+            }
+            nops[idx] = oops[idx];
+            nlit[idx] = olit[idx];
+            na[idx] = oa[idx];
+            nb[idx] = ob[idx];
         }
-        if (self.ops.len > 0) {
-            deconstruct(self.ops);
+        if (oops.len > 0) {
+            deconstruct(oops);
         }
-        if (self.litBytes.len > 0) {
-            deconstruct(self.litBytes);
+        if (olit.len > 0) {
+            deconstruct(olit);
         }
-        if (self.a.len > 0) {
-            deconstruct(self.a);
+        if (oa.len > 0) {
+            deconstruct(oa);
         }
-        if (self.b.len > 0) {
-            deconstruct(self.b);
+        if (ob.len > 0) {
+            deconstruct(ob);
         }
         self.ops = nops;
         self.litBytes = nlit;
@@ -180,10 +190,17 @@ class RegexProgram {
         }
         u32 idx = self.count;
         bytes bidx = (bytes) idx;
-        self.ops[bidx] = op;
-        self.litBytes[bidx] = litByte;
-        self.a[bidx] = aVal;
-        self.b[bidx] = bVal;
+        u8[] ops = self.ops;
+        u8[] lits = self.litBytes;
+        u32[] a = self.a;
+        u32[] b = self.b;
+        if (bidx >= ops.len || bidx >= lits.len || bidx >= a.len || bidx >= b.len) {
+            return RegexProgram.INVALID_INST;
+        }
+        ops[bidx] = op;
+        lits[bidx] = litByte;
+        a[bidx] = aVal;
+        b[bidx] = bVal;
         self.count = self.count + (u32) 1;
         return idx;
     }
@@ -228,7 +245,11 @@ class RegexProgram {
             if (split == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.a[(bytes) split] = split + (u32) 1;
+            u32[] sa = self.a;
+            if ((bytes) split >= sa.len) {
+                return false;
+            }
+            sa[(bytes) split] = split + (u32) 1;
             if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
                 return false;
             }
@@ -236,11 +257,19 @@ class RegexProgram {
             if (jump == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.b[(bytes) split] = self.count;
+            u32[] sb = self.b;
+            if ((bytes) split >= sb.len) {
+                return false;
+            }
+            sb[(bytes) split] = self.count;
             if (!RegexProgram.emitNode(self, nodes, NodeList.bAt(nodes, index))) {
                 return false;
             }
-            self.a[(bytes) jump] = self.count;
+            u32[] ja = self.a;
+            if ((bytes) jump >= ja.len) {
+                return false;
+            }
+            ja[(bytes) jump] = self.count;
             return true;
         }
         if (kind == NodeList.KIND_STAR) {
@@ -248,7 +277,11 @@ class RegexProgram {
             if (split == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.a[(bytes) split] = split + (u32) 1;
+            u32[] sa = self.a;
+            if ((bytes) split >= sa.len) {
+                return false;
+            }
+            sa[(bytes) split] = split + (u32) 1;
             if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
                 return false;
             }
@@ -256,8 +289,13 @@ class RegexProgram {
             if (jump == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.a[(bytes) jump] = split;
-            self.b[(bytes) split] = self.count;
+            u32[] ja = self.a;
+            u32[] sb = self.b;
+            if ((bytes) jump >= ja.len || (bytes) split >= sb.len) {
+                return false;
+            }
+            ja[(bytes) jump] = split;
+            sb[(bytes) split] = self.count;
             return true;
         }
         if (kind == NodeList.KIND_PLUS) {
@@ -269,8 +307,13 @@ class RegexProgram {
             if (split == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.a[(bytes) split] = start;
-            self.b[(bytes) split] = self.count;
+            u32[] sa = self.a;
+            u32[] sb = self.b;
+            if ((bytes) split >= sa.len || (bytes) split >= sb.len) {
+                return false;
+            }
+            sa[(bytes) split] = start;
+            sb[(bytes) split] = self.count;
             return true;
         }
         if (kind == NodeList.KIND_QUEST) {
@@ -278,11 +321,19 @@ class RegexProgram {
             if (split == RegexProgram.INVALID_INST) {
                 return false;
             }
-            self.a[(bytes) split] = split + (u32) 1;
+            u32[] sa = self.a;
+            if ((bytes) split >= sa.len) {
+                return false;
+            }
+            sa[(bytes) split] = split + (u32) 1;
             if (!RegexProgram.emitNode(self, nodes, NodeList.aAt(nodes, index))) {
                 return false;
             }
-            self.b[(bytes) split] = self.count;
+            u32[] sb = self.b;
+            if ((bytes) split >= sb.len) {
+                return false;
+            }
+            sb[(bytes) split] = self.count;
             return true;
         }
         if (kind == NodeList.KIND_REPEAT) {
@@ -299,7 +350,11 @@ class RegexProgram {
                 if (split == RegexProgram.INVALID_INST) {
                     return false;
                 }
-                self.a[(bytes) split] = split + (u32) 1;
+                u32[] sa = self.a;
+                if ((bytes) split >= sa.len) {
+                    return false;
+                }
+                sa[(bytes) split] = split + (u32) 1;
                 if (!RegexProgram.emitNode(self, nodes, child)) {
                     return false;
                 }
@@ -307,8 +362,13 @@ class RegexProgram {
                 if (jump == RegexProgram.INVALID_INST) {
                     return false;
                 }
-                self.a[(bytes) jump] = split;
-                self.b[(bytes) split] = self.count;
+                u32[] ja = self.a;
+                u32[] sb = self.b;
+                if ((bytes) jump >= ja.len || (bytes) split >= sb.len) {
+                    return false;
+                }
+                ja[(bytes) jump] = split;
+                sb[(bytes) split] = self.count;
                 return true;
             }
             for (u32 i = min; i < max; i++) {
@@ -316,11 +376,19 @@ class RegexProgram {
                 if (split == RegexProgram.INVALID_INST) {
                     return false;
                 }
-                self.a[(bytes) split] = split + (u32) 1;
+                u32[] sa = self.a;
+                if ((bytes) split >= sa.len) {
+                    return false;
+                }
+                sa[(bytes) split] = split + (u32) 1;
                 if (!RegexProgram.emitNode(self, nodes, child)) {
                     return false;
                 }
-                self.b[(bytes) split] = self.count;
+                u32[] sb = self.b;
+                if ((bytes) split >= sb.len) {
+                    return false;
+                }
+                sb[(bytes) split] = self.count;
             }
             return true;
         }
@@ -393,10 +461,11 @@ class RegexProgram {
      * @return opcode tag
      */
     u8 opAt(self, u32 index) {
-        if (index >= self.count) {
+        u8[] arr = self.ops;
+        if (index >= self.count || (bytes) index >= arr.len) {
             return (u8) 0;
         }
-        return self.ops[(bytes) index];
+        return arr[(bytes) index];
     }
 
     /**
@@ -409,10 +478,11 @@ class RegexProgram {
      * @return literal byte
      */
     u8 byteAt(self, u32 index) {
-        if (index >= self.count) {
+        u8[] arr = self.litBytes;
+        if (index >= self.count || (bytes) index >= arr.len) {
             return (u8) 0;
         }
-        return self.litBytes[(bytes) index];
+        return arr[(bytes) index];
     }
 
     /**
@@ -425,10 +495,11 @@ class RegexProgram {
      * @return first operand
      */
     u32 aAt(self, u32 index) {
-        if (index >= self.count) {
+        u32[] arr = self.a;
+        if (index >= self.count || (bytes) index >= arr.len) {
             return (u32) 0;
         }
-        return self.a[(bytes) index];
+        return arr[(bytes) index];
     }
 
     /**
@@ -441,9 +512,10 @@ class RegexProgram {
      * @return second operand
      */
     u32 bAt(self, u32 index) {
-        if (index >= self.count) {
+        u32[] arr = self.b;
+        if (index >= self.count || (bytes) index >= arr.len) {
             return (u32) 0;
         }
-        return self.b[(bytes) index];
+        return arr[(bytes) index];
     }
 }

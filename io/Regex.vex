@@ -128,8 +128,13 @@ class Regex {
     fn close(self) {
         RegexProgram.close(self.program);
         if (self.classes.len > 0) {
-            for (u32 i = 0; i < self.classCount; i++) {
-                CharClass.close(self.classes[(bytes) i]);
+            CharClass[] cls = self.classes;
+            bytes n = (bytes) self.classCount;
+            if (n > cls.len) {
+                n = cls.len;
+            }
+            for (bytes i = 0; i < n; i++) {
+                CharClass.close(cls[i]);
             }
             deconstruct(self.classes);
             self.classes = CharClass[0];
@@ -361,7 +366,10 @@ class Regex {
             return (u32) 0;
         }
         u32 groups = self.groupCount + (u32) 1;
-        bytes fill = ((bytes) groups < outSpans.len) ? (bytes) groups : outSpans.len;
+        bytes fill = (bytes) groups;
+        if (fill > outSpans.len) {
+            fill = outSpans.len;
+        }
         for (bytes g = 0; g < fill; g++) {
             outSpans[g] = RegexVm.span(vm, (u32) g);
         }

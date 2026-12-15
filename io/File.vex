@@ -18,40 +18,50 @@
 
 #package core.io
 
+#import core.io.IoError
+
 /**
  * Host OS file descriptor wrapper for blocking binary and UTF-8 file I/O.
  *
  * `File` cannot be constructed directly -- obtain a handle through `File.open`,
- * `File.openRead`, `File.create`, `File.openReadWrite`, or `File.openAppend`.
- * For directory creation, listing, and removal, use `core.io.Directory`.
- * Platform path separators are exposed as `#final #intrinsic` constants
- * `File.separator` (`/` on POSIX, `\` on Windows) and `File.pathSeparator`
- * (`:` on POSIX, `;` on Windows).
+ * `File.openRead`, `File.create`, `File.openReadWrite`, or `File.openAppend`,
+ * each returning `coexist<File, IoError>` so callers handle missing or
+ * unreadable files exhaustively at compile time. For directory creation,
+ * listing, and removal, use `core.io.Directory`. Platform path separators are
+ * exposed as `#final #intrinsic` constants `File.separator` (`/` on POSIX, `\`
+ * on Windows) and `File.pathSeparator` (`:` on POSIX, `;` on Windows).
  *
- * Memory & Lifecycle: `File` holds an OS file descriptor (`fd`; `-1` when closed or
- * open failed). Always check `File.isOpen(f)` after opening, call `File.close(f)`
+ * Memory & Lifecycle: `File` holds an OS file descriptor (`fd`; `-1` when closed).
+ * Unpack the `coexist<File, IoError>` result with `switch`, call `File.close(f)`
  * to release the OS descriptor, and `deconstruct(f)` to release the handle. All
  * methods perform synchronous OS syscalls and are not `#hotcode`-safe.
  *
  * Example:
  * ```vex
- * File f = File.create("/tmp/hello.txt");
- * if (File.isOpen(f)) {
- *     File.writeString(f, "hello vex");
- *     File.sync(f);
- *     File.close(f);
+ * coexist<File, IoError> res = File.create("/tmp/hello.txt");
+ * switch (res) {
+ *     case File f: {
+ *         File.writeString(f, "hello vex");
+ *         File.sync(f);
+ *         File.close(f);
+ *         deconstruct(f);
+ *     }
+ *     case IoError err: {
+ *         Console.println("open failed");
+ *     }
  * }
- * deconstruct(f);
  * ```
  *
- * @field fd   OS file descriptor (`>= 0` when open, `-1` when closed or failed)
+ * @field fd   OS file descriptor (`>= 0` when open, `-1` when closed)
  * @field path path string passed when opening the file
+ * @see core.io.IoError
  * @see core.io.Directory
  * @see core.io.VexHome
  */
 class File {
     extern "vex_os_shim.h" {
         i32 vex_os_file_open(string path, i32 mode);
+        i32 vex_os_file_last_error();
         i64 vex_os_file_read(i32 fd, utf8[] buf, bytes maxBytes);
         i64 vex_os_file_read_u8(i32 fd, u8[] buf, bytes maxBytes);
         i64 vex_os_file_pread_u8(i32 fd, u8[] buf, bytes maxBytes, i64 offset);
@@ -105,16 +115,17 @@ class File {
     /**
      * Opens `path` with the requested `File.OpenMode`.
      *
-     * Does not crash if the OS refuses to open the file; instead returns a handle
-     * with `fd == -1`. Check `File.isOpen(f)` before reading or writing.
+     * Returns `File` on success or an `IoError` variant describing why the OS
+     * refused to open the path. Callers must handle both arms via `switch` or
+     * `Type.is`.
      *
      * @param path filesystem path to open
      * @param mode open mode (`readOnly`, `writeTruncate`, `readWrite`, or `append`)
-     * @return opened `File` handle
-     * @see File.isOpen
+     * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
+     * @see core.io.IoError
      * @see File.close
      */
-    File open(string path, OpenMode mode) {
+    coexist<File, IoError> open(string path, OpenMode mode) {
         i32 m = 0;
         switch (mode) {
             case OpenMode.readOnly: { m = 0; }
@@ -123,6 +134,17 @@ class File {
             case OpenMode.append: { m = 3; }
         }
         i32 rawFd = vex_os_file_open(path, m);
+        if (rawFd < 0) {
+            i32 errCode = vex_os_file_last_error();
+            switch (errCode) {
+                case 0: { return IoError.NOT_FOUND; }
+                case 1: { return IoError.PERMISSION_DENIED; }
+                case 2: { return IoError.ALREADY_EXISTS; }
+                case 3: { return IoError.IS_DIR; }
+                case 5: { return IoError.INVALID_PATH; }
+                default: { return IoError.IO_FAULT; }
+            }
+        }
         return File(rawFd, path);
     }
 
@@ -130,9 +152,9 @@ class File {
      * Opens an existing file at `path` for read-only access.
      *
      * @param path filesystem path to open
-     * @return opened `File` handle (`isOpen == false` if absent or unreadable)
+     * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
      */
-    File openRead(string path) {
+    coexist<File, IoError> openRead(string path) {
         return File.open(path, OpenMode.readOnly);
     }
 
@@ -140,9 +162,9 @@ class File {
      * Creates or truncates a file at `path` for writing.
      *
      * @param path filesystem path to create or truncate
-     * @return opened `File` handle
+     * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
      */
-    File create(string path) {
+    coexist<File, IoError> create(string path) {
         return File.open(path, OpenMode.writeTruncate);
     }
 
@@ -150,9 +172,9 @@ class File {
      * Opens (or creates if absent) a file at `path` for reading and writing.
      *
      * @param path filesystem path to open
-     * @return opened `File` handle
+     * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
      */
-    File openReadWrite(string path) {
+    coexist<File, IoError> openReadWrite(string path) {
         return File.open(path, OpenMode.readWrite);
     }
 
@@ -160,9 +182,9 @@ class File {
      * Opens (or creates if absent) a file at `path` in append mode.
      *
      * @param path filesystem path to open
-     * @return opened `File` handle
+     * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
      */
-    File openAppend(string path) {
+    coexist<File, IoError> openAppend(string path) {
         return File.open(path, OpenMode.append);
     }
 

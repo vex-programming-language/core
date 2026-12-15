@@ -153,19 +153,23 @@ class RegexVm {
         self.stackSlot = u32[(bytes) stackCap];
         self.stackValue = bytes[(bytes) stackCap];
         self.stackRestore = u8[(bytes) stackCap];
-        self.caps = bytes[totalCaps];
-        self.work = bytes[bstride];
-        self.seed = bytes[bstride];
-        self.best = bytes[bstride];
+        bytes[] c = bytes[totalCaps];
+        bytes[] w = bytes[bstride];
+        bytes[] s = bytes[bstride];
+        bytes[] b = bytes[bstride];
 
-        for (bytes i = 0; i < totalCaps; i++) {
-            self.caps[i] = Span.UNSET;
+        for (bytes i = 0; i < totalCaps && i < c.len; i++) {
+            c[i] = Span.UNSET;
         }
-        for (bytes i = 0; i < bstride; i++) {
-            self.seed[i] = Span.UNSET;
-            self.best[i] = Span.UNSET;
-            self.work[i] = Span.UNSET;
+        for (bytes i = 0; i < bstride && i < s.len && i < b.len && i < w.len; i++) {
+            s[i] = Span.UNSET;
+            b[i] = Span.UNSET;
+            w[i] = Span.UNSET;
         }
+        self.caps = c;
+        self.work = w;
+        self.seed = s;
+        self.best = b;
         self.valid = true;
     }
 
@@ -298,71 +302,117 @@ class RegexVm {
     private fn addThread(self, bool toNext, u32 pc0, bool parentIsSeed, bytes parentOffset, bytes pos, string subject, bytes length, bool multiline) {
         bytes stride = (bytes) self.capStride;
         u32 programCount = RegexProgram.count(self.program);
-        for (bytes i = 0; i < stride; i++) {
-            self.work[i] = parentIsSeed ? self.seed[i] : self.caps[parentOffset + i];
+        bytes[] work = self.work;
+        bytes[] seed = self.seed;
+        bytes[] caps = self.caps;
+        u32[] stackPc = self.stackPc;
+        u32[] stackSlot = self.stackSlot;
+        bytes[] stackValue = self.stackValue;
+        u8[] stackRestore = self.stackRestore;
+        u32[] clistSeen = self.clistSeen;
+        u32[] nlistSeen = self.nlistSeen;
+        u32[] clistPc = self.clistPc;
+        u32[] clistCap = self.clistCap;
+        u32[] nlistPc = self.nlistPc;
+        u32[] nlistCap = self.nlistCap;
+
+        if (work.len < stride || seed.len < stride || (!parentIsSeed && parentOffset + stride > caps.len)) {
+            return;
         }
-        u32 sp = (u32) 0;
-        self.stackPc[0] = pc0;
-        self.stackRestore[0] = (u8) 0;
-        sp = (u32) 1;
+        if (stackPc.len < 1 || stackRestore.len < 1) {
+            return;
+        }
+        for (bytes i = 0; i < stride; i++) {
+            if (parentIsSeed) {
+                work[i] = seed[i];
+            } else {
+                bytes pidx = parentOffset + i;
+                if (pidx >= caps.len) {
+                    return;
+                }
+                work[i] = caps[pidx];
+            }
+        }
+        stackPc[0] = pc0;
+        stackRestore[0] = (u8) 0;
+        u32 sp = (u32) 1;
 
         while (sp > (u32) 0) {
             sp = sp - (u32) 1;
             bytes bsp = (bytes) sp;
-            u8 restore = self.stackRestore[bsp];
+            if (bsp >= stackRestore.len || bsp >= stackPc.len) {
+                break;
+            }
+            u8 restore = stackRestore[bsp];
             if (restore != (u8) 0) {
-                u32 slot = self.stackSlot[bsp];
-                self.work[(bytes) slot] = self.stackValue[bsp];
+                if (bsp < stackSlot.len && bsp < stackValue.len) {
+                    u32 slot = stackSlot[bsp];
+                    if ((bytes) slot < work.len) {
+                        work[(bytes) slot] = stackValue[bsp];
+                    }
+                }
                 continue;
             }
-            u32 pc = self.stackPc[bsp];
-            if (pc >= programCount) {
+            u32 pc = stackPc[bsp];
+            if (pc >= programCount || (bytes) pc >= nlistSeen.len || (bytes) pc >= clistSeen.len) {
                 continue;
             }
-            u32 already = toNext ? self.nlistSeen[(bytes) pc] : self.clistSeen[(bytes) pc];
+            u32 already = toNext ? nlistSeen[(bytes) pc] : clistSeen[(bytes) pc];
             if (already != (u32) 0) {
                 continue;
             }
             if (toNext) {
-                self.nlistSeen[(bytes) pc] = (u32) 1;
+                nlistSeen[(bytes) pc] = (u32) 1;
             } else {
-                self.clistSeen[(bytes) pc] = (u32) 1;
+                clistSeen[(bytes) pc] = (u32) 1;
             }
 
             u8 op = RegexProgram.opAt(self.program, pc);
             if (op == RegexProgram.OP_JUMP) {
-                self.stackPc[(bytes) sp] = RegexProgram.aAt(self.program, pc);
-                self.stackRestore[(bytes) sp] = (u8) 0;
-                sp = sp + (u32) 1;
-            } else if (op == RegexProgram.OP_SPLIT) {
-                self.stackPc[(bytes) sp] = RegexProgram.bAt(self.program, pc);
-                self.stackRestore[(bytes) sp] = (u8) 0;
-                sp = sp + (u32) 1;
-                self.stackPc[(bytes) sp] = RegexProgram.aAt(self.program, pc);
-                self.stackRestore[(bytes) sp] = (u8) 0;
-                sp = sp + (u32) 1;
-            } else if (op == RegexProgram.OP_SAVE) {
-                u32 slot = RegexProgram.aAt(self.program, pc);
-                self.stackPc[(bytes) sp] = (u32) 0;
-                self.stackSlot[(bytes) sp] = slot;
-                self.stackValue[(bytes) sp] = self.work[(bytes) slot];
-                self.stackRestore[(bytes) sp] = (u8) 1;
-                sp = sp + (u32) 1;
-                self.stackPc[(bytes) sp] = pc + (u32) 1;
-                self.stackRestore[(bytes) sp] = (u8) 0;
-                sp = sp + (u32) 1;
-                self.work[(bytes) slot] = pos;
-            } else if (op == RegexProgram.OP_BOL) {
-                if (pos == 0 || (multiline && subject[pos - 1] == (utf8) '\n')) {
-                    self.stackPc[(bytes) sp] = pc + (u32) 1;
-                    self.stackRestore[(bytes) sp] = (u8) 0;
+                if ((bytes) sp < stackPc.len && (bytes) sp < stackRestore.len) {
+                    stackPc[(bytes) sp] = RegexProgram.aAt(self.program, pc);
+                    stackRestore[(bytes) sp] = (u8) 0;
                     sp = sp + (u32) 1;
                 }
+            } else if (op == RegexProgram.OP_SPLIT) {
+                bytes sp0 = (bytes) sp;
+                bytes sp1 = sp0 + 1;
+                if (sp0 < stackPc.len && sp1 < stackPc.len && sp0 < stackRestore.len && sp1 < stackRestore.len) {
+                    stackPc[sp0] = RegexProgram.bAt(self.program, pc);
+                    stackRestore[sp0] = (u8) 0;
+                    stackPc[sp1] = RegexProgram.aAt(self.program, pc);
+                    stackRestore[sp1] = (u8) 0;
+                    sp = sp + (u32) 2;
+                }
+            } else if (op == RegexProgram.OP_SAVE) {
+                u32 slot = RegexProgram.aAt(self.program, pc);
+                bytes sp0 = (bytes) sp;
+                bytes sp1 = sp0 + 1;
+                if (sp0 < stackPc.len && sp1 < stackPc.len && sp0 < stackSlot.len && sp0 < stackValue.len && sp0 < stackRestore.len && sp1 < stackRestore.len && (bytes) slot < work.len) {
+                    stackPc[sp0] = (u32) 0;
+                    stackSlot[sp0] = slot;
+                    stackValue[sp0] = work[(bytes) slot];
+                    stackRestore[sp0] = (u8) 1;
+                    stackPc[sp1] = pc + (u32) 1;
+                    stackRestore[sp1] = (u8) 0;
+                    sp = sp + (u32) 2;
+                    work[(bytes) slot] = pos;
+                }
+            } else if (op == RegexProgram.OP_BOL) {
+                if (pos == 0 || (multiline && pos > 0 && pos - 1 < subject.len && subject[pos - 1] == (utf8) '\n')) {
+                    if ((bytes) sp < stackPc.len && (bytes) sp < stackRestore.len) {
+                        stackPc[(bytes) sp] = pc + (u32) 1;
+                        stackRestore[(bytes) sp] = (u8) 0;
+                        sp = sp + (u32) 1;
+                    }
+                }
             } else if (op == RegexProgram.OP_EOL) {
-                if (pos == length || (multiline && subject[pos] == (utf8) '\n')) {
-                    self.stackPc[(bytes) sp] = pc + (u32) 1;
-                    self.stackRestore[(bytes) sp] = (u8) 0;
-                    sp = sp + (u32) 1;
+                if (pos == length || (multiline && pos < subject.len && subject[pos] == (utf8) '\n')) {
+                    if ((bytes) sp < stackPc.len && (bytes) sp < stackRestore.len) {
+                        stackPc[(bytes) sp] = pc + (u32) 1;
+                        stackRestore[(bytes) sp] = (u8) 0;
+                        sp = sp + (u32) 1;
+                    }
                 }
             } else {
                 u32 index = toNext ? self.nlistCount : self.clistCount;
@@ -371,17 +421,28 @@ class RegexVm {
                 }
                 u32 capBase = toNext ? self.nlistCapBase : self.clistCapBase;
                 bytes dstBase = (bytes) (capBase + index) * stride;
+                if (dstBase + stride > caps.len) {
+                    continue;
+                }
                 for (bytes i = 0; i < stride; i++) {
-                    self.caps[dstBase + i] = self.work[i];
+                    bytes didx = dstBase + i;
+                    if (didx >= caps.len || i >= work.len) {
+                        break;
+                    }
+                    caps[didx] = work[i];
                 }
                 if (toNext) {
-                    self.nlistPc[(bytes) index] = pc;
-                    self.nlistCap[(bytes) index] = capBase + index;
-                    self.nlistCount = index + (u32) 1;
+                    if ((bytes) index < nlistPc.len && (bytes) index < nlistCap.len) {
+                        nlistPc[(bytes) index] = pc;
+                        nlistCap[(bytes) index] = capBase + index;
+                        self.nlistCount = index + (u32) 1;
+                    }
                 } else {
-                    self.clistPc[(bytes) index] = pc;
-                    self.clistCap[(bytes) index] = capBase + index;
-                    self.clistCount = index + (u32) 1;
+                    if ((bytes) index < clistPc.len && (bytes) index < clistCap.len) {
+                        clistPc[(bytes) index] = pc;
+                        clistCap[(bytes) index] = capBase + index;
+                        self.clistCount = index + (u32) 1;
+                    }
                 }
             }
         }
@@ -429,7 +490,7 @@ class RegexVm {
      * @return true if a match was found
      */
     private bool runInternal(self, CharClass[] classes, string subject, bytes length, bool anchored, bool ignoreCase, bool dotall, bool multiline, bool full) {
-        if (!self.valid) {
+        if (!self.valid || length > subject.len) {
             return false;
         }
         u32 n = self.capRowCount;
@@ -438,9 +499,11 @@ class RegexVm {
         self.clistCapBase = (u32) 0;
         self.nlistCount = (u32) 0;
         self.nlistCapBase = n;
-        for (u32 i = 0; i < n; i++) {
-            self.clistSeen[(bytes) i] = (u32) 0;
-            self.nlistSeen[(bytes) i] = (u32) 0;
+        u32[] cSeen = self.clistSeen;
+        u32[] nSeen = self.nlistSeen;
+        for (u32 i = 0; i < n && (bytes) i < cSeen.len && (bytes) i < nSeen.len; i++) {
+            cSeen[(bytes) i] = (u32) 0;
+            nSeen[(bytes) i] = (u32) 0;
         }
 
         bool matched = false;
@@ -453,11 +516,16 @@ class RegexVm {
                 RegexVm.addThread(self, false, (u32) 0, true, 0, pos, subject, length, multiline);
             }
             self.nlistCount = (u32) 0;
-            for (u32 i = 0; i < n; i++) {
-                self.nlistSeen[(bytes) i] = (u32) 0;
+            nSeen = self.nlistSeen;
+            for (u32 i = 0; i < n && (bytes) i < nSeen.len; i++) {
+                nSeen[(bytes) i] = (u32) 0;
             }
-            for (u32 i = 0; i < self.clistCount; i++) {
-                u32 pc = self.clistPc[(bytes) i];
+            u32[] cPc = self.clistPc;
+            u32[] cCap = self.clistCap;
+            bytes[] caps = self.caps;
+            bytes[] best = self.best;
+            for (u32 i = 0; i < self.clistCount && (bytes) i < cPc.len && (bytes) i < cCap.len; i++) {
+                u32 pc = cPc[(bytes) i];
                 if (pc >= RegexProgram.count(self.program)) {
                     continue;
                 }
@@ -467,17 +535,23 @@ class RegexVm {
                         continue;
                     }
                     matched = true;
-                    bytes srcBase = (bytes) self.clistCap[(bytes) i] * stride;
-                    for (bytes s = 0; s < stride; s++) {
-                        self.best[s] = self.caps[srcBase + s];
+                    bytes srcBase = (bytes) cCap[(bytes) i] * stride;
+                    if (srcBase + stride <= caps.len && best.len >= stride) {
+                        for (bytes s = 0; s < stride; s++) {
+                            bytes sidx = srcBase + s;
+                            if (sidx >= caps.len || s >= best.len) {
+                                break;
+                            }
+                            best[s] = caps[sidx];
+                        }
                     }
                     break;
                 }
-                if (pos < length) {
+                if (pos < length && pos < subject.len) {
                     u8 b = (u8) subject[pos];
                     u8 folded = ignoreCase ? RegexVm.lowerByte(b) : b;
                     if (RegexVm.instMatches(self, classes, pc, folded, dotall)) {
-                        bytes parentOff = (bytes) self.clistCap[(bytes) i] * stride;
+                        bytes parentOff = (bytes) cCap[(bytes) i] * stride;
                         RegexVm.addThread(self, true, pc + (u32) 1, false, parentOff, pos + 1, subject, length, multiline);
                     }
                 }
@@ -539,10 +613,11 @@ class RegexVm {
      */
     Span span(self, u32 group) {
         bytes slot = (bytes) 2 * (bytes) group;
-        if (!self.valid || slot + 1 >= (bytes) self.capStride) {
+        bytes[] b = self.best;
+        if (!self.valid || slot + 1 >= (bytes) self.capStride || slot + 1 >= b.len) {
             return Span.none();
         }
-        Span s = Span(self.best[slot], self.best[slot + 1]);
+        Span s = Span(b[slot], b[slot + 1]);
         if (!Span.isSet(s)) {
             return Span.none();
         }

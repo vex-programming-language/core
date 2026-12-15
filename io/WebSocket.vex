@@ -157,10 +157,16 @@ class WebSocket {
         self.control = u8[WebSocket.CONTROL_MAX_BYTES];
         self.closeCode = 1005;
         self.closeReason = utf8[WebSocket.TEXT_BYTES];
-        self.closeReason[0] = (utf8) 0;
+        utf8[] lCloseReason = self.closeReason;
+        if (lCloseReason.len >= 1) {
+            lCloseReason[0] = (utf8) 0;
+        }
         self.closeReasonTruncated = false;
         self.error = utf8[WebSocket.TEXT_BYTES];
-        self.error[0] = (utf8) 0;
+        utf8[] lError = self.error;
+        if (lError.len >= 1) {
+            lError[0] = (utf8) 0;
+        }
         self.framesIn = 0;
         self.framesOut = 0;
         self.pongsSent = 0;
@@ -169,7 +175,10 @@ class WebSocket {
         self.lastCloseCode = 1005;
         self.lastTruncated = false;
         self.lastError = utf8[WebSocket.TEXT_BYTES];
-        self.lastError[0] = (utf8) 0;
+        utf8[] lLastError = self.lastError;
+        if (lLastError.len >= 1) {
+            lLastError[0] = (utf8) 0;
+        }
     }
 
     /**
@@ -228,13 +237,19 @@ class WebSocket {
      * @param reason error message string
      */
     private fn fail(self, string reason) {
-        if (self.error.len > 0 && reason != null) {
-            bytes cap = self.error.len - 1;
+        utf8[] lErr = self.error;
+        if (lErr.len >= 2 && reason != null) {
+            bytes cap = lErr.len - 1;
             bytes n = (reason.len < cap) ? reason.len : cap;
             for (bytes i = 0; i < n; i++) {
-                self.error[i] = reason[i];
+                if (i >= lErr.len || i >= reason.len) {
+                    break;
+                }
+                lErr[i] = reason[i];
             }
-            self.error[n] = (utf8) 0;
+            if (n < lErr.len) {
+                lErr[n] = (utf8) 0;
+            }
         }
         self.state = WsState.failed;
     }
@@ -245,17 +260,21 @@ class WebSocket {
      * @param self WebSocket instance
      */
     private fn copyErrorToLast(self) {
-        if (self.lastError.len == 0 || self.error.len == 0) {
+        utf8[] lLast = self.lastError;
+        utf8[] lErr = self.error;
+        if (lLast.len < 1 || lErr.len < 1) {
             return;
         }
-        bytes cap = (self.lastError.len < self.error.len) ? self.lastError.len : self.error.len;
+        bytes cap = (lLast.len < lErr.len) ? lLast.len : lErr.len;
         for (bytes i = 0; i < cap; i++) {
-            self.lastError[i] = self.error[i];
-            if (self.error[i] == (utf8) 0) {
+            lLast[i] = lErr[i];
+            if (lErr[i] == (utf8) 0) {
                 break;
             }
         }
-        self.lastError[cap - 1] = (utf8) 0;
+        if (cap >= 1 && cap - 1 < lLast.len) {
+            lLast[cap - 1] = (utf8) 0;
+        }
     }
 
     /**
@@ -325,6 +344,9 @@ class WebSocket {
      * @return true if valid UTF-8
      */
     bool utf8Valid(u8[] data, bytes len) {
+        if (data.len < len) {
+            return false;
+        }
         bytes i = 0;
         while (i < len) {
             u8 lead = data[i];
@@ -354,10 +376,15 @@ class WebSocket {
                 return false;
             }
             for (bytes k = 1; k <= extra; k++) {
-                if ((data[i + k] & 0xC0) != 0x80) {
+                bytes idx = i + k;
+                if (idx >= data.len) {
                     return false;
                 }
-                cp = (cp << 6) | (u32) (data[i + k] & 0x3F);
+                u8 cb = data[idx];
+                if ((cb & 0xC0) != 0x80) {
+                    return false;
+                }
+                cp = (cp << 6) | (u32) (cb & 0x3F);
             }
             if (cp < minCp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
                 return false;
@@ -376,30 +403,50 @@ class WebSocket {
      * @return true on success
      */
     private bool appendMessage(self, u8[] data, bytes len) {
+        if (data.len < len) {
+            return false;
+        }
         if (len > self.maxMessageBytes - self.messageLength) {
             WebSocket.fail(self, "message exceeds the configured cap");
             return false;
         }
         bytes wanted = self.messageLength + len;
-        if (wanted > self.messageCap) {
+        u8[] lMsg = self.message;
+        if (wanted > self.messageCap || wanted > lMsg.len) {
             bytes newCap = (self.messageCap == 0) ? 1024 : self.messageCap;
             while (newCap < wanted) {
                 newCap = newCap * 2;
             }
             u8[] grown = u8[newCap];
-            for (bytes i = 0; i < self.messageLength; i++) {
-                grown[i] = self.message[i];
+            bytes copyLen = self.messageLength;
+            if (copyLen > lMsg.len) {
+                copyLen = lMsg.len;
             }
-            if (self.message.len > 0) {
-                deconstruct(self.message);
+            if (copyLen > grown.len) {
+                copyLen = grown.len;
+            }
+            for (bytes i = 0; i < copyLen; i++) {
+                if (i >= grown.len || i >= lMsg.len) {
+                    break;
+                }
+                grown[i] = lMsg[i];
+            }
+            if (lMsg.len > 0) {
+                deconstruct(lMsg);
             }
             self.message = grown;
             self.messageCap = newCap;
+            lMsg = self.message;
         }
+        bytes msgLen = self.messageLength;
         for (bytes i = 0; i < len; i++) {
-            self.message[self.messageLength + i] = data[i];
+            bytes dstIdx = msgLen + i;
+            if (dstIdx >= lMsg.len || i >= data.len) {
+                break;
+            }
+            lMsg[dstIdx] = data[i];
         }
-        self.messageLength = self.messageLength + len;
+        self.messageLength = msgLen + len;
         return true;
     }
 
@@ -417,34 +464,50 @@ class WebSocket {
         if (!WebSocket.isConnected(self)) {
             return false;
         }
+        if (len > 0 && payload.len < len) {
+            return false;
+        }
         u8[] header = u8[14];
-        bytes hlen = 0;
         u8 finBit = fin ? (u8) 0x80 : (u8) 0x00;
-        header[hlen] = (u8) (finBit | (opcode & 0x0F));
-        hlen = hlen + 1;
+        header[0] = (u8) (finBit | (opcode & 0x0F));
+        bytes hlen = 1;
         if (len <= 125) {
-            header[hlen] = (u8) (0x80 | len);
-            hlen = hlen + 1;
+            header[1] = (u8) (0x80 | len);
+            hlen = 2;
         } else if (len <= 0xFFFF) {
-            header[hlen] = (u8) (0x80 | 126);
-            header[hlen + 1] = (u8) (len >> 8);
-            header[hlen + 2] = (u8) (len & 0xFF);
-            hlen = hlen + 3;
+            header[1] = (u8) (0x80 | 126);
+            header[2] = (u8) (len >> 8);
+            header[3] = (u8) (len & 0xFF);
+            hlen = 4;
         } else {
-            header[hlen] = (u8) (0x80 | 127);
-            hlen = hlen + 1;
+            header[1] = (u8) (0x80 | 127);
+            hlen = 2;
             u64 v = (u64) len;
-            for (i32 s = 0; s < 8; s++) {
-                i32 shift = 56 - s * 8;
-                header[hlen] = (u8) ((v >> shift) & 0xFF);
-                hlen = hlen + 1;
+            u32 vHi = (u32) (v >> 32);
+            u32 vLo = (u32) (v & 0xFFFFFFFF);
+            for (i32 s = 0; s < 4; s++) {
+                i32 shift = 24 - s * 8;
+                if (shift >= 0 && shift < 32 && hlen < header.len) {
+                    header[hlen] = (u8) ((vHi >> shift) & 0xFF);
+                    hlen = hlen + 1;
+                }
+            }
+            for (i32 s = 0; s < 4; s++) {
+                i32 shift = 24 - s * 8;
+                if (shift >= 0 && shift < 32 && hlen < header.len) {
+                    header[hlen] = (u8) ((vLo >> shift) & 0xFF);
+                    hlen = hlen + 1;
+                }
             }
         }
 
         u8[] mask = u8[4];
         net_posix_random_bytes(mask, 4);
         for (bytes i = 0; i < 4; i++) {
-            header[hlen + i] = mask[i];
+            bytes hi = hlen + i;
+            if (hi < header.len) {
+                header[hi] = mask[i];
+            }
         }
         hlen = hlen + 4;
 
@@ -457,7 +520,11 @@ class WebSocket {
             while (off < len) {
                 bytes take = (len - off < WebSocket.RX_BYTES_DEFAULT) ? (len - off) : WebSocket.RX_BYTES_DEFAULT;
                 for (bytes i = 0; i < take; i++) {
-                    chunk[i] = (u8) (payload[off + i] ^ mask[(off + i) & 3]);
+                    bytes pIdx = off + i;
+                    bytes mIdx = pIdx & 3;
+                    if (i < chunk.len && pIdx < payload.len && mIdx < mask.len) {
+                        chunk[i] = (u8) (payload[pIdx] ^ mask[mIdx]);
+                    }
                 }
                 if (!WebSocket.writeRaw(self, chunk, take)) {
                     sent = false;
@@ -484,7 +551,14 @@ class WebSocket {
      * @return rotated 32-bit word
      */
     private u32 sha1Rotl(u32 x, u32 n) {
-        return (x << n) | (x >> (32 - n));
+        if (n == 0 || n >= 32) {
+            return x;
+        }
+        u32 rem = 32 - n;
+        if (rem >= 32) {
+            return x;
+        }
+        return (x << n) | (x >> rem);
     }
 
     /**
@@ -498,7 +572,7 @@ class WebSocket {
         string guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         bytes guidLen = guid.len;
         bytes total = keyLen + guidLen;
-        if (total > 118 || out.len < 20) {
+        if (key.len < keyLen || total > 118 || out.len < 20) {
             return;
         }
         u8[] msg = u8[128];
@@ -506,17 +580,38 @@ class WebSocket {
             msg[i] = 0;
         }
         for (bytes i = 0; i < keyLen; i++) {
+            if (i >= msg.len || i >= key.len) {
+                return;
+            }
             msg[i] = (u8) key[i];
         }
         for (bytes i = 0; i < guidLen; i++) {
-            msg[keyLen + i] = (u8) guid[i];
+            bytes mIdx = keyLen + i;
+            if (mIdx < msg.len) {
+                msg[mIdx] = (u8) guid[i];
+            }
         }
-        msg[total] = 0x80;
+        if (total < msg.len) {
+            msg[total] = 0x80;
+        }
         bytes blocks = (total + 9 <= 64) ? 1 : 2;
         u64 bitLen = (u64) total * 8;
+        u32 bitHi = (u32) ((bitLen >> 16) >> 16);
+        u32 bitLo = (u32) (bitLen & 0xFFFFFFFF);
         bytes lenOff = blocks * 64 - 8;
-        for (u32 i = 0; i < 8; i++) {
-            msg[lenOff + i] = (u8) ((bitLen >> ((7 - i) * 8)) & 0xFF);
+        for (u32 i = 0; i < 4; i++) {
+            bytes lIdx = lenOff + (bytes) i;
+            u32 shift = (3 - i) * 8;
+            if (lIdx < msg.len && shift < 32) {
+                msg[lIdx] = (u8) ((bitHi >> shift) & 0xFF);
+            }
+        }
+        for (u32 i = 0; i < 4; i++) {
+            bytes lIdx = lenOff + 4 + (bytes) i;
+            u32 shift = (3 - i) * 8;
+            if (lIdx < msg.len && shift < 32) {
+                msg[lIdx] = (u8) ((bitLo >> shift) & 0xFF);
+            }
         }
 
         u32 h0 = 0x67452301;
@@ -529,13 +624,24 @@ class WebSocket {
         for (bytes blk = 0; blk < blocks; blk++) {
             bytes base = blk * 64;
             for (u32 i = 0; i < 16; i++) {
-                w[i] = ((u32) msg[base + i * 4] << 24)
-                     | ((u32) msg[base + i * 4 + 1] << 16)
-                     | ((u32) msg[base + i * 4 + 2] << 8)
-                     | (u32) msg[base + i * 4 + 3];
+                bytes b0 = base + (bytes) i * 4;
+                bytes b1 = b0 + 1;
+                bytes b2 = b0 + 2;
+                bytes b3 = b0 + 3;
+                if (b3 < msg.len && b0 < msg.len && b1 < msg.len && b2 < msg.len) {
+                    if (i >= w.len) {
+                        break;
+                    }
+                    w[i] = ((u32) msg[b0] << 24)
+                         | ((u32) msg[b1] << 16)
+                         | ((u32) msg[b2] << 8)
+                         | (u32) msg[b3];
+                }
             }
             for (u32 i = 16; i < 80; i++) {
-                w[i] = WebSocket.sha1Rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+                if (i >= 16 && i < w.len) {
+                    w[i] = WebSocket.sha1Rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+                }
             }
             u32 va = h0;
             u32 vb = h1;
@@ -581,10 +687,16 @@ class WebSocket {
         hs[3] = h3;
         hs[4] = h4;
         for (u32 i = 0; i < 5; i++) {
-            out[i * 4] = (u8) ((hs[i] >> 24) & 0xFF);
-            out[i * 4 + 1] = (u8) ((hs[i] >> 16) & 0xFF);
-            out[i * 4 + 2] = (u8) ((hs[i] >> 8) & 0xFF);
-            out[i * 4 + 3] = (u8) (hs[i] & 0xFF);
+            bytes o0 = (bytes) i * 4;
+            bytes o1 = o0 + 1;
+            bytes o2 = o0 + 2;
+            bytes o3 = o0 + 3;
+            if (o3 < out.len && o0 < out.len && o1 < out.len && o2 < out.len) {
+                out[o0] = (u8) ((hs[i] >> 24) & 0xFF);
+                out[o1] = (u8) ((hs[i] >> 16) & 0xFF);
+                out[o2] = (u8) ((hs[i] >> 8) & 0xFF);
+                out[o3] = (u8) (hs[i] & 0xFF);
+            }
         }
         deconstruct(hs);
     }
@@ -602,6 +714,9 @@ class WebSocket {
             return false;
         }
         for (bytes i = 0; i < len; i++) {
+            if (i >= a.len || i >= b.len) {
+                return false;
+            }
             u8 ca = (u8) a[i];
             u8 cb = (u8) b[i];
             if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
@@ -628,16 +743,29 @@ class WebSocket {
      * @return extracted value byte length, or -1 if missing or too large
      */
     private i64 headerValue(u8[] block, bytes blockLen, string name, utf8[] out, bytes cap) {
+        if (block.len < blockLen || out.len < cap || cap < 1) {
+            return -1;
+        }
         bytes nameLen = name.len;
         bytes pos = 0;
         while (pos < blockLen) {
             bytes lineEnd = pos;
-            while (lineEnd + 1 < blockLen && !(block[lineEnd] == (u8) '\r' && block[lineEnd + 1] == (u8) '\n')) {
+            while (lineEnd + 1 < blockLen) {
+                bytes leNext = lineEnd + 1;
+                if (lineEnd >= block.len || leNext >= block.len) {
+                    break;
+                }
+                if (block[lineEnd] == (u8) '\r' && block[leNext] == (u8) '\n') {
+                    break;
+                }
                 lineEnd = lineEnd + 1;
             }
             bytes colon = pos;
             bool foundColon = false;
             while (colon < lineEnd) {
+                if (colon >= block.len) {
+                    break;
+                }
                 if (block[colon] == (u8) ':') {
                     foundColon = true;
                     break;
@@ -647,7 +775,12 @@ class WebSocket {
             if (foundColon && colon - pos == nameLen) {
                 bool match = true;
                 for (bytes i = 0; i < nameLen; i++) {
-                    u8 ca = block[pos + i];
+                    bytes bIdx = pos + i;
+                    if (bIdx >= block.len || i >= name.len) {
+                        match = false;
+                        break;
+                    }
+                    u8 ca = block[bIdx];
                     u8 cb = (u8) name[i];
                     if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
                         ca = ca + 32;
@@ -662,11 +795,24 @@ class WebSocket {
                 }
                 if (match) {
                     bytes vs = colon + 1;
-                    while (vs < lineEnd && (block[vs] == (u8) ' ' || block[vs] == (u8) '\t')) {
+                    while (vs < lineEnd) {
+                        if (vs >= block.len) {
+                            break;
+                        }
+                        if (block[vs] != (u8) ' ' && block[vs] != (u8) '\t') {
+                            break;
+                        }
                         vs = vs + 1;
                     }
                     bytes ve = lineEnd;
-                    while (ve > vs && (block[ve - 1] == (u8) ' ' || block[ve - 1] == (u8) '\t')) {
+                    while (ve > vs) {
+                        bytes vePrev = ve - 1;
+                        if (vePrev >= block.len) {
+                            break;
+                        }
+                        if (block[vePrev] != (u8) ' ' && block[vePrev] != (u8) '\t') {
+                            break;
+                        }
                         ve = ve - 1;
                     }
                     bytes vlen = ve - vs;
@@ -674,7 +820,14 @@ class WebSocket {
                         return -1;
                     }
                     for (bytes i = 0; i < vlen; i++) {
-                        out[i] = (utf8) block[vs + i];
+                        bytes bSrc = vs + i;
+                        if (i >= out.len || bSrc >= block.len) {
+                            return -1;
+                        }
+                        out[i] = (utf8) block[bSrc];
+                    }
+                    if (vlen >= out.len) {
+                        return -1;
                     }
                     out[vlen] = (utf8) 0;
                     return (i64) vlen;
@@ -699,22 +852,22 @@ class WebSocket {
      * @return true if URL is valid
      */
     private bool parseUrl(string url, utf8[] hostOut, utf8[] pathOut, i32[] portOut, bool[] secureOut) {
-        if (url == null) {
+        if (url == null || hostOut.len < WebSocket.HOST_BYTES || pathOut.len < WebSocket.PATH_BYTES || portOut.len < 1 || secureOut.len < 1) {
             return false;
         }
         bytes n = url.len;
         bytes off = 0;
         bool secure = false;
-        if (n >= 6 && url[0] == 'w' && url[1] == 's' && url[2] == 's' && url[3] == ':' && url[4] == '/' && url[5] == '/') {
+        if (url.len >= 6 && url[0] == 'w' && url[1] == 's' && url[2] == 's' && url[3] == ':' && url[4] == '/' && url[5] == '/') {
             secure = true;
             off = 6;
-        } else if (n >= 5 && url[0] == 'w' && url[1] == 's' && url[2] == ':' && url[3] == '/' && url[4] == '/') {
+        } else if (url.len >= 5 && url[0] == 'w' && url[1] == 's' && url[2] == ':' && url[3] == '/' && url[4] == '/') {
             off = 5;
         } else {
             return false;
         }
         bytes slash = off;
-        while (slash < n && url[slash] != '/') {
+        while (slash < url.len && url[slash] != '/') {
             slash = slash + 1;
         }
         bytes authLen = slash - off;
@@ -723,15 +876,15 @@ class WebSocket {
         }
         bytes hostStart = off;
         for (bytes i = off; i < slash; i++) {
-            if (url[i] == '@') {
+            if (i < url.len && url[i] == '@') {
                 hostStart = i + 1;
             }
         }
         i32 port = secure ? 443 : 80;
         bytes hostLen = 0;
-        if (hostStart < slash && url[hostStart] == '[') {
+        if (hostStart < slash && hostStart < url.len && url[hostStart] == '[') {
             bytes closeBr = hostStart + 1;
-            while (closeBr < slash && url[closeBr] != ']') {
+            while (closeBr < slash && closeBr < url.len && url[closeBr] != ']') {
                 closeBr = closeBr + 1;
             }
             if (closeBr >= slash) {
@@ -740,12 +893,13 @@ class WebSocket {
             hostLen = closeBr - (hostStart + 1);
             hostStart = hostStart + 1;
             if (closeBr + 1 < slash) {
-                if (url[closeBr + 1] != ':') {
+                bytes cNext = closeBr + 1;
+                if (cNext >= url.len || url[cNext] != ':') {
                     return false;
                 }
                 i32 pv = 0;
                 for (bytes d = closeBr + 2; d < slash; d++) {
-                    if (url[d] < '0' || url[d] > '9') {
+                    if (d >= url.len || url[d] < '0' || url[d] > '9') {
                         return false;
                     }
                     pv = pv * 10 + (i32) (url[d] - '0');
@@ -758,7 +912,7 @@ class WebSocket {
         } else {
             bytes colon = slash;
             for (bytes i = hostStart; i < slash; i++) {
-                if (url[i] == ':') {
+                if (i < url.len && url[i] == ':') {
                     colon = i;
                 }
             }
@@ -769,7 +923,7 @@ class WebSocket {
                 }
                 i32 pv = 0;
                 for (bytes d = colon + 1; d < slash; d++) {
-                    if (url[d] < '0' || url[d] > '9') {
+                    if (d >= url.len || url[d] < '0' || url[d] > '9') {
                         return false;
                     }
                     pv = pv * 10 + (i32) (url[d] - '0');
@@ -782,24 +936,35 @@ class WebSocket {
                 hostLen = slash - hostStart;
             }
         }
-        if (hostLen == 0 || hostLen >= WebSocket.HOST_BYTES) {
+        if (hostLen == 0 || hostLen >= WebSocket.HOST_BYTES || hostLen >= hostOut.len) {
             return false;
         }
         for (bytes i = 0; i < hostLen; i++) {
-            hostOut[i] = url[hostStart + i];
+            bytes srcIdx = hostStart + i;
+            if (srcIdx >= url.len || i >= hostOut.len) {
+                return false;
+            }
+            hostOut[i] = url[srcIdx];
         }
         hostOut[hostLen] = (utf8) 0;
 
         if (slash >= n) {
+            if (pathOut.len < 2) {
+                return false;
+            }
             pathOut[0] = (utf8) '/';
             pathOut[1] = (utf8) 0;
         } else {
             bytes plen = n - slash;
-            if (plen >= WebSocket.PATH_BYTES) {
+            if (plen >= WebSocket.PATH_BYTES || plen >= pathOut.len) {
                 return false;
             }
             for (bytes i = 0; i < plen; i++) {
-                pathOut[i] = url[slash + i];
+                bytes pSrc = slash + i;
+                if (pSrc >= url.len || i >= pathOut.len) {
+                    return false;
+                }
+                pathOut[i] = url[pSrc];
             }
             pathOut[plen] = (utf8) 0;
         }
@@ -818,7 +983,7 @@ class WebSocket {
      * @return updated offset, or -1 on overflow
      */
     private i64 putStr(u8[] buf, bytes cap, i64 off, string s) {
-        if (off < 0 || s == null) {
+        if (off < 0 || s == null || buf.len < cap) {
             return -1;
         }
         bytes n = s.len;
@@ -826,7 +991,11 @@ class WebSocket {
             return -1;
         }
         for (bytes i = 0; i < n; i++) {
-            buf[(bytes) off + i] = (u8) s[i];
+            bytes bIdx = (bytes) off + i;
+            if (bIdx >= buf.len || i >= s.len) {
+                return -1;
+            }
+            buf[bIdx] = (u8) s[i];
         }
         return off + (i64) n;
     }
@@ -842,14 +1011,18 @@ class WebSocket {
      * @return updated offset, or -1 on overflow
      */
     private i64 putUtf8(u8[] buf, bytes cap, i64 off, utf8[] s, bytes n) {
-        if (off < 0) {
+        if (off < 0 || buf.len < cap || s.len < n) {
             return -1;
         }
         if ((bytes) off + n > cap) {
             return -1;
         }
         for (bytes i = 0; i < n; i++) {
-            buf[(bytes) off + i] = (u8) s[i];
+            bytes bIdx = (bytes) off + i;
+            if (bIdx >= buf.len || i >= s.len) {
+                return -1;
+            }
+            buf[bIdx] = (u8) s[i];
         }
         return off + (i64) n;
     }
@@ -864,23 +1037,32 @@ class WebSocket {
      * @return updated offset, or -1 on overflow
      */
     private i64 putPosInt(u8[] buf, bytes cap, i64 off, i32 val) {
-        if (off < 0 || val <= 0) {
+        if (off < 0 || val <= 0 || buf.len < cap) {
             return -1;
         }
         u8[] digits = u8[16];
         bytes dlen = 0;
         i32 v = val;
         while (v > 0) {
+            if (dlen >= digits.len) {
+                break;
+            }
             digits[dlen] = (u8) ('0' + (v % 10));
             dlen = dlen + 1;
             v = v / 10;
         }
         i64 res = -1;
         if ((bytes) off + dlen <= cap) {
-            for (bytes i = 0; i < dlen; i++) {
-                buf[(bytes) off + i] = digits[dlen - 1 - i];
-            }
             res = off + (i64) dlen;
+            for (bytes i = 0; i < dlen; i++) {
+                bytes bIdx = (bytes) off + i;
+                bytes dIdx = dlen - 1 - i;
+                if (bIdx >= buf.len || dIdx >= digits.len) {
+                    res = -1;
+                    break;
+                }
+                buf[bIdx] = digits[dIdx];
+            }
         }
         deconstruct(digits);
         return res;
@@ -951,10 +1133,15 @@ class WebSocket {
                     if (!WebSocket.readExact(self, one, 1)) {
                         break;
                     }
+                    if (used >= resp.len) {
+                        break;
+                    }
                     resp[used] = one[0];
                     used = used + 1;
-                    resp[used] = (u8) 0;
-                    if (used >= 4 &&
+                    if (used < resp.len) {
+                        resp[used] = (u8) 0;
+                    }
+                    if (used >= 4 && used <= resp.len &&
                         resp[used - 4] == (u8) '\r' && resp[used - 3] == (u8) '\n' &&
                         resp[used - 2] == (u8) '\r' && resp[used - 1] == (u8) '\n') {
                         complete = true;
@@ -965,7 +1152,7 @@ class WebSocket {
 
                 okHs = complete;
                 if (okHs) {
-                    bool is101 = (used >= 12 && resp[0] == (u8) 'H' && resp[1] == (u8) 'T' &&
+                    bool is101 = (used >= 12 && resp.len >= 12 && resp[0] == (u8) 'H' && resp[1] == (u8) 'T' &&
                                   resp[2] == (u8) 'T' && resp[3] == (u8) 'P' &&
                                   resp[4] == (u8) '/' && resp[5] == (u8) '1' &&
                                   resp[6] == (u8) '.' && (resp[7] == (u8) '1' || resp[7] == (u8) '0') &&
@@ -999,6 +1186,10 @@ class WebSocket {
                             okHs = false;
                         } else {
                             for (bytes i = 0; i < (bytes) acceptLen; i++) {
+                                if (i >= val.len || i >= accept.len) {
+                                    okHs = false;
+                                    break;
+                                }
                                 if (val[i] != accept[i]) {
                                     okHs = false;
                                     break;
@@ -1056,8 +1247,14 @@ class WebSocket {
 
         self.timeoutMs = (timeoutMs == 0) ? 5000 : timeoutMs;
         self.maxMessageBytes = (maxMessageBytes == 0) ? WebSocket.MESSAGE_BYTES_DEFAULT : maxMessageBytes;
-        self.error[0] = (utf8) 0;
-        self.closeReason[0] = (utf8) 0;
+        utf8[] lErr = self.error;
+        if (lErr.len >= 1) {
+            lErr[0] = (utf8) 0;
+        }
+        utf8[] lClose = self.closeReason;
+        if (lClose.len >= 1) {
+            lClose[0] = (utf8) 0;
+        }
         self.closeReasonTruncated = false;
         self.closeCode = 1005;
         self.messageOpcode = 0;
@@ -1069,7 +1266,10 @@ class WebSocket {
         self.lastLength = 0;
         self.lastCloseCode = 1005;
         self.lastTruncated = false;
-        self.lastError[0] = (utf8) 0;
+        utf8[] lLastErr = self.lastError;
+        if (lLastErr.len >= 1) {
+            lLastErr[0] = (utf8) 0;
+        }
 
         utf8[] host = utf8[WebSocket.HOST_BYTES];
         utf8[] path = utf8[WebSocket.PATH_BYTES];
@@ -1131,6 +1331,9 @@ class WebSocket {
      * @return true if header was decoded
      */
     private bool readFrameHeader(self, bool[] finOut, u8[] opOut, bool[] mOut, u64[] lenOut) {
+        if (finOut.len < 1 || opOut.len < 1 || mOut.len < 1 || lenOut.len < 1) {
+            return false;
+        }
         u8[] head = u8[2];
         bool okRead = WebSocket.readExact(self, head, 2);
         u8 h0 = head[0];
@@ -1254,21 +1457,31 @@ class WebSocket {
                 return MessageKind.none;
             }
             if (opcode == (u8) Opcode.close) {
+                u8[] lCtrl = self.control;
+                utf8[] lClose = self.closeReason;
                 u16 code = 1005;
-                if (length >= 2) {
-                    code = (u16) (((u16) self.control[0] << 8) | (u16) self.control[1]);
+                if (length >= 2 && lCtrl.len >= 2) {
+                    code = (u16) (((u16) lCtrl[0] << 8) | (u16) lCtrl[1]);
                 }
                 self.closeCode = code;
-                self.closeReason[0] = (utf8) 0;
+                if (lClose.len >= 1) {
+                    lClose[0] = (utf8) 0;
+                }
                 self.closeReasonTruncated = false;
-                if (length > 2) {
+                if (length > 2 && lClose.len >= 1) {
                     bytes textLen = (bytes) length - 2;
-                    bytes cap = self.closeReason.len - 1;
+                    bytes cap = lClose.len - 1;
                     bytes copy = (textLen < cap) ? textLen : cap;
                     for (bytes i = 0; i < copy; i++) {
-                        self.closeReason[i] = (utf8) self.control[2 + i];
+                        bytes cIdx = 2 + i;
+                        if (i >= lClose.len || cIdx >= lCtrl.len) {
+                            break;
+                        }
+                        lClose[i] = (utf8) lCtrl[cIdx];
                     }
-                    self.closeReason[copy] = (utf8) 0;
+                    if (copy < lClose.len) {
+                        lClose[copy] = (utf8) 0;
+                    }
                     self.closeReasonTruncated = (copy < textLen);
                 }
                 if (self.state == WsState.open) {
@@ -1527,14 +1740,18 @@ class WebSocket {
         }
         u8[] payload = u8[WebSocket.CONTROL_MAX_BYTES];
         bytes plen = 0;
-        if (code != 0) {
+        if (code != 0 && payload.len >= 2) {
             payload[0] = (u8) (code >> 8);
             payload[1] = (u8) (code & 0xFF);
             plen = 2;
             if (reason != null && reason.len > 0) {
                 bytes rlen = (reason.len < (bytes) WebSocket.CLOSE_REASON_BYTES) ? reason.len : (bytes) WebSocket.CLOSE_REASON_BYTES;
                 for (bytes i = 0; i < rlen; i++) {
-                    payload[2 + i] = (u8) reason[i];
+                    bytes pIdx = 2 + i;
+                    if (pIdx >= payload.len || i >= reason.len) {
+                        break;
+                    }
+                    payload[pIdx] = (u8) reason[i];
                 }
                 plen = 2 + rlen;
             }

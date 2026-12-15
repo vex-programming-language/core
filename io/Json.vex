@@ -243,16 +243,27 @@ class Json {
         if (self.nodeCount >= self.nodeCap) {
             return -1;
         }
-        i32 idx = (i32) self.nodeCount;
-        self.nodeType[idx] = (u8) JsonType.jsonNull;
-        self.nodeChild[idx] = -1;
-        self.nodeNext[idx] = -1;
-        self.nodeOffset[idx] = 0;
-        self.nodeLength[idx] = 0;
-        self.nodeInScratch[idx] = false;
-        self.nodeNumber[idx] = 0.0;
+        bytes idx = (bytes) self.nodeCount;
+        u8[] lType = self.nodeType;
+        i32[] lChild = self.nodeChild;
+        i32[] lNext = self.nodeNext;
+        u32[] lOff = self.nodeOffset;
+        u32[] lLen = self.nodeLength;
+        bool[] lInScr = self.nodeInScratch;
+        f64[] lNum = self.nodeNumber;
+        if (idx >= lType.len || idx >= lChild.len || idx >= lNext.len ||
+            idx >= lOff.len || idx >= lLen.len || idx >= lInScr.len || idx >= lNum.len) {
+            return -1;
+        }
+        lType[idx] = (u8) JsonType.jsonNull;
+        lChild[idx] = -1;
+        lNext[idx] = -1;
+        lOff[idx] = 0;
+        lLen[idx] = 0;
+        lInScr[idx] = false;
+        lNum[idx] = 0.0;
         self.nodeCount = self.nodeCount + 1;
-        return idx;
+        return (i32) idx;
     }
 
     /**
@@ -261,9 +272,9 @@ class Json {
      * @param self Json instance
      */
     private fn skipWs(self) {
-        bytes n = self.src.len;
-        while (self.cursor < n) {
-            utf8 c = self.src[self.cursor];
+        string lSrc = self.src;
+        while (self.cursor < lSrc.len) {
+            utf8 c = lSrc[self.cursor];
             if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
                 self.cursor = self.cursor + 1;
             } else {
@@ -291,12 +302,17 @@ class Json {
      * @return true if lit matches at cursor
      */
     private bool matchLit(self, string lit) {
+        string lSrc = self.src;
         bytes n = lit.len;
-        if (self.cursor + n > self.src.len) {
+        if (self.cursor + n > lSrc.len) {
             return false;
         }
         for (bytes i = 0; i < n; i++) {
-            if (self.src[self.cursor + i] != lit[i]) {
+            bytes sIdx = self.cursor + i;
+            if (sIdx >= lSrc.len || i >= lit.len) {
+                return false;
+            }
+            if (lSrc[sIdx] != lit[i]) {
                 return false;
             }
         }
@@ -313,20 +329,24 @@ class Json {
      * @return true on valid string, false on syntax or capacity error
      */
     private bool parseStringBody(self, u32[] offOut, u32[] lenOut, bool[] scratchFlagOut) {
-        bytes n = self.src.len;
+        if (offOut.len < 1 || lenOut.len < 1 || scratchFlagOut.len < 1) {
+            return false;
+        }
+        string lSrc = self.src;
+        utf8[] lScr = self.scratch;
         bytes start = self.cursor;
         bytes q = start;
-        while (q < n && self.src[q] != '"' && self.src[q] != '\\') {
+        while (q < lSrc.len && lSrc[q] != '"' && lSrc[q] != '\\') {
             q = q + 1;
         }
-        if (q < n && self.src[q] == '"') {
+        if (q < lSrc.len && lSrc[q] == '"') {
             offOut[0] = (u32) start;
             lenOut[0] = (u32) (q - start);
             scratchFlagOut[0] = false;
             self.cursor = q + 1;
             return true;
         }
-        if (q >= n) {
+        if (q >= lSrc.len) {
             return Json.fail(self);
         }
 
@@ -334,14 +354,14 @@ class Json {
         u32 outIdx = dstStart;
         u32 cap = self.scratchCap;
         self.cursor = start;
-        while (self.cursor < n && self.src[self.cursor] != '"') {
-            utf8 c = self.src[self.cursor];
+        while (self.cursor < lSrc.len && lSrc[self.cursor] != '"') {
+            utf8 c = lSrc[self.cursor];
             if (c == '\\') {
                 self.cursor = self.cursor + 1;
-                if (self.cursor >= n) {
+                if (self.cursor >= lSrc.len) {
                     return Json.fail(self);
                 }
-                utf8 esc = self.src[self.cursor];
+                utf8 esc = lSrc[self.cursor];
                 if (esc == '"') {
                     c = (utf8) '"';
                     self.cursor = self.cursor + 1;
@@ -370,10 +390,10 @@ class Json {
                     u32 cp = 0;
                     for (i32 i = 0; i < 4; i++) {
                         self.cursor = self.cursor + 1;
-                        if (self.cursor >= n) {
+                        if (self.cursor >= lSrc.len) {
                             return Json.fail(self);
                         }
-                        utf8 h = self.src[self.cursor];
+                        utf8 h = lSrc[self.cursor];
                         cp = cp << 4;
                         if (h >= '0' && h <= '9') {
                             cp = cp | (u32) (h - '0');
@@ -387,25 +407,25 @@ class Json {
                     }
                     self.cursor = self.cursor + 1;
                     if (cp < 0x80) {
-                        if (outIdx + 1 > cap) {
+                        if (outIdx + 1 > cap || (bytes) outIdx >= lScr.len) {
                             return Json.fail(self);
                         }
-                        self.scratch[outIdx] = (utf8) cp;
+                        lScr[outIdx] = (utf8) cp;
                         outIdx = outIdx + 1;
                     } else if (cp < 0x800) {
-                        if (outIdx + 2 > cap) {
+                        if (outIdx + 2 > cap || (bytes) (outIdx + 1) >= lScr.len) {
                             return Json.fail(self);
                         }
-                        self.scratch[outIdx] = (utf8) (0xC0 | (cp >> 6));
-                        self.scratch[outIdx + 1] = (utf8) (0x80 | (cp & 0x3F));
+                        lScr[outIdx] = (utf8) (0xC0 | (cp >> 6));
+                        lScr[outIdx + 1] = (utf8) (0x80 | (cp & 0x3F));
                         outIdx = outIdx + 2;
                     } else {
-                        if (outIdx + 3 > cap) {
+                        if (outIdx + 3 > cap || (bytes) (outIdx + 2) >= lScr.len) {
                             return Json.fail(self);
                         }
-                        self.scratch[outIdx] = (utf8) (0xE0 | (cp >> 12));
-                        self.scratch[outIdx + 1] = (utf8) (0x80 | ((cp >> 6) & 0x3F));
-                        self.scratch[outIdx + 2] = (utf8) (0x80 | (cp & 0x3F));
+                        lScr[outIdx] = (utf8) (0xE0 | (cp >> 12));
+                        lScr[outIdx + 1] = (utf8) (0x80 | ((cp >> 6) & 0x3F));
+                        lScr[outIdx + 2] = (utf8) (0x80 | (cp & 0x3F));
                         outIdx = outIdx + 3;
                     }
                     continue;
@@ -415,13 +435,13 @@ class Json {
             } else {
                 self.cursor = self.cursor + 1;
             }
-            if (outIdx + 1 > cap) {
+            if (outIdx + 1 > cap || (bytes) outIdx >= lScr.len) {
                 return Json.fail(self);
             }
-            self.scratch[outIdx] = c;
+            lScr[outIdx] = c;
             outIdx = outIdx + 1;
         }
-        if (self.cursor >= n || self.src[self.cursor] != '"') {
+        if (self.cursor >= lSrc.len || lSrc[self.cursor] != '"') {
             return Json.fail(self);
         }
         self.cursor = self.cursor + 1;
@@ -429,8 +449,8 @@ class Json {
         offOut[0] = dstStart;
         lenOut[0] = outIdx - dstStart;
         scratchFlagOut[0] = true;
-        if (outIdx < cap) {
-            self.scratch[outIdx] = (utf8) 0;
+        if (outIdx < cap && (bytes) outIdx < lScr.len) {
+            lScr[outIdx] = (utf8) 0;
             self.scratchUsed = outIdx + 1;
         } else {
             self.scratchUsed = outIdx;
@@ -447,15 +467,20 @@ class Json {
      * @return true on success
      */
     private bool parseObject(self, i32[] out, i32 depth) {
-        i32 obj = Json.allocNode(self);
-        if (obj < 0) {
+        if (out.len < 1) {
             return Json.fail(self);
         }
-        self.nodeType[obj] = (u8) JsonType.jsonObject;
+        i32 obj = Json.allocNode(self);
+        u8[] lType = self.nodeType;
+        if (obj < 0 || (bytes) obj >= lType.len) {
+            return Json.fail(self);
+        }
+        lType[obj] = (u8) JsonType.jsonObject;
         self.cursor = self.cursor + 1;
         Json.skipWs(self);
 
-        if (self.cursor < self.src.len && self.src[self.cursor] == '}') {
+        string lSrc = self.src;
+        if (self.cursor < lSrc.len && lSrc[self.cursor] == '}') {
             self.cursor = self.cursor + 1;
             out[0] = obj;
             return true;
@@ -470,7 +495,7 @@ class Json {
 
         while (true) {
             Json.skipWs(self);
-            if (self.cursor >= self.src.len || self.src[self.cursor] != '"') {
+            if (self.cursor >= lSrc.len || lSrc[self.cursor] != '"') {
                 okLoop = Json.fail(self);
                 break;
             }
@@ -480,39 +505,54 @@ class Json {
                 break;
             }
             Json.skipWs(self);
-            if (self.cursor >= self.src.len || self.src[self.cursor] != ':') {
+            if (self.cursor >= lSrc.len || lSrc[self.cursor] != ':') {
                 okLoop = Json.fail(self);
                 break;
             }
             self.cursor = self.cursor + 1;
 
             i32 member = Json.allocNode(self);
-            if (member < 0) {
+            u32[] lOff = self.nodeOffset;
+            u32[] lLen = self.nodeLength;
+            bool[] lInScr = self.nodeInScratch;
+            i32[] lChild = self.nodeChild;
+            i32[] lNext = self.nodeNext;
+            if (member < 0 || (bytes) member >= lOff.len || (bytes) member >= lLen.len || (bytes) member >= lInScr.len || (bytes) member >= lChild.len) {
                 okLoop = Json.fail(self);
                 break;
             }
-            self.nodeOffset[member] = kOff[0];
-            self.nodeLength[member] = kLen[0];
-            self.nodeInScratch[member] = kScratch[0];
+            lOff[member] = kOff[0];
+            lLen[member] = kLen[0];
+            lInScr[member] = kScratch[0];
             if (!Json.parseValue(self, valRef, depth + 1)) {
                 okLoop = Json.fail(self);
                 break;
             }
-            self.nodeChild[member] = valRef[0];
+            lChild = self.nodeChild;
+            lNext = self.nodeNext;
+            if ((bytes) member < lChild.len) {
+                lChild[member] = valRef[0];
+            }
 
             if (tail < 0) {
-                self.nodeChild[obj] = member;
+                bytes ob = (bytes) obj;
+                if (obj >= 0 && ob < lChild.len) {
+                    lChild[ob] = member;
+                }
             } else {
-                self.nodeNext[tail] = member;
+                bytes tb = (bytes) tail;
+                if (tail >= 0 && tb < lNext.len) {
+                    lNext[tb] = member;
+                }
             }
             tail = member;
 
             Json.skipWs(self);
-            if (self.cursor < self.src.len && self.src[self.cursor] == ',') {
+            if (self.cursor < lSrc.len && lSrc[self.cursor] == ',') {
                 self.cursor = self.cursor + 1;
                 continue;
             }
-            if (self.cursor < self.src.len && self.src[self.cursor] == '}') {
+            if (self.cursor < lSrc.len && lSrc[self.cursor] == '}') {
                 self.cursor = self.cursor + 1;
                 break;
             }
@@ -539,15 +579,20 @@ class Json {
      * @return true on success
      */
     private bool parseArray(self, i32[] out, i32 depth) {
-        i32 arr = Json.allocNode(self);
-        if (arr < 0) {
+        if (out.len < 1) {
             return Json.fail(self);
         }
-        self.nodeType[arr] = (u8) JsonType.jsonArray;
+        i32 arr = Json.allocNode(self);
+        u8[] lType = self.nodeType;
+        if (arr < 0 || (bytes) arr >= lType.len) {
+            return Json.fail(self);
+        }
+        lType[arr] = (u8) JsonType.jsonArray;
         self.cursor = self.cursor + 1;
         Json.skipWs(self);
 
-        if (self.cursor < self.src.len && self.src[self.cursor] == ']') {
+        string lSrc = self.src;
+        if (self.cursor < lSrc.len && lSrc[self.cursor] == ']') {
             self.cursor = self.cursor + 1;
             out[0] = arr;
             return true;
@@ -567,21 +612,31 @@ class Json {
                 okLoop = Json.fail(self);
                 break;
             }
-            self.nodeChild[elem] = valRef[0];
+            i32[] lChild = self.nodeChild;
+            i32[] lNext = self.nodeNext;
+            if ((bytes) elem < lChild.len) {
+                lChild[elem] = valRef[0];
+            }
 
             if (tail < 0) {
-                self.nodeChild[arr] = elem;
+                bytes ab = (bytes) arr;
+                if (arr >= 0 && ab < lChild.len) {
+                    lChild[ab] = elem;
+                }
             } else {
-                self.nodeNext[tail] = elem;
+                bytes tb = (bytes) tail;
+                if (tail >= 0 && tb < lNext.len) {
+                    lNext[tb] = elem;
+                }
             }
             tail = elem;
 
             Json.skipWs(self);
-            if (self.cursor < self.src.len && self.src[self.cursor] == ',') {
+            if (self.cursor < lSrc.len && lSrc[self.cursor] == ',') {
                 self.cursor = self.cursor + 1;
                 continue;
             }
-            if (self.cursor < self.src.len && self.src[self.cursor] == ']') {
+            if (self.cursor < lSrc.len && lSrc[self.cursor] == ']') {
                 self.cursor = self.cursor + 1;
                 break;
             }
@@ -605,15 +660,16 @@ class Json {
      * @return true on success
      */
     private bool parseValue(self, i32[] out, i32 depth) {
-        if (depth > Json.MAX_DEPTH) {
+        if (out.len < 1 || depth > Json.MAX_DEPTH) {
             return Json.fail(self);
         }
         Json.skipWs(self);
-        if (self.cursor >= self.src.len) {
+        string lSrc = self.src;
+        if (self.cursor >= lSrc.len) {
             return Json.fail(self);
         }
 
-        utf8 c = self.src[self.cursor];
+        utf8 c = lSrc[self.cursor];
         if (c == '{') {
             return Json.parseObject(self, out, depth);
         }
@@ -628,13 +684,17 @@ class Json {
             bool okStr = Json.parseStringBody(self, off, len, inScratch);
             if (okStr) {
                 i32 s = Json.allocNode(self);
-                if (s < 0) {
+                u8[] lType = self.nodeType;
+                u32[] lOff = self.nodeOffset;
+                u32[] lLen = self.nodeLength;
+                bool[] lInScr = self.nodeInScratch;
+                if (s < 0 || (bytes) s >= lType.len || (bytes) s >= lOff.len || (bytes) s >= lLen.len || (bytes) s >= lInScr.len) {
                     okStr = Json.fail(self);
                 } else {
-                    self.nodeType[s] = (u8) JsonType.jsonString;
-                    self.nodeOffset[s] = off[0];
-                    self.nodeLength[s] = len[0];
-                    self.nodeInScratch[s] = inScratch[0];
+                    lType[s] = (u8) JsonType.jsonString;
+                    lOff[s] = off[0];
+                    lLen[s] = len[0];
+                    lInScr[s] = inScratch[0];
                     out[0] = s;
                 }
             }
@@ -649,10 +709,11 @@ class Json {
             }
             self.cursor = self.cursor + 4;
             i32 v = Json.allocNode(self);
-            if (v < 0) {
+            u8[] lType = self.nodeType;
+            if (v < 0 || (bytes) v >= lType.len) {
                 return Json.fail(self);
             }
-            self.nodeType[v] = (u8) JsonType.jsonTrue;
+            lType[v] = (u8) JsonType.jsonTrue;
             out[0] = v;
             return true;
         }
@@ -662,10 +723,11 @@ class Json {
             }
             self.cursor = self.cursor + 5;
             i32 v = Json.allocNode(self);
-            if (v < 0) {
+            u8[] lType = self.nodeType;
+            if (v < 0 || (bytes) v >= lType.len) {
                 return Json.fail(self);
             }
-            self.nodeType[v] = (u8) JsonType.jsonFalse;
+            lType[v] = (u8) JsonType.jsonFalse;
             out[0] = v;
             return true;
         }
@@ -675,10 +737,11 @@ class Json {
             }
             self.cursor = self.cursor + 4;
             i32 v = Json.allocNode(self);
-            if (v < 0) {
+            u8[] lType = self.nodeType;
+            if (v < 0 || (bytes) v >= lType.len) {
                 return Json.fail(self);
             }
-            self.nodeType[v] = (u8) JsonType.jsonNull;
+            lType[v] = (u8) JsonType.jsonNull;
             out[0] = v;
             return true;
         }
@@ -689,9 +752,11 @@ class Json {
         bool okNum = false;
         if (parsedNum && endOut[0] > self.cursor) {
             i32 v = Json.allocNode(self);
-            if (v >= 0) {
-                self.nodeType[v] = (u8) JsonType.jsonNumber;
-                self.nodeNumber[v] = valOut[0];
+            u8[] lType = self.nodeType;
+            f64[] lNum = self.nodeNumber;
+            if (v >= 0 && (bytes) v < lType.len && (bytes) v < lNum.len) {
+                lType[v] = (u8) JsonType.jsonNumber;
+                lNum[v] = valOut[0];
                 self.cursor = endOut[0];
                 out[0] = v;
                 okNum = true;
@@ -781,20 +846,37 @@ class Json {
         if (ref < 0 || key == null) {
             return false;
         }
-        u32 len = self.nodeLength[ref];
+        u32[] lLen = self.nodeLength;
+        u32[] lOff = self.nodeOffset;
+        bool[] lInScr = self.nodeInScratch;
+        utf8[] lScr = self.scratch;
+        string lSrc = self.src;
+        bytes r = (bytes) ref;
+        if (r >= lLen.len || r >= lOff.len || r >= lInScr.len) {
+            return false;
+        }
+        u32 len = lLen[r];
         if ((bytes) len != key.len) {
             return false;
         }
-        u32 off = self.nodeOffset[ref];
-        if (self.nodeInScratch[ref]) {
+        u32 off = lOff[r];
+        if (lInScr[r]) {
             for (u32 i = 0; i < len; i++) {
-                if (self.scratch[off + i] != key[i]) {
+                bytes sIdx = (bytes) off + (bytes) i;
+                if (sIdx >= lScr.len || (bytes) i >= key.len) {
+                    return false;
+                }
+                if (lScr[sIdx] != key[i]) {
                     return false;
                 }
             }
         } else {
             for (u32 i = 0; i < len; i++) {
-                if (self.src[off + i] != key[i]) {
+                bytes sIdx = (bytes) off + (bytes) i;
+                if (sIdx >= lSrc.len || (bytes) i >= key.len) {
+                    return false;
+                }
+                if (lSrc[sIdx] != key[i]) {
                     return false;
                 }
             }
@@ -817,15 +899,26 @@ class Json {
         if (obj < 0 || (u32) obj >= self.nodeCount || key == null) {
             return -1;
         }
-        if (self.nodeType[obj] != (u8) JsonType.jsonObject) {
+        u8[] lType = self.nodeType;
+        i32[] lChild = self.nodeChild;
+        i32[] lNext = self.nodeNext;
+        bytes ob = (bytes) obj;
+        if (ob >= lType.len || ob >= lChild.len) {
             return -1;
         }
-        i32 m = self.nodeChild[obj];
+        if (lType[ob] != (u8) JsonType.jsonObject) {
+            return -1;
+        }
+        i32 m = lChild[ob];
         while (m >= 0) {
-            if (Json.nodeTextEquals(self, m, key)) {
-                return self.nodeChild[m];
+            bytes mb = (bytes) m;
+            if (mb >= lChild.len || mb >= lNext.len) {
+                break;
             }
-            m = self.nodeNext[m];
+            if (Json.nodeTextEquals(self, m, key)) {
+                return lChild[mb];
+            }
+            m = lNext[mb];
         }
         return -1;
     }
@@ -845,17 +938,28 @@ class Json {
         if (node < 0 || (u32) node >= self.nodeCount) {
             return -1;
         }
-        JsonType t = (JsonType) self.nodeType[node];
+        u8[] lType = self.nodeType;
+        i32[] lChild = self.nodeChild;
+        i32[] lNext = self.nodeNext;
+        bytes nb = (bytes) node;
+        if (nb >= lType.len || nb >= lChild.len) {
+            return -1;
+        }
+        JsonType t = (JsonType) lType[nb];
         if (t != JsonType.jsonArray && t != JsonType.jsonObject) {
             return -1;
         }
         u32 i = 0;
-        i32 e = self.nodeChild[node];
+        i32 e = lChild[nb];
         while (e >= 0) {
-            if (i == index) {
-                return self.nodeChild[e];
+            bytes eb = (bytes) e;
+            if (eb >= lChild.len || eb >= lNext.len) {
+                break;
             }
-            e = self.nodeNext[e];
+            if (i == index) {
+                return lChild[eb];
+            }
+            e = lNext[eb];
             i = i + 1;
         }
         return -1;
@@ -874,15 +978,26 @@ class Json {
         if (node < 0 || (u32) node >= self.nodeCount) {
             return 0;
         }
-        JsonType t = (JsonType) self.nodeType[node];
+        u8[] lType = self.nodeType;
+        i32[] lChild = self.nodeChild;
+        i32[] lNext = self.nodeNext;
+        bytes nb = (bytes) node;
+        if (nb >= lType.len || nb >= lChild.len) {
+            return 0;
+        }
+        JsonType t = (JsonType) lType[nb];
         if (t != JsonType.jsonArray && t != JsonType.jsonObject) {
             return 0;
         }
         u32 n = 0;
-        i32 e = self.nodeChild[node];
+        i32 e = lChild[nb];
         while (e >= 0) {
+            bytes eb = (bytes) e;
+            if (eb >= lNext.len) {
+                break;
+            }
             n = n + 1;
-            e = self.nodeNext[e];
+            e = lNext[eb];
         }
         return n;
     }
@@ -900,7 +1015,12 @@ class Json {
         if (ref < 0 || (u32) ref >= self.nodeCount) {
             return JsonType.jsonNull;
         }
-        return (JsonType) self.nodeType[ref];
+        u8[] lType = self.nodeType;
+        bytes rb = (bytes) ref;
+        if (rb >= lType.len) {
+            return JsonType.jsonNull;
+        }
+        return (JsonType) lType[rb];
     }
 
     /**
@@ -918,7 +1038,12 @@ class Json {
         if (ref < 0 || (u32) ref >= self.nodeCount) {
             return def;
         }
-        JsonType t = (JsonType) self.nodeType[ref];
+        u8[] lType = self.nodeType;
+        bytes rb = (bytes) ref;
+        if (rb >= lType.len) {
+            return def;
+        }
+        JsonType t = (JsonType) lType[rb];
         if (t == JsonType.jsonTrue) {
             return true;
         }
@@ -942,10 +1067,16 @@ class Json {
         if (ref < 0 || (u32) ref >= self.nodeCount) {
             return def;
         }
-        if (self.nodeType[ref] != (u8) JsonType.jsonNumber) {
+        u8[] lType = self.nodeType;
+        f64[] lNum = self.nodeNumber;
+        bytes rb = (bytes) ref;
+        if (rb >= lType.len || rb >= lNum.len) {
             return def;
         }
-        return self.nodeNumber[ref];
+        if (lType[rb] != (u8) JsonType.jsonNumber) {
+            return def;
+        }
+        return lNum[rb];
     }
 
     /**
@@ -964,21 +1095,39 @@ class Json {
         if (ref < 0 || (u32) ref >= self.nodeCount || cap == 0 || out.len < cap) {
             return -1;
         }
-        if (self.nodeType[ref] != (u8) JsonType.jsonString) {
+        u8[] lType = self.nodeType;
+        u32[] lLen = self.nodeLength;
+        u32[] lOff = self.nodeOffset;
+        bool[] lInScr = self.nodeInScratch;
+        utf8[] lScr = self.scratch;
+        string lSrc = self.src;
+        bytes rb = (bytes) ref;
+        if (rb >= lType.len || rb >= lLen.len || rb >= lOff.len || rb >= lInScr.len) {
             return -1;
         }
-        u32 len = self.nodeLength[ref];
-        if ((bytes) len >= cap) {
+        if (lType[rb] != (u8) JsonType.jsonString) {
             return -1;
         }
-        u32 off = self.nodeOffset[ref];
-        if (self.nodeInScratch[ref]) {
+        u32 len = lLen[rb];
+        if ((bytes) len >= cap || (bytes) len >= out.len) {
+            return -1;
+        }
+        u32 off = lOff[rb];
+        if (lInScr[rb]) {
             for (u32 i = 0; i < len; i++) {
-                out[i] = self.scratch[off + i];
+                bytes sIdx = (bytes) off + (bytes) i;
+                if ((bytes) i >= out.len || sIdx >= lScr.len) {
+                    return -1;
+                }
+                out[i] = lScr[sIdx];
             }
         } else {
             for (u32 i = 0; i < len; i++) {
-                out[i] = self.src[off + i];
+                bytes sIdx = (bytes) off + (bytes) i;
+                if ((bytes) i >= out.len || sIdx >= lSrc.len) {
+                    return -1;
+                }
+                out[i] = lSrc[sIdx];
             }
         }
         out[len] = (utf8) 0;
@@ -1001,18 +1150,35 @@ class Json {
         if (ref < 0 || (u32) ref >= self.nodeCount || cap == 0 || out.len < cap) {
             return -1;
         }
-        u32 len = self.nodeLength[ref];
-        if ((bytes) len >= cap) {
+        u32[] lLen = self.nodeLength;
+        u32[] lOff = self.nodeOffset;
+        bool[] lInScr = self.nodeInScratch;
+        utf8[] lScr = self.scratch;
+        string lSrc = self.src;
+        bytes rb = (bytes) ref;
+        if (rb >= lLen.len || rb >= lOff.len || rb >= lInScr.len) {
             return -1;
         }
-        u32 off = self.nodeOffset[ref];
-        if (self.nodeInScratch[ref]) {
+        u32 len = lLen[rb];
+        if ((bytes) len >= cap || (bytes) len >= out.len) {
+            return -1;
+        }
+        u32 off = lOff[rb];
+        if (lInScr[rb]) {
             for (u32 i = 0; i < len; i++) {
-                out[i] = self.scratch[off + i];
+                bytes sIdx = (bytes) off + (bytes) i;
+                if ((bytes) i >= out.len || sIdx >= lScr.len) {
+                    return -1;
+                }
+                out[i] = lScr[sIdx];
             }
         } else {
             for (u32 i = 0; i < len; i++) {
-                out[i] = self.src[off + i];
+                bytes sIdx = (bytes) off + (bytes) i;
+                if ((bytes) i >= out.len || sIdx >= lSrc.len) {
+                    return -1;
+                }
+                out[i] = lSrc[sIdx];
             }
         }
         out[len] = (utf8) 0;
@@ -1043,37 +1209,55 @@ class Json {
      * @return member value node index, or -1 if missing
      */
     private i32 memberBytes(self, i32 obj, utf8[] keyBuf, bytes keyLen) {
-        if (obj < 0 || (u32) obj >= self.nodeCount) {
+        if (obj < 0 || (u32) obj >= self.nodeCount || keyBuf.len < keyLen) {
             return -1;
         }
-        if (self.nodeType[obj] != (u8) JsonType.jsonObject) {
+        u8[] lType = self.nodeType;
+        i32[] lChild = self.nodeChild;
+        i32[] lNext = self.nodeNext;
+        u32[] lLen = self.nodeLength;
+        u32[] lOff = self.nodeOffset;
+        bool[] lInScr = self.nodeInScratch;
+        utf8[] lScr = self.scratch;
+        string lSrc = self.src;
+        bytes ob = (bytes) obj;
+        if (ob >= lType.len || ob >= lChild.len) {
             return -1;
         }
-        i32 m = self.nodeChild[obj];
+        if (lType[ob] != (u8) JsonType.jsonObject) {
+            return -1;
+        }
+        i32 m = lChild[ob];
         while (m >= 0) {
-            if ((bytes) self.nodeLength[m] == keyLen) {
-                u32 off = self.nodeOffset[m];
+            bytes mb = (bytes) m;
+            if (mb >= lLen.len || mb >= lOff.len || mb >= lInScr.len || mb >= lChild.len || mb >= lNext.len) {
+                break;
+            }
+            if ((bytes) lLen[mb] == keyLen) {
+                u32 off = lOff[mb];
                 bool eq = true;
-                if (self.nodeInScratch[m]) {
+                if (lInScr[mb]) {
                     for (bytes i = 0; i < keyLen; i++) {
-                        if (self.scratch[off + i] != keyBuf[i]) {
+                        bytes sIdx = (bytes) off + i;
+                        if (sIdx >= lScr.len || i >= keyBuf.len || lScr[sIdx] != keyBuf[i]) {
                             eq = false;
                             break;
                         }
                     }
                 } else {
                     for (bytes i = 0; i < keyLen; i++) {
-                        if (self.src[off + i] != keyBuf[i]) {
+                        bytes sIdx = (bytes) off + i;
+                        if (sIdx >= lSrc.len || i >= keyBuf.len || lSrc[sIdx] != keyBuf[i]) {
                             eq = false;
                             break;
                         }
                     }
                 }
                 if (eq) {
-                    return self.nodeChild[m];
+                    return lChild[mb];
                 }
             }
-            m = self.nodeNext[m];
+            m = lNext[mb];
         }
         return -1;
     }
@@ -1099,15 +1283,15 @@ class Json {
         utf8[] keyBuf = utf8[128];
         bool failed = false;
 
-        while (p < plen) {
+        while (p < plen && p < pathStr.len) {
             if (pathStr[p] == '.') {
                 p = p + 1;
                 continue;
             }
             if (pathStr[p] != '[') {
                 bytes klen = 0;
-                while (p < plen && pathStr[p] != '.' && pathStr[p] != '[') {
-                    if (klen + 1 < 128) {
+                while (p < plen && p < pathStr.len && pathStr[p] != '.' && pathStr[p] != '[') {
+                    if (klen + 1 < 128 && klen < keyBuf.len) {
                         keyBuf[klen] = pathStr[p];
                         klen = klen + 1;
                     } else {
@@ -1131,12 +1315,12 @@ class Json {
             p = p + 1;
             u32 idx = 0;
             bool anyDigit = false;
-            while (p < plen && pathStr[p] >= '0' && pathStr[p] <= '9') {
+            while (p < plen && p < pathStr.len && pathStr[p] >= '0' && pathStr[p] <= '9') {
                 anyDigit = true;
                 idx = idx * 10 + (u32) (pathStr[p] - '0');
                 p = p + 1;
             }
-            if (!anyDigit || p >= plen || pathStr[p] != ']') {
+            if (!anyDigit || p >= plen || p >= pathStr.len || pathStr[p] != ']') {
                 failed = true;
                 break;
             }
@@ -1186,7 +1370,7 @@ class Json {
      * @return bytes written excluding NUL, or -1 if out is too small
      */
     i64 writeString(utf8[] out, bytes cap, string s) {
-        if (s == null || cap < 2 || out.len < cap) {
+        if (s == null || cap < 2 || out.len < cap || out.len < 2) {
             return -1;
         }
         bytes used = 0;
@@ -1194,6 +1378,9 @@ class Json {
         used = used + 1;
         bytes slen = s.len;
         for (bytes i = 0; i < slen; i++) {
+            if (i >= s.len) {
+                return -1;
+            }
             utf8 c = s[i];
             string esc = "";
             bool hasEsc = true;
@@ -1220,22 +1407,29 @@ class Json {
                     return -1;
                 }
                 for (bytes j = 0; j < elen; j++) {
-                    out[used + j] = esc[j];
+                    bytes uIdx = used + j;
+                    if (uIdx >= out.len || j >= esc.len) {
+                        return -1;
+                    }
+                    out[uIdx] = esc[j];
                 }
                 used = used + elen;
             } else {
-                if (used + 1 >= cap) {
+                if (used + 1 >= cap || used >= out.len) {
                     return -1;
                 }
                 out[used] = c;
                 used = used + 1;
             }
         }
-        if (used + 1 >= cap) {
+        if (used + 1 >= cap || used + 1 >= out.len || used >= out.len) {
             return -1;
         }
         out[used] = (utf8) '"';
         used = used + 1;
+        if (used >= out.len) {
+            return -1;
+        }
         out[used] = (utf8) 0;
         return (i64) used;
     }
@@ -1254,10 +1448,13 @@ class Json {
     i64 writeBool(utf8[] out, bytes cap, bool v) {
         string lit = v ? "true" : "false";
         bytes n = lit.len;
-        if (cap <= n || out.len < cap) {
+        if (cap <= n || out.len < cap || n >= out.len) {
             return -1;
         }
         for (bytes i = 0; i < n; i++) {
+            if (i >= out.len || i >= lit.len) {
+                return -1;
+            }
             out[i] = lit[i];
         }
         out[n] = (utf8) 0;
@@ -1280,11 +1477,15 @@ class Json {
         self.wUsed = 0;
         self.wDepth = 0;
         self.wOk = (self.wCap > 0);
+        bool[] lNeed = self.wNeedComma;
         for (i32 i = 0; i < Json.MAX_DEPTH; i++) {
-            self.wNeedComma[i] = false;
+            if ((bytes) i >= lNeed.len) {
+                break;
+            }
+            lNeed[i] = false;
         }
-        if (self.wOk) {
-            self.wOut[0] = (utf8) 0;
+        if (self.wOk && out.len >= 1) {
+            out[0] = (utf8) 0;
         }
         return self.wOk;
     }
@@ -1352,9 +1553,15 @@ class Json {
         if (!Json.writerReserve(self, 1)) {
             return false;
         }
-        self.wOut[self.wUsed] = c;
-        self.wUsed = self.wUsed + 1;
-        self.wOut[self.wUsed] = (utf8) 0;
+        utf8[] lOut = self.wOut;
+        bytes cur = self.wUsed;
+        bytes next = cur + 1;
+        if (cur >= lOut.len || next >= lOut.len) {
+            return Json.writerFail(self);
+        }
+        lOut[cur] = c;
+        self.wUsed = next;
+        lOut[next] = (utf8) 0;
         return true;
     }
 
@@ -1373,11 +1580,22 @@ class Json {
         if (!Json.writerReserve(self, n)) {
             return false;
         }
+        utf8[] lOut = self.wOut;
+        if (self.wUsed + n >= lOut.len) {
+            return Json.writerFail(self);
+        }
         for (bytes i = 0; i < n; i++) {
-            self.wOut[self.wUsed + i] = s[i];
+            bytes dstIdx = self.wUsed + i;
+            if (dstIdx >= lOut.len || i >= s.len) {
+                return Json.writerFail(self);
+            }
+            lOut[dstIdx] = s[i];
         }
         self.wUsed = self.wUsed + n;
-        self.wOut[self.wUsed] = (utf8) 0;
+        if (self.wUsed >= lOut.len) {
+            return Json.writerFail(self);
+        }
+        lOut[self.wUsed] = (utf8) 0;
         return true;
     }
 
@@ -1391,6 +1609,9 @@ class Json {
     private bool writerStringBody(self, string s) {
         bytes slen = s.len;
         for (bytes i = 0; i < slen; i++) {
+            if (i >= s.len) {
+                return false;
+            }
             utf8 c = s[i];
             string esc = "";
             bool hasEsc = true;
@@ -1441,11 +1662,19 @@ class Json {
             return Json.writerFail(self);
         }
         i32 parent = self.wDepth - 1;
-        if (self.wNeedComma[parent]) {
+        bytes pb = (bytes) parent;
+        bool[] lNeed = self.wNeedComma;
+        if (pb >= lNeed.len) {
+            return Json.writerFail(self);
+        }
+        if (lNeed[pb]) {
             if (!Json.writerPut(self, (utf8) ',')) {
                 return false;
             }
-            self.wNeedComma[parent] = false;
+            lNeed = self.wNeedComma;
+            if (pb < lNeed.len) {
+                lNeed[pb] = false;
+            }
         }
         return true;
     }
@@ -1457,11 +1686,14 @@ class Json {
      * @return current writerOk state
      */
     private bool writerValueClose(self) {
-        if (self.wDepth == 0) {
+        if (self.wDepth <= 0) {
             return self.wOk;
         }
         i32 parent = self.wDepth - 1;
-        self.wNeedComma[parent] = true;
+        bool[] lNeed = self.wNeedComma;
+        if ((bytes) parent < lNeed.len) {
+            lNeed[parent] = true;
+        }
         return self.wOk;
     }
 
@@ -1481,10 +1713,11 @@ class Json {
         if (!Json.writerPut(self, (utf8) '{')) {
             return false;
         }
-        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH) {
+        bool[] lNeed = self.wNeedComma;
+        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH || (bytes) self.wDepth >= lNeed.len) {
             return Json.writerFail(self);
         }
-        self.wNeedComma[self.wDepth] = false;
+        lNeed[self.wDepth] = false;
         self.wDepth = self.wDepth + 1;
         return true;
     }
@@ -1528,10 +1761,11 @@ class Json {
         if (!Json.writerPut(self, (utf8) '[')) {
             return false;
         }
-        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH) {
+        bool[] lNeed = self.wNeedComma;
+        if (self.wDepth < 0 || self.wDepth >= Json.MAX_DEPTH || (bytes) self.wDepth >= lNeed.len) {
             return Json.writerFail(self);
         }
-        self.wNeedComma[self.wDepth] = false;
+        lNeed[self.wDepth] = false;
         self.wDepth = self.wDepth + 1;
         return true;
     }
@@ -1577,7 +1811,11 @@ class Json {
             return Json.writerFail(self);
         }
         i32 idx = self.wDepth - 1;
-        if (self.wNeedComma[idx]) {
+        bool[] lNeed = self.wNeedComma;
+        if ((bytes) idx >= lNeed.len) {
+            return Json.writerFail(self);
+        }
+        if (lNeed[idx]) {
             if (!Json.writerPut(self, (utf8) ',')) {
                 return false;
             }
@@ -1591,7 +1829,10 @@ class Json {
         if (!Json.writerAppend(self, "\":", 2)) {
             return false;
         }
-        self.wNeedComma[idx] = false;
+        lNeed = self.wNeedComma;
+        if ((bytes) idx < lNeed.len) {
+            lNeed[idx] = false;
+        }
         return true;
     }
 
@@ -1642,11 +1883,25 @@ class Json {
         if (n > 0 && (bytes) n < 32) {
             okApp = Json.writerReserve(self, (bytes) n);
             if (okApp) {
-                for (bytes i = 0; i < (bytes) n; i++) {
-                    self.wOut[self.wUsed + i] = tmp[i];
+                utf8[] lOut = self.wOut;
+                if (self.wUsed + (bytes) n >= lOut.len) {
+                    okApp = Json.writerFail(self);
+                } else {
+                    for (bytes i = 0; i < (bytes) n; i++) {
+                        bytes dstIdx = self.wUsed + i;
+                        if (dstIdx >= lOut.len || i >= tmp.len) {
+                            okApp = Json.writerFail(self);
+                            break;
+                        }
+                        lOut[dstIdx] = tmp[i];
+                    }
+                    if (okApp) {
+                        self.wUsed = self.wUsed + (bytes) n;
+                        if (self.wUsed < lOut.len) {
+                            lOut[self.wUsed] = (utf8) 0;
+                        }
+                    }
                 }
-                self.wUsed = self.wUsed + (bytes) n;
-                self.wOut[self.wUsed] = (utf8) 0;
             }
         } else {
             Json.writerFail(self);

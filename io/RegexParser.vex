@@ -123,11 +123,12 @@ class RegexParser {
      */
     fn close(self) {
         NodeList.close(self.nodes);
-        if (self.classes.len > 0) {
-            for (u32 i = 0; i < self.classCount; i++) {
-                CharClass.close(self.classes[(bytes) i]);
+        CharClass[] clsList = self.classes;
+        if (clsList.len > 0) {
+            for (u32 i = 0; i < self.classCount && (bytes) i < clsList.len; i++) {
+                CharClass.close(clsList[(bytes) i]);
             }
-            deconstruct(self.classes);
+            deconstruct(clsList);
             self.classes = CharClass[0];
         }
         self.classCount = (u32) 0;
@@ -200,24 +201,32 @@ class RegexParser {
             RegexParser.parserFail(self, "too many character classes");
             return RegexParser.INVALID_CLASS;
         }
-        if (self.classCount == self.classCapacity) {
+        CharClass[] clsList = self.classes;
+        if (self.classCount == self.classCapacity || (bytes) self.classCount >= clsList.len) {
             u32 next = (self.classCapacity > (u32) 0) ? (self.classCapacity * (u32) 2) : (u32) 8;
             if (next > RegexParser.MAX_CLASSES) {
                 next = RegexParser.MAX_CLASSES;
             }
-            CharClass[] grown = CharClass[(bytes) next];
-            for (u32 i = 0; i < self.classCount; i++) {
-                grown[(bytes) i] = self.classes[(bytes) i];
+            if (next <= self.classCount) {
+                next = self.classCount + (u32) 1;
             }
-            if (self.classes.len > 0) {
-                deconstruct(self.classes);
+            CharClass[] grown = CharClass[(bytes) next];
+            for (u32 i = 0; i < self.classCount && (bytes) i < clsList.len && (bytes) i < grown.len; i++) {
+                grown[(bytes) i] = clsList[(bytes) i];
+            }
+            if (clsList.len > 0) {
+                deconstruct(clsList);
             }
             self.classes = grown;
+            clsList = grown;
             self.classCapacity = next;
         }
         u32 index = self.classCount;
+        if ((bytes) index >= clsList.len) {
+            return RegexParser.INVALID_CLASS;
+        }
         self.classCount = self.classCount + (u32) 1;
-        self.classes[(bytes) index] = CharClass();
+        clsList[(bytes) index] = CharClass();
         return index;
     }
 
@@ -228,12 +237,14 @@ class RegexParser {
      * @return true if a valid escape byte was decoded
      */
     private bool parseEscapeByte(self) {
-        if (self.pos >= self.length) {
+        string pat = self.pattern;
+        bytes p = self.pos;
+        if (p >= self.length || p >= pat.len) {
             RegexParser.parserFail(self, "trailing backslash");
             return false;
         }
-        utf8 c = self.pattern[self.pos];
-        self.pos = self.pos + 1;
+        utf8 c = pat[p];
+        self.pos = p + 1;
         if (c == (utf8) 'n') {
             self.lastEscape = (u8) '\n';
             return true;
@@ -259,12 +270,13 @@ class RegexParser {
             return true;
         }
         if (c == (utf8) 'x') {
-            if (self.pos + 1 >= self.length) {
+            bytes xp = self.pos;
+            if (xp + 1 >= self.length || xp + 1 >= pat.len) {
                 RegexParser.parserFail(self, "malformed \\x escape");
                 return false;
             }
-            utf8 h = self.pattern[self.pos];
-            utf8 l = self.pattern[self.pos + 1];
+            utf8 h = pat[xp];
+            utf8 l = pat[xp + 1];
             u32 hi = (u32) 0;
             u32 lo = (u32) 0;
             if (h >= (utf8) '0' && h <= (utf8) '9') {
@@ -287,7 +299,7 @@ class RegexParser {
                 RegexParser.parserFail(self, "malformed \\x escape");
                 return false;
             }
-            self.pos = self.pos + 2;
+            self.pos = xp + 2;
             self.lastEscape = (u8) ((hi << 4) | lo);
             return true;
         }
@@ -308,14 +320,17 @@ class RegexParser {
      * @return root node index of the group, or NodeList.NODE_NONE on error
      */
     private u32 parseGroup(self) {
-        self.pos = self.pos + 1;
+        string pat = self.pattern;
+        bytes p = self.pos + 1;
+        self.pos = p;
         bool capturing = true;
-        if (self.pos + 1 < self.length
-            && self.pattern[self.pos] == (utf8) '?'
-            && self.pattern[self.pos + 1] == (utf8) ':') {
+        if (p + 1 < self.length
+            && p + 1 < pat.len
+            && pat[p] == (utf8) '?'
+            && pat[p + 1] == (utf8) ':') {
             capturing = false;
-            self.pos = self.pos + 2;
-        } else if (self.pos < self.length && self.pattern[self.pos] == (utf8) '?') {
+            self.pos = p + 2;
+        } else if (p < self.length && p < pat.len && pat[p] == (utf8) '?') {
             RegexParser.parserFail(self, "unsupported group construct (only (?:...) is supported)");
             return NodeList.NODE_NONE;
         }
@@ -334,11 +349,12 @@ class RegexParser {
         if (body == NodeList.NODE_NONE) {
             return NodeList.NODE_NONE;
         }
-        if (self.pos >= self.length || self.pattern[self.pos] != (utf8) ')') {
+        bytes cp = self.pos;
+        if (cp >= self.length || cp >= pat.len || pat[cp] != (utf8) ')') {
             RegexParser.parserFail(self, "missing closing ')'");
             return NodeList.NODE_NONE;
         }
-        self.pos = self.pos + 1;
+        self.pos = cp + 1;
         if (!capturing) {
             return body;
         }
@@ -358,24 +374,31 @@ class RegexParser {
      * @return class bitmap index, or RegexParser.INVALID_CLASS on error
      */
     private u32 parseClass(self) {
-        self.pos = self.pos + 1;
+        string pat = self.pattern;
+        bytes p = self.pos + 1;
+        self.pos = p;
         bool negate = false;
-        if (self.pos < self.length && self.pattern[self.pos] == (utf8) '^') {
+        if (p < self.length && p < pat.len && pat[p] == (utf8) '^') {
             negate = true;
-            self.pos = self.pos + 1;
+            self.pos = p + 1;
         }
         u32 index = RegexParser.parserAddClass(self);
         if (index == RegexParser.INVALID_CLASS) {
             return RegexParser.INVALID_CLASS;
         }
-        CharClass cls = self.classes[(bytes) index];
+        CharClass[] clsList = self.classes;
+        if ((bytes) index >= clsList.len) {
+            return RegexParser.INVALID_CLASS;
+        }
+        CharClass cls = clsList[(bytes) index];
         bool insensitive = self.ignoreCase;
         bool first = true;
         bool closed = false;
-        while (self.pos < self.length) {
-            utf8 c = self.pattern[self.pos];
+        while (self.pos < self.length && self.pos < pat.len) {
+            bytes cur = self.pos;
+            utf8 c = pat[cur];
             if (c == (utf8) ']' && !first) {
-                self.pos = self.pos + 1;
+                self.pos = cur + 1;
                 closed = true;
                 break;
             }
@@ -383,10 +406,11 @@ class RegexParser {
             u8 lo = (u8) 0;
             bool predefined = false;
             if (c == (utf8) '\\') {
-                self.pos = self.pos + 1;
-                if (self.pos < self.length && CharClass.isPredefined(self.pattern[self.pos])) {
-                    CharClass.addPredefined(cls, self.pattern[self.pos]);
-                    self.pos = self.pos + 1;
+                bytes np = cur + 1;
+                self.pos = np;
+                if (np < self.length && np < pat.len && CharClass.isPredefined(pat[np])) {
+                    CharClass.addPredefined(cls, pat[np]);
+                    self.pos = np + 1;
                     predefined = true;
                 } else {
                     if (!RegexParser.parseEscapeByte(self)) {
@@ -396,20 +420,27 @@ class RegexParser {
                 }
             } else {
                 lo = (u8) c;
-                self.pos = self.pos + 1;
+                self.pos = cur + 1;
             }
             if (predefined) {
                 continue;
             }
-            if (self.pos + 1 < self.length
-                && self.pattern[self.pos] == (utf8) '-'
-                && self.pattern[self.pos + 1] != (utf8) ']') {
-                self.pos = self.pos + 1;
+            bytes rp = self.pos;
+            if (rp + 1 < self.length
+                && rp + 1 < pat.len
+                && pat[rp] == (utf8) '-'
+                && pat[rp + 1] != (utf8) ']') {
+                bytes hp = rp + 1;
+                self.pos = hp;
                 u8 hi = (u8) 0;
-                utf8 hc = self.pattern[self.pos];
+                if (hp >= pat.len) {
+                    return RegexParser.INVALID_CLASS;
+                }
+                utf8 hc = pat[hp];
                 if (hc == (utf8) '\\') {
-                    self.pos = self.pos + 1;
-                    if (self.pos < self.length && CharClass.isPredefined(self.pattern[self.pos])) {
+                    bytes hnp = hp + 1;
+                    self.pos = hnp;
+                    if (hnp < self.length && hnp < pat.len && CharClass.isPredefined(pat[hnp])) {
                         RegexParser.parserFail(self, "character class in a range endpoint");
                         return RegexParser.INVALID_CLASS;
                     }
@@ -419,7 +450,7 @@ class RegexParser {
                     hi = self.lastEscape;
                 } else {
                     hi = (u8) hc;
-                    self.pos = self.pos + 1;
+                    self.pos = hp + 1;
                 }
                 if (hi < lo) {
                     RegexParser.parserFail(self, "invalid character range (end before start)");
@@ -447,7 +478,12 @@ class RegexParser {
      * @return atom node index, or NodeList.NODE_NONE on error
      */
     private u32 parseAtom(self) {
-        utf8 c = self.pattern[self.pos];
+        string pat = self.pattern;
+        bytes cur = self.pos;
+        if (cur >= self.length || cur >= pat.len) {
+            return NodeList.NODE_NONE;
+        }
+        utf8 c = pat[cur];
         if (c == (utf8) '(') {
             return RegexParser.parseGroup(self);
         }
@@ -464,26 +500,31 @@ class RegexParser {
             return node;
         }
         if (c == (utf8) '.') {
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             return RegexParser.parserNode(self, NodeList.KIND_ANY);
         }
         if (c == (utf8) '^') {
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             return RegexParser.parserNode(self, NodeList.KIND_BOL);
         }
         if (c == (utf8) '$') {
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             return RegexParser.parserNode(self, NodeList.KIND_EOL);
         }
         if (c == (utf8) '\\') {
-            self.pos = self.pos + 1;
-            if (self.pos < self.length && CharClass.isPredefined(self.pattern[self.pos])) {
+            bytes np = cur + 1;
+            self.pos = np;
+            if (np < self.length && np < pat.len && CharClass.isPredefined(pat[np])) {
                 u32 index = RegexParser.parserAddClass(self);
                 if (index == RegexParser.INVALID_CLASS) {
                     return NodeList.NODE_NONE;
                 }
-                CharClass.addPredefined(self.classes[(bytes) index], self.pattern[self.pos]);
-                self.pos = self.pos + 1;
+                CharClass[] clsList = self.classes;
+                if ((bytes) index >= clsList.len) {
+                    return NodeList.NODE_NONE;
+                }
+                CharClass.addPredefined(clsList[(bytes) index], pat[np]);
+                self.pos = np + 1;
                 u32 node = RegexParser.parserNode(self, NodeList.KIND_CLASS);
                 if (node == NodeList.NODE_NONE) {
                     return NodeList.NODE_NONE;
@@ -506,7 +547,7 @@ class RegexParser {
             RegexParser.parserFail(self, "nothing to repeat");
             return NodeList.NODE_NONE;
         }
-        self.pos = self.pos + 1;
+        self.pos = cur + 1;
         u32 node = RegexParser.parserNode(self, NodeList.KIND_CHAR);
         if (node == NodeList.NODE_NONE) {
             return NodeList.NODE_NONE;
@@ -524,13 +565,14 @@ class RegexParser {
      * @return 1 if quantifier consumed, 0 if literal '{', -1 if malformed
      */
     private i32 parseBraces(self) {
+        string pat = self.pattern;
         bytes i = self.pos + 1;
-        if (i >= self.length || !RegexParser.isAsciiDigit(self.pattern[i])) {
+        if (i >= self.length || i >= pat.len || !RegexParser.isAsciiDigit(pat[i])) {
             return 0;
         }
         u32 lo = (u32) 0;
-        while (i < self.length && RegexParser.isAsciiDigit(self.pattern[i])) {
-            lo = lo * (u32) 10 + (u32) (self.pattern[i] - (utf8) '0');
+        while (i < self.length && i < pat.len && RegexParser.isAsciiDigit(pat[i])) {
+            lo = lo * (u32) 10 + (u32) (pat[i] - (utf8) '0');
             if (lo > RegexParser.MAX_REPEAT) {
                 RegexParser.parserFail(self, "repetition count too large");
                 return -1;
@@ -539,12 +581,12 @@ class RegexParser {
         }
         bool hasMax = true;
         u32 hi = lo;
-        if (i < self.length && self.pattern[i] == (utf8) ',') {
+        if (i < self.length && i < pat.len && pat[i] == (utf8) ',') {
             i = i + 1;
-            if (i < self.length && RegexParser.isAsciiDigit(self.pattern[i])) {
+            if (i < self.length && i < pat.len && RegexParser.isAsciiDigit(pat[i])) {
                 hi = (u32) 0;
-                while (i < self.length && RegexParser.isAsciiDigit(self.pattern[i])) {
-                    hi = hi * (u32) 10 + (u32) (self.pattern[i] - (utf8) '0');
+                while (i < self.length && i < pat.len && RegexParser.isAsciiDigit(pat[i])) {
+                    hi = hi * (u32) 10 + (u32) (pat[i] - (utf8) '0');
                     if (hi > RegexParser.MAX_REPEAT) {
                         RegexParser.parserFail(self, "repetition count too large");
                         return -1;
@@ -555,7 +597,7 @@ class RegexParser {
                 hasMax = false;
             }
         }
-        if (i >= self.length || self.pattern[i] != (utf8) '}') {
+        if (i >= self.length || i >= pat.len || pat[i] != (utf8) '}') {
             RegexParser.parserFail(self, "malformed repetition");
             return -1;
         }
@@ -581,23 +623,25 @@ class RegexParser {
         if (atom == NodeList.NODE_NONE) {
             return NodeList.NODE_NONE;
         }
-        if (self.pos >= self.length) {
+        string pat = self.pattern;
+        bytes cur = self.pos;
+        if (cur >= self.length || cur >= pat.len) {
             return atom;
         }
-        utf8 c = self.pattern[self.pos];
+        utf8 c = pat[cur];
         u8 wrapKind = (u8) 0;
         bool hasQuant = false;
         if (c == (utf8) '*') {
             wrapKind = NodeList.KIND_STAR;
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             hasQuant = true;
         } else if (c == (utf8) '+') {
             wrapKind = NodeList.KIND_PLUS;
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             hasQuant = true;
         } else if (c == (utf8) '?') {
             wrapKind = NodeList.KIND_QUEST;
-            self.pos = self.pos + 1;
+            self.pos = cur + 1;
             hasQuant = true;
         } else if (c == (utf8) '{') {
             i32 braces = RegexParser.parseBraces(self);
@@ -621,11 +665,12 @@ class RegexParser {
             NodeList.setRepMin(self.nodes, wrap, self.lastRepMin);
             NodeList.setRepMax(self.nodes, wrap, self.lastRepHasMax ? self.lastRepMax : NodeList.REP_INF);
         }
-        if (self.pos < self.length) {
-            utf8 next = self.pattern[self.pos];
+        bytes np = self.pos;
+        if (np < self.length && np < pat.len) {
+            utf8 next = pat[np];
             if (next == (utf8) '*' || next == (utf8) '+' || next == (utf8) '?'
-                || (next == (utf8) '{' && self.pos + 1 < self.length
-                    && RegexParser.isAsciiDigit(self.pattern[self.pos + 1]))) {
+                || (next == (utf8) '{' && np + 1 < self.length && np + 1 < pat.len
+                    && RegexParser.isAsciiDigit(pat[np + 1]))) {
                 RegexParser.parserFail(self, "stacked, lazy or possessive quantifier unsupported");
                 return NodeList.NODE_NONE;
             }
@@ -640,9 +685,10 @@ class RegexParser {
      * @return root node index, or NodeList.NODE_NONE on error
      */
     private u32 parseConcat(self) {
+        string pat = self.pattern;
         u32 head = NodeList.NODE_NONE;
-        while (self.pos < self.length) {
-            utf8 c = self.pattern[self.pos];
+        while (self.pos < self.length && self.pos < pat.len) {
+            utf8 c = pat[self.pos];
             if (c == (utf8) '|' || c == (utf8) ')') {
                 break;
             }
@@ -675,11 +721,12 @@ class RegexParser {
      * @return root node index, or NodeList.NODE_NONE on error
      */
     private u32 parseAlternation(self) {
+        string pat = self.pattern;
         u32 left = RegexParser.parseConcat(self);
         if (left == NodeList.NODE_NONE) {
             return NodeList.NODE_NONE;
         }
-        while (self.pos < self.length && self.pattern[self.pos] == (utf8) '|') {
+        while (self.pos < self.length && self.pos < pat.len && pat[self.pos] == (utf8) '|') {
             self.pos = self.pos + 1;
             u32 right = RegexParser.parseConcat(self);
             if (right == NodeList.NODE_NONE) {

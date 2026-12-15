@@ -81,9 +81,13 @@ class CharClass {
      * @param b    byte value to set
      */
     private fn setBit(self, u8 b) {
+        u8[] bmap = self.bits;
         bytes idx = (bytes) (b >> 3);
+        if (idx >= bmap.len) {
+            return;
+        }
         u8 mask = (u8) ((u32) 1 << (u32) (b & (u8) 7));
-        self.bits[idx] = self.bits[idx] | mask;
+        bmap[idx] = bmap[idx] | mask;
     }
 
     /**
@@ -113,8 +117,13 @@ class CharClass {
      * @param self CharClass instance
      */
     fn clear(self) {
-        for (u32 i = 0; i < CharClass.CLASS_BYTES; i++) {
-            self.bits[(bytes) i] = (u8) 0;
+        u8[] bmap = self.bits;
+        bytes n = (bytes) CharClass.CLASS_BYTES;
+        if (n > bmap.len) {
+            n = bmap.len;
+        }
+        for (bytes i = 0; i < n; i++) {
+            bmap[i] = (u8) 0;
         }
     }
 
@@ -231,8 +240,13 @@ class CharClass {
      * @param self CharClass instance
      */
     fn negate(self) {
-        for (u32 i = 0; i < CharClass.CLASS_BYTES; i++) {
-            self.bits[(bytes) i] = (u8) ((u32) self.bits[(bytes) i] ^ (u32) 0xFF);
+        u8[] bmap = self.bits;
+        bytes n = (bytes) CharClass.CLASS_BYTES;
+        if (n > bmap.len) {
+            n = bmap.len;
+        }
+        for (bytes i = 0; i < n; i++) {
+            bmap[i] = (u8) ((u32) bmap[i] ^ (u32) 0xFF);
         }
     }
 
@@ -246,8 +260,12 @@ class CharClass {
      * @return true if b is in the class
      */
     bool test(self, u8 b) {
+        u8[] bmap = self.bits;
         bytes idx = (bytes) (b >> 3);
+        if (idx >= bmap.len) {
+            return false;
+        }
         u8 mask = (u8) ((u32) 1 << (u32) (b & (u8) 7));
-        return (self.bits[idx] & mask) != (u8) 0;
+        return (bmap[idx] & mask) != (u8) 0;
     }
 }

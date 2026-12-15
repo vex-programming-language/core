@@ -20,6 +20,7 @@
 
 #import core.io.Directory
 #import core.io.File
+#import core.io.IoError
 #import core.lang.String
 #import core.lang.System
 
@@ -189,16 +190,19 @@ class Manifest {
         string p3 = String.concatenate(p2, orgName);
         string body = String.concatenate(p3, "\",\n  \"libraries\": {}\n}\n");
 
-        File f = File.create(catalogPath);
-        if (!File.isOpen(f)) {
-            deconstruct(f);
-            return false;
+        coexist<File, IoError> opened = File.create(catalogPath);
+        switch (opened) {
+            case File f: {
+                i64 wrote = File.writeString(f, body);
+                File.sync(f);
+                File.close(f);
+                deconstruct(f);
+                return wrote == (i64) body.len;
+            }
+            case IoError err: {
+                return false;
+            }
         }
-        i64 wrote = File.writeString(f, body);
-        File.sync(f);
-        File.close(f);
-        deconstruct(f);
-        return wrote == (i64) body.len;
     }
 
     /**
@@ -631,16 +635,19 @@ class Manifest {
         u64 nextGen = self.generation(lib) + 1;
         string stamp = String.concatenate(String.parse(nextGen), "\n");
 
-        File gf = File.create(self.generationPath(lib));
-        if (!File.isOpen(gf)) {
-            deconstruct(gf);
-            return false;
+        coexist<File, IoError> opened = File.create(self.generationPath(lib));
+        switch (opened) {
+            case File gf: {
+                i64 wrote = File.writeString(gf, stamp);
+                File.sync(gf);
+                File.close(gf);
+                deconstruct(gf);
+                return wrote == (i64) stamp.len;
+            }
+            case IoError err: {
+                return false;
+            }
         }
-        i64 wrote = File.writeString(gf, stamp);
-        File.sync(gf);
-        File.close(gf);
-        deconstruct(gf);
-        return wrote == (i64) stamp.len;
     }
 
     /**
@@ -670,16 +677,19 @@ class Manifest {
         u64 nextGen = self.generation(lib) + 1;
         string stamp = String.concatenate(String.parse(nextGen), "\n");
 
-        File gf = File.create(self.generationPath(lib));
-        if (!File.isOpen(gf)) {
-            deconstruct(gf);
-            return false;
+        coexist<File, IoError> opened = File.create(self.generationPath(lib));
+        switch (opened) {
+            case File gf: {
+                i64 wrote = File.writeString(gf, stamp);
+                File.sync(gf);
+                File.close(gf);
+                deconstruct(gf);
+                return wrote == (i64) stamp.len;
+            }
+            case IoError err: {
+                return false;
+            }
         }
-        i64 wrote = File.writeString(gf, stamp);
-        File.sync(gf);
-        File.close(gf);
-        deconstruct(gf);
-        return wrote == (i64) stamp.len;
     }
 
     /**

@@ -131,14 +131,17 @@ class FrameInbox {
      * @return true if accepted, false if empty, closed, or overflowing
      */
     bool feed(self, u8[] bytesIn, u32 len) {
-        if (self.rxBuf.len == 0 || len == 0 || bytesIn.len < (bytes) len) {
+        u8[] rx = self.rxBuf;
+        bytes base = (bytes) self.rxLen;
+        bytes n = (bytes) len;
+        if (rx.len < 1 || n < 1 || bytesIn.len < n) {
             return false;
         }
-        if (len > FrameInbox.RX_CAP - self.rxLen) {
+        if (base + n > rx.len || base + n > (bytes) FrameInbox.RX_CAP) {
             return false;
         }
-        for (u32 i = 0; i < len; i++) {
-            self.rxBuf[self.rxLen + i] = bytesIn[i];
+        for (bytes i = 0; i < n; i++) {
+            rx[base + i] = bytesIn[i];
         }
         self.rxLen = self.rxLen + len;
         return true;
@@ -159,10 +162,10 @@ class FrameInbox {
      * @return true if bytes were copied into dest, false on timeout, cancel, or overflow
      */
     bool poll(self, u64 timeoutNs, u8[] dest, u32 destCap, u32[] outLen) {
-        if (outLen.len > 0) {
+        if (outLen.len >= 1) {
             outLen[0] = 0;
         }
-        if (self.rxBuf.len == 0 || destCap == 0 || dest.len < (bytes) destCap || outLen.len == 0) {
+        if (self.rxBuf.len < 1 || destCap == 0 || dest.len < (bytes) destCap || outLen.len < 1) {
             return false;
         }
         u64 budget = (timeoutNs > FrameInbox.POLL_MAX_NS) ? FrameInbox.POLL_MAX_NS : timeoutNs;
@@ -185,15 +188,16 @@ class FrameInbox {
             }
             net_posix_sleep_us(1000);
         }
-        u32 n = self.rxLen;
-        if (n > destCap) {
+        u8[] rx = self.rxBuf;
+        bytes n = (bytes) self.rxLen;
+        if (n > (bytes) destCap || n > dest.len || n > rx.len) {
             return false;
         }
-        for (u32 i = 0; i < n; i++) {
-            dest[i] = self.rxBuf[i];
+        for (bytes i = 0; i < n; i++) {
+            dest[i] = rx[i];
         }
         self.rxLen = 0;
-        outLen[0] = n;
+        outLen[0] = (u32) n;
         return true;
     }
 

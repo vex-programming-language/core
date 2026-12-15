@@ -20,6 +20,7 @@
 
 #import core.io.Directory
 #import core.io.File
+#import core.io.IoError
 #import core.re.StringBuilder
 #import core.lang.System
 
@@ -334,29 +335,33 @@ class VexHome {
             return true;
         }
 
-        File f = File.create(indexPath);
-        if (!File.isOpen(f)) {
-            return false;
+        coexist<File, IoError> opened = File.create(indexPath);
+        switch (opened) {
+            case File f: {
+                string sub = (subsystem != null) ? subsystem : "";
+                string dateStr = VexHome.currentDate();
+                StringBuilder sb = StringBuilder(160);
+                StringBuilder.append(sb, "# vexgraph cache index, created by VexHome.cacheEnsure\n");
+                StringBuilder.append(sb, "[cache]\n");
+                StringBuilder.append(sb, "subsystem = ");
+                StringBuilder.append(sb, sub);
+                StringBuilder.appendChar(sb, (utf8) '\n');
+                StringBuilder.append(sb, "created = ");
+                StringBuilder.append(sb, dateStr);
+                StringBuilder.appendChar(sb, (utf8) '\n');
+                StringBuilder.append(sb, "version = 1\n");
+
+                string content = StringBuilder.toString(sb);
+                i64 written = File.writeString(f, content);
+                bool ok = (written == (i64) content.len);
+                File.close(f);
+                deconstruct(f);
+                return ok;
+            }
+            case IoError err: {
+                return false;
+            }
         }
-
-        string sub = (subsystem != null) ? subsystem : "";
-        string dateStr = VexHome.currentDate();
-        StringBuilder sb = StringBuilder(160);
-        StringBuilder.append(sb, "# vexgraph cache index, created by VexHome.cacheEnsure\n");
-        StringBuilder.append(sb, "[cache]\n");
-        StringBuilder.append(sb, "subsystem = ");
-        StringBuilder.append(sb, sub);
-        StringBuilder.appendChar(sb, (utf8) '\n');
-        StringBuilder.append(sb, "created = ");
-        StringBuilder.append(sb, dateStr);
-        StringBuilder.appendChar(sb, (utf8) '\n');
-        StringBuilder.append(sb, "version = 1\n");
-
-        string content = StringBuilder.toString(sb);
-        i64 written = File.writeString(f, content);
-        bool ok = (written == (i64) content.len);
-        deconstruct(f);
-        return ok;
     }
 
     /**

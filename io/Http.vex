@@ -131,15 +131,24 @@ class Http {
         self.timeoutMs = Http.RECV_TIMEOUT_DEFAULT_MS;
         self.ok = false;
         self.status = -1;
-        self.contentType = utf8[128];
-        self.contentType[0] = (utf8) 0;
+        utf8[] ct = utf8[128];
+        if (ct.len >= 1) {
+            ct[0] = (utf8) 0;
+        }
+        self.contentType = ct;
         self.respBodyLen = 0;
         self.listenFd = -1;
         self.boundPort = 0;
-        self.exMethod = utf8[16];
-        self.exMethod[0] = (utf8) 0;
-        self.exPath = utf8[1024];
-        self.exPath[0] = (utf8) 0;
+        utf8[] exM = utf8[16];
+        if (exM.len >= 1) {
+            exM[0] = (utf8) 0;
+        }
+        self.exMethod = exM;
+        utf8[] exP = utf8[1024];
+        if (exP.len >= 1) {
+            exP[0] = (utf8) 0;
+        }
+        self.exPath = exP;
         self.exBody = u8[Http.SERVER_BODY_CAP];
         self.exBodyLen = 0;
     }
@@ -267,11 +276,13 @@ class Http {
      * @return true if added, false if full or null
      */
     bool addHeader(self, string name, string value) {
-        if (name == null || value == null || self.headerCount >= Http.MAX_HEADERS) {
+        string[] hNames = self.headerNames;
+        string[] hVals = self.headerValues;
+        if (name == null || value == null || self.headerCount >= Http.MAX_HEADERS || (bytes) self.headerCount >= hNames.len || (bytes) self.headerCount >= hVals.len) {
             return false;
         }
-        self.headerNames[self.headerCount] = name;
-        self.headerValues[self.headerCount] = value;
+        hNames[self.headerCount] = name;
+        hVals[self.headerCount] = value;
         self.headerCount = self.headerCount + 1;
         return true;
     }
@@ -335,12 +346,17 @@ class Http {
         if (off < 0 || s == null) {
             return -1;
         }
+        bytes uoff = (bytes) off;
         bytes n = s.len;
-        if ((bytes) off + n > cap) {
+        if (cap > buf.len || uoff + n > cap) {
             return -1;
         }
         for (bytes i = 0; i < n; i++) {
-            buf[(bytes) off + i] = (u8) s[i];
+            bytes idx = uoff + i;
+            if (idx >= buf.len) {
+                return -1;
+            }
+            buf[idx] = (u8) s[i];
         }
         return off + (i64) n;
     }
@@ -355,28 +371,37 @@ class Http {
      * @return updated offset, or -1 on overflow
      */
     private i64 putUint(u8[] buf, bytes cap, i64 off, bytes val) {
-        if (off < 0) {
+        if (off < 0 || cap > buf.len) {
             return -1;
         }
+        bytes uoff = (bytes) off;
         if (val == 0) {
-            if ((bytes) off + 1 > cap) {
+            if (uoff + 1 > cap || uoff >= buf.len) {
                 return -1;
             }
-            buf[(bytes) off] = (u8) '0';
+            buf[uoff] = (u8) '0';
             return off + 1;
         }
         u8[] digits = u8[24];
         bytes dlen = 0;
         bytes v = val;
         while (v > 0) {
+            if (dlen >= digits.len) {
+                break;
+            }
             digits[dlen] = (u8) ('0' + (v % 10));
             dlen = dlen + 1;
             v = v / 10;
         }
         i64 res = -1;
-        if ((bytes) off + dlen <= cap) {
+        if (uoff + dlen <= cap) {
             for (bytes i = 0; i < dlen; i++) {
-                buf[(bytes) off + i] = digits[dlen - 1 - i];
+                bytes oidx = uoff + i;
+                bytes didx = dlen - 1 - i;
+                if (oidx >= buf.len || didx >= digits.len) {
+                    break;
+                }
+                buf[oidx] = digits[didx];
             }
             res = off + (i64) dlen;
         }
@@ -434,20 +459,29 @@ class Http {
      * @return true if a complete line was read
      */
     private bool readLine(bool useTls, i32 fd, Tls tls, u8[] out, bytes cap, bytes[] lenOut) {
+        if (cap > out.len || lenOut.len < 1) {
+            return false;
+        }
         bytes n = 0;
         u8[] one = u8[1];
+        if (one.len < 1) {
+            deconstruct(one);
+            return false;
+        }
         bool okLine = false;
-        while (n + 1 < cap) {
+        while (n + 1 < cap && n < out.len) {
             i64 r = Http.transportRecv(useTls, fd, tls, one, 0, 1);
             if (r <= 0) {
                 break;
             }
             u8 c = one[0];
             if (c == (u8) '\n') {
-                if (n > 0 && out[n - 1] == (u8) '\r') {
+                if (n > 0 && n - 1 < out.len && out[n - 1] == (u8) '\r') {
                     n = n - 1;
                 }
-                out[n] = (u8) 0;
+                if (n < out.len) {
+                    out[n] = (u8) 0;
+                }
                 lenOut[0] = n;
                 okLine = true;
                 break;
@@ -469,7 +503,7 @@ class Http {
      */
     private bool lineStartsWithCI(u8[] line, bytes len, string prefix) {
         bytes plen = prefix.len;
-        if (len < plen) {
+        if (len < plen || len > line.len) {
             return false;
         }
         for (bytes i = 0; i < plen; i++) {
@@ -501,13 +535,18 @@ class Http {
         if (nlen == 0) {
             return true;
         }
-        if (len < nlen) {
+        if (len < nlen || len > line.len) {
             return false;
         }
         for (bytes i = 0; i <= len - nlen; i++) {
             bool eq = true;
             for (bytes j = 0; j < nlen; j++) {
-                u8 a = line[i + j];
+                bytes idx = i + j;
+                if (idx >= line.len) {
+                    eq = false;
+                    break;
+                }
+                u8 a = line[idx];
                 u8 b = (u8) needle[j];
                 if (a >= (u8) 'A' && a <= (u8) 'Z') {
                     a = a + 32;
@@ -536,6 +575,9 @@ class Http {
      * @return parsed integer value (0 if no digits)
      */
     private bytes parseDecAt(u8[] line, bytes len, bytes offset) {
+        if (len > line.len) {
+            return 0;
+        }
         bytes i = offset;
         while (i < len && (line[i] == (u8) ' ' || line[i] == (u8) '\t')) {
             i = i + 1;
@@ -556,6 +598,9 @@ class Http {
      * @return parsed hexadecimal value
      */
     private bytes parseHex(u8[] line, bytes len) {
+        if (len > line.len) {
+            return 0;
+        }
         bytes i = 0;
         while (i < len && (line[i] == (u8) ' ' || line[i] == (u8) '\t')) {
             i = i + 1;
@@ -608,8 +653,10 @@ class Http {
         if (Http.hasCRLF(self.method) || Http.hasCRLF(self.path) || Http.hasCRLF(self.host)) {
             return false;
         }
-        for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS; i++) {
-            if (Http.hasCRLF(self.headerNames[i]) || Http.hasCRLF(self.headerValues[i])) {
+        string[] hNames = self.headerNames;
+        string[] hVals = self.headerValues;
+        for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS && (bytes) i < hNames.len && (bytes) i < hVals.len; i++) {
+            if (Http.hasCRLF(hNames[i]) || Http.hasCRLF(hVals[i])) {
                 return false;
             }
         }
@@ -644,10 +691,10 @@ class Http {
             h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\nConnection: close\r\nContent-Length: ");
             h = Http.putUint(head, Http.HEADER_BLOCK_CAP, h, self.reqBodyLen);
             h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
-            for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS; i++) {
-                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.headerNames[i]);
+            for (u32 i = 0; i < self.headerCount && i < Http.MAX_HEADERS && (bytes) i < hNames.len && (bytes) i < hVals.len; i++) {
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, hNames[i]);
                 h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, ": ");
-                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, self.headerValues[i]);
+                h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, hVals[i]);
                 h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
             }
             h = Http.putStr(head, Http.HEADER_BLOCK_CAP, h, "\r\n");
@@ -658,10 +705,16 @@ class Http {
             if (sendOk && self.reqBodyLen > 0) {
                 if (isHttps) {
                     u8[] bslice = u8[self.reqBodyLen];
-                    for (bytes i = 0; i < self.reqBodyLen; i++) {
-                        bslice[i] = (u8) self.reqBody[i];
+                    bytes rlen = self.reqBodyLen;
+                    string rbody = self.reqBody;
+                    if (bslice.len >= rlen && rbody.len >= rlen) {
+                        for (bytes i = 0; i < rlen; i++) {
+                            bslice[i] = (u8) rbody[i];
+                        }
+                        sendOk = Tls.send(tls, bslice, 0, rlen);
+                    } else {
+                        sendOk = false;
                     }
-                    sendOk = Tls.send(tls, bslice, 0, self.reqBodyLen);
                     deconstruct(bslice);
                 } else {
                     sendOk = net_posix_send_str_all(fd, self.reqBody, self.reqBodyLen);
@@ -670,6 +723,17 @@ class Http {
 
             u8[] line = u8[2048];
             bytes[] lineLen = bytes[1];
+            if (lineLen.len < 1 || line.len < 2048) {
+                deconstruct(line);
+                deconstruct(lineLen);
+                if (isHttps) {
+                    Tls.close(tls);
+                } else {
+                    net_posix_close(fd);
+                }
+                deconstruct(tls);
+                return false;
+            }
             lineLen[0] = 0;
             bool recvOk = sendOk && Http.readLine(isHttps, fd, tls, line, 2048, lineLen);
             if (recvOk && !Http.lineStartsWithCI(line, lineLen[0], "HTTP/")) {
@@ -680,21 +744,30 @@ class Http {
             }
 
             bool chunked = false;
+            utf8[] ct = self.contentType;
             while (recvOk && Http.readLine(isHttps, fd, tls, line, 2048, lineLen) && lineLen[0] > 0) {
                 bytes ll = lineLen[0];
                 if (Http.lineStartsWithCI(line, ll, "Content-Type:")) {
                     bytes voff = 13;
-                    while (voff < ll && line[voff] == (u8) ' ') {
+                    while (voff < ll && voff < line.len && line[voff] == (u8) ' ') {
                         voff = voff + 1;
                     }
-                    bytes copyLen = ll - voff;
-                    if (copyLen >= self.contentType.len) {
-                        copyLen = self.contentType.len - 1;
+                    if (ll >= voff && ct.len >= 1) {
+                        bytes copyLen = ll - voff;
+                        if (copyLen >= ct.len) {
+                            copyLen = ct.len - 1;
+                        }
+                        for (bytes i = 0; i < copyLen; i++) {
+                            bytes lidx = voff + i;
+                            if (lidx >= line.len || i >= ct.len) {
+                                break;
+                            }
+                            ct[i] = (utf8) line[lidx];
+                        }
+                        if (copyLen < ct.len) {
+                            ct[copyLen] = (utf8) 0;
+                        }
                     }
-                    for (bytes i = 0; i < copyLen; i++) {
-                        self.contentType[i] = (utf8) line[voff + i];
-                    }
-                    self.contentType[copyLen] = (utf8) 0;
                 } else if (Http.lineStartsWithCI(line, ll, "Transfer-Encoding:")) {
                     if (Http.lineContainsCI(line, ll, "chunked")) {
                         chunked = true;
@@ -765,7 +838,7 @@ class Http {
             }
 
             self.respBodyLen = total;
-            if (total < bodyCap) {
+            if (total < bodyCap && total < bodyOut.len) {
                 bodyOut[total] = (u8) 0;
             }
             self.ok = recvOk;
@@ -835,6 +908,10 @@ class Http {
     bool listen(self, i32 port) {
         Http.stopServer(self);
         i32[] portOut = i32[1];
+        if (portOut.len < 1) {
+            deconstruct(portOut);
+            return false;
+        }
         portOut[0] = 0;
         i32 lfd = net_posix_tcp_listen(port, portOut);
         i32 bp = portOut[0];
@@ -867,12 +944,24 @@ class Http {
             return -1;
         }
         net_posix_set_timeout(clientFd, Http.RECV_TIMEOUT_DEFAULT_MS);
-        self.exMethod[0] = (utf8) 0;
-        self.exPath[0] = (utf8) 0;
+        utf8[] exM = self.exMethod;
+        utf8[] exP = self.exPath;
+        if (exM.len >= 1) {
+            exM[0] = (utf8) 0;
+        }
+        if (exP.len >= 1) {
+            exP[0] = (utf8) 0;
+        }
         self.exBodyLen = 0;
 
         u8[] line = u8[2048];
         bytes[] lineLen = bytes[1];
+        if (lineLen.len < 1 || line.len < 2048) {
+            deconstruct(line);
+            deconstruct(lineLen);
+            net_posix_close(clientFd);
+            return -1;
+        }
         lineLen[0] = 0;
         Tls dummyTls = Tls();
         bool haveHead = false;
@@ -885,25 +974,33 @@ class Http {
             }
             if (!haveHead) {
                 bytes sp1 = 0;
-                while (sp1 < ll && line[sp1] != (u8) ' ') {
-                    if (sp1 + 1 < self.exMethod.len) {
-                        self.exMethod[sp1] = (utf8) line[sp1];
+                while (sp1 < ll && sp1 < line.len && line[sp1] != (u8) ' ') {
+                    if (sp1 + 1 < exM.len) {
+                        exM[sp1] = (utf8) line[sp1];
                     }
                     sp1 = sp1 + 1;
                 }
-                bytes mEnd = (sp1 < self.exMethod.len) ? sp1 : (self.exMethod.len - 1);
-                self.exMethod[mEnd] = (utf8) 0;
+                if (exM.len >= 1) {
+                    bytes mEnd = (sp1 < exM.len) ? sp1 : (exM.len - 1);
+                    if (mEnd < exM.len) {
+                        exM[mEnd] = (utf8) 0;
+                    }
+                }
 
                 bytes pStart = sp1 + 1;
                 bytes pLen = 0;
-                while (pStart + pLen < ll && line[pStart + pLen] != (u8) ' ') {
-                    if (pLen + 1 < self.exPath.len) {
-                        self.exPath[pLen] = (utf8) line[pStart + pLen];
+                while (pStart + pLen < ll && pStart + pLen < line.len && line[pStart + pLen] != (u8) ' ') {
+                    if (pLen + 1 < exP.len) {
+                        exP[pLen] = (utf8) line[pStart + pLen];
                     }
                     pLen = pLen + 1;
                 }
-                bytes pEnd = (pLen < self.exPath.len) ? pLen : (self.exPath.len - 1);
-                self.exPath[pEnd] = (utf8) 0;
+                if (exP.len >= 1) {
+                    bytes pEnd = (pLen < exP.len) ? pLen : (exP.len - 1);
+                    if (pEnd < exP.len) {
+                        exP[pEnd] = (utf8) 0;
+                    }
+                }
                 haveHead = true;
                 continue;
             }

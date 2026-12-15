@@ -73,12 +73,17 @@ class Url {
         if (off < 0) {
             return -1;
         }
+        bytes uoff = (bytes) off;
         bytes slen = s.len;
-        if ((bytes) off + slen >= cap) {
+        if (cap > out.len || uoff + slen >= cap) {
             return -1;
         }
         for (bytes i = 0; i < slen; i++) {
-            out[(bytes) off + i] = s[i];
+            bytes idx = uoff + i;
+            if (idx >= out.len) {
+                return -1;
+            }
+            out[idx] = s[i];
         }
         return off + (i64) slen;
     }
@@ -100,14 +105,23 @@ class Url {
         bytes dlen = 0;
         i32 v = val;
         while (v > 0) {
+            if (dlen >= digits.len) {
+                break;
+            }
             digits[dlen] = (utf8) ('0' + (v % 10));
             dlen = dlen + 1;
             v = v / 10;
         }
         i64 res = -1;
-        if ((bytes) off + dlen < cap) {
+        bytes uoff = (bytes) off;
+        if (cap <= out.len && uoff + dlen < cap) {
             for (bytes i = 0; i < dlen; i++) {
-                out[(bytes) off + i] = digits[dlen - 1 - i];
+                bytes oidx = uoff + i;
+                bytes didx = dlen - 1 - i;
+                if (oidx >= out.len || didx >= digits.len) {
+                    break;
+                }
+                out[oidx] = digits[didx];
             }
             res = off + (i64) dlen;
         }
@@ -146,11 +160,11 @@ class Url {
             off = Url.appendStr(out, cap, off, ":");
             off = Url.appendInt(out, cap, off, port);
         }
-        if (pIn.len == 0 || pIn[0] != '/') {
+        if (pIn.len < 1 || pIn[0] != '/') {
             off = Url.appendStr(out, cap, off, "/");
         }
         off = Url.appendStr(out, cap, off, pIn);
-        if (off < 0 || (bytes) off >= cap) {
+        if (off < 0 || (bytes) off >= cap || (bytes) off >= out.len) {
             return -1;
         }
         out[(bytes) off] = (utf8) 0;
@@ -175,9 +189,15 @@ class Url {
             return -1;
         }
         string b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        if (b64.len < 64) {
+            return -1;
+        }
         bytes o = 0;
         bytes i = 0;
         while (i + 3 <= len) {
+            if (i + 2 >= input.len || o + 3 >= out.len) {
+                return -1;
+            }
             u32 v = ((u32) input[i] << 16) | ((u32) input[i + 1] << 8) | (u32) input[i + 2];
             out[o] = b64[(v >> 18) & 0x3F];
             out[o + 1] = b64[(v >> 12) & 0x3F];
@@ -188,6 +208,9 @@ class Url {
         }
         bytes rem = len - i;
         if (rem == 1) {
+            if (i >= input.len || o + 3 >= out.len) {
+                return -1;
+            }
             u32 v = (u32) input[i] << 16;
             out[o] = b64[(v >> 18) & 0x3F];
             out[o + 1] = b64[(v >> 12) & 0x3F];
@@ -195,12 +218,18 @@ class Url {
             out[o + 3] = (utf8) '=';
             o = o + 4;
         } else if (rem == 2) {
+            if (i + 1 >= input.len || o + 3 >= out.len) {
+                return -1;
+            }
             u32 v = ((u32) input[i] << 16) | ((u32) input[i + 1] << 8);
             out[o] = b64[(v >> 18) & 0x3F];
             out[o + 1] = b64[(v >> 12) & 0x3F];
             out[o + 2] = b64[(v >> 6) & 0x3F];
             out[o + 3] = (utf8) '=';
             o = o + 4;
+        }
+        if (o >= out.len) {
+            return -1;
         }
         out[o] = (utf8) 0;
         return (i64) o;
@@ -224,17 +253,33 @@ class Url {
         }
         string u = (user != null) ? user : "";
         string p = (pass != null) ? pass : "";
-        bytes credLen = u.len + 1 + p.len;
+        bytes ulen = u.len;
+        bytes plen = p.len;
+        if (ulen >= 512 || plen >= 512) {
+            return -1;
+        }
+        bytes credLen = ulen + 1 + plen;
         if (credLen >= 512) {
             return -1;
         }
         u8[] creds = u8[credLen];
-        for (bytes i = 0; i < u.len; i++) {
+        if (creds.len < credLen || ulen >= creds.len) {
+            deconstruct(creds);
+            return -1;
+        }
+        for (bytes i = 0; i < ulen; i++) {
+            if (i >= creds.len) {
+                break;
+            }
             creds[i] = (u8) u[i];
         }
-        creds[u.len] = (u8) ':';
-        for (bytes i = 0; i < p.len; i++) {
-            creds[u.len + 1 + i] = (u8) p[i];
+        creds[ulen] = (u8) ':';
+        for (bytes i = 0; i < plen; i++) {
+            bytes cidx = ulen + 1 + i;
+            if (cidx >= creds.len) {
+                break;
+            }
+            creds[cidx] = (u8) p[i];
         }
         utf8[] encoded = utf8[768];
         i64 encLen = Url.base64(creds, credLen, encoded, 768);
@@ -242,13 +287,19 @@ class Url {
         i64 res = -1;
         if (encLen >= 0) {
             i64 off = Url.appendStr(out, cap, 0, "Basic ");
-            if (off >= 0 && (bytes) off + (bytes) encLen < cap) {
+            if (off >= 0 && (bytes) off + (bytes) encLen < cap && (bytes) off + (bytes) encLen < out.len) {
                 for (bytes i = 0; i < (bytes) encLen; i++) {
-                    out[(bytes) off + i] = encoded[i];
+                    bytes oidx = (bytes) off + i;
+                    if (oidx >= out.len || i >= encoded.len) {
+                        break;
+                    }
+                    out[oidx] = encoded[i];
                 }
                 off = off + encLen;
-                out[(bytes) off] = (utf8) 0;
-                res = off;
+                if ((bytes) off < out.len) {
+                    out[(bytes) off] = (utf8) 0;
+                    res = off;
+                }
             }
         }
         deconstruct(encoded);
@@ -274,7 +325,7 @@ class Url {
         i64 off = 0;
         off = Url.appendStr(out, cap, off, "Bearer ");
         off = Url.appendStr(out, cap, off, t);
-        if (off < 0 || (bytes) off >= cap) {
+        if (off < 0 || (bytes) off >= cap || (bytes) off >= out.len) {
             return -1;
         }
         out[(bytes) off] = (utf8) 0;
