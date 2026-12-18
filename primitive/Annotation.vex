@@ -19,16 +19,34 @@
 #package core.primitive
 
 /**
- * Built-in compiler annotation registry, automatically available without `#import`.
+ * Built-in compiler annotation registry, automatically loaded into every `.vex`
+ * compilation unit without `#import`.
  *
- * Compiler annotations attach compile-time contracts, immutability/sealing rules,
- * primitive-wrapper declarations, and codegen hints directly to classes, fields,
- * and methods. Because `Annotation` lives in `core.primitive`, every `.vex` file
- * can use `#hotcode`, `#sealed`, `#final`, `#override`, `#primitive`, and the rest
- * directly without importing anything.
+ * Use annotations (`#hotcode`, `#sealed`, `#final`, `#override`, `#discrete`,
+ * `#notnull`, `#bounded`, `#closeable`, etc.) to attach compile-time contracts,
+ * layout hints, immutability/sealing rules, and `.vexc` metadata directly to
+ * declarations and statements. Use `AnnotationRetention` and `AnnotationTarget`
+ * when defining custom user annotations.
  *
- * Memory & `#hotcode`: Declarative metadata registry only -- zero runtime storage
- * and zero allocations.
+ * How it works: `vexc` reflects the `Annotation #name(...) = Annotation(...)`
+ * declarations in this file into its compiler annotation table (`ANNOTATION_TABLE`)
+ * to validate allowed placement sites (`targets`), `.vexc` persistence
+ * (`retention`), repeatability, and inheritance. Each descriptor stores
+ * `{ string name; u32 targets; u8 retention; bool repeatable; bool inherited; }`.
+ *
+ * Memory, Ownership & `#hotcode`: declarative metadata registry -- `SOURCE`
+ * annotations erase to zero bytes in `.vexc` and runtime binaries; `VEXC`
+ * annotations live only in `.vexc` metadata sections; `RUNTIME` annotations are
+ * emitted into read-only class tables (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Internal annotations (`#intrinsic`, `#primitive`) are restricted to
+ *   `core.*` and compiler/runtime declarations; user packages cannot attach
+ *   them to ordinary classes or methods.
+ * - `#platform_*` annotations apply strictly to statement blocks (`STMT`) and
+ *   compile out non-matching platform blocks before codegen.
+ * - Placing any annotation on an unlisted `AnnotationTarget` or repeating a
+ *   non-repeatable annotation is a hard compile error.
  *
  * Example:
  * ```vex
@@ -39,9 +57,14 @@
  * }
  * ```
  *
+ * @field name       canonical annotation identifier (populated by compiler)
+ * @field targets    bitmask of allowed `AnnotationTarget` placement sites
+ * @field retention  `AnnotationRetention` policy (`SOURCE`, `VEXC`, or `RUNTIME`)
+ * @field repeatable true when the annotation may appear multiple times on one item
+ * @field inherited  true when subclasses inherit this annotation from their parent
+ * @see core.primitive.AnnotationTarget
+ * @see core.primitive.AnnotationRetention
  * @see core.primitive.Primitive
- * @see core.lang.Class
- * @see core.lang.Object
  */
 class Annotation {
 
@@ -68,6 +91,20 @@ class Annotation {
         self.repeatable = repeatable;
         self.inherited = inherited;
     }
+
+    /**
+     * Marks a method inside an `abstract class` as a standalone agnostic interface
+     * function taking `self` as parameter 0 (`any` inside the body) that any
+     * class can publicly adopt via `#implements { Owner::method }`.
+     */
+    Annotation #interface() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Declares an `#implements { Owner::method, ... }` block inside a class body
+     * to publicly adopt `#interface` functions from abstract classes; subclasses
+     * inherit the parent's `#implements` entries automatically.
+     */
+    Annotation #implements() = Annotation(AnnotationTarget.CLASS, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Marks a method as overriding a method declared in an abstract superclass.
@@ -151,6 +188,15 @@ class Annotation {
      * Any allocating call inside a `#hotcode` function fails compilation with `[HOTCODE]`.
      */
     Annotation #hotcode() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.CTOR, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Marks a class, method, or constructor as cold-path code that may allocate,
+     * perform I/O, or touch cold reflection (`Relational.*`). Calling any `#coldcode`
+     * target from a `#hotcode` or `#discrete` function (directly or transitively)
+     * fails compilation with `[HOT-CALLS-COLD]`, and combining `#hotcode` with
+     * `#coldcode` on the same declaration fails with `[HOT-COLD]`.
+     */
+    Annotation #coldcode() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.CTOR, AnnotationRetention.SOURCE, false, false);
 
     /**
      * Requests tightly packed struct layout with no inter-field padding bytes.
