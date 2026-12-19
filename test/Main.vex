@@ -20,8 +20,14 @@
 
 #import core.lang.Console
 #import core.lang.System
-#import core.lang.Array
+#import core.primitive.Array
 #import core.lang.String
+#import core.lang.Class
+#import core.lang.Field
+#import core.lang.Type
+#import core.primitive.Maybe
+#import core.test.ReflectItem
+#import core.test.ReflectChild
 #import core.lang.Math
 #import core.lang.CoordFrame
 #import core.lang.FastMath
@@ -30,17 +36,19 @@
 #import core.terminal.MouseHandler
 #import core.terminal.TouchHandler
 #import core.concurrent.Loop
+#import core.primitive.Sync
 #import core.structures.List
 #import core.structures.ArrayList
+#import core.re.ChunkedList
 #import core.structures.Random
 #import core.lang.Point
 #import core.lang.Rectangle
 #import core.lang.Choice
-#import core.lang.Future
+#import core.primitive.Future
 #import core.lang.Global
 #import core.lang.Local
 #import core.lang.Passive
-#import core.lang.Probable
+#import core.primitive.Probable
 #import core.re.StringBuilder
 #import core.io.VexHome
 #import core.structures.CircleArray
@@ -91,10 +99,36 @@
 #import core.graphics.GpuCompute
 
 /**
- * Consolidated automated test suite for vexspoke.
+ * Consolidated automated test suite for the `core` standard library (`core/build_test.sh`).
+ *
+ * Use `Main` as the automated smoke and integration runner exercising 20 subsystems:
+ * `math`, `event`, `engine`, `util`, `lang`, `objects`, `io`, `struct`, `deferred`,
+ * `algo`, `search`, `cli`, `regex`, `reactive`, `time`, `thread`, `input`, `net`,
+ * `system`, and `graphics`. Pass an optional suite name as `args[1]` (or `"all"` /
+ * omitted to run every suite).
+ *
+ * How it works:
+ * Dispatches each enabled `test*()` method sequentially from `main`, printing
+ * `PASS <suite>` or `FAIL <suite>` lines and concluding with `ALL CORE TESTS PASSED`
+ * and exit code `0` on full pass (or `1` if any suite fails). Uses a class-private
+ * `#extern "string.h"` `strcmp` for filter matching.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Test harness only (not `#hotcode`-safe); every test allocates and explicitly
+ * `close(...)` / `deconstruct(...)`s its test fixtures so sanitizer builds (`san`) catch
+ * leaks and use-after-free bugs.
+ *
+ * Scope and Limitations:
+ * - Automated headless checks only; interactive hardware/browser inspection lives in
+ *   `core.test.ManualMain`.
+ * - Graphics compute tests require an active Metal device; on headless or no-GPU hosts,
+ *   `testGraphics` verifies closed-device safety invariants instead.
+ *
+ * @see core.test.ManualMain
+ * @see core.test.SecureTextureTest
  */
 class Main {
-    extern "string.h" {
+    #extern "string.h" {
         i32 strcmp(string a, string b);
     }
 
@@ -200,16 +234,55 @@ class Main {
             return false;
         }
 
-        ArrayList<i32> list = ArrayList(4);
-        ArrayList.add(list, 10);
-        ArrayList.add(list, 20);
-        bool listOk = ArrayList.count(list) == 2 && !ArrayList.isEmpty(list) && ArrayList.get(list, 1) == 20;
+        sync<i32> synced = 10;
+        synced = 15;
+        synced += 5;
+        i32 syncOld = synced++;
+        i32 syncAfterPre = ++synced;
+        i32 syncDecOld = synced--;
+        i32 syncFinal = --synced;
+        bool syncOk = syncOld == 20 && syncAfterPre == 22 && syncDecOld == 22 && syncFinal == 20 && synced == 20;
+        if (!syncOk) {
+            Console.print("FAIL util: sync<i32>");
+            return false;
+        }
+
+        ArrayList<i32> list = ArrayList(2);
+        for (bytes i = 0; i < 10; ++i) {
+            ArrayList.add(list, (i32) (i * 10));
+        }
+        ArrayList.set(list, 5, 555);
+        i32 arrPop = ArrayList.pop(list);
+        bool listOk = ArrayList.count(list) == 9 && !ArrayList.isEmpty(list) && ArrayList.get(list, 0) == 0 && ArrayList.get(list, 5) == 555 && arrPop == 90;
         ArrayList.clear(list);
         bool clearOk = ArrayList.isEmpty(list);
         ArrayList.close(list);
         deconstruct(list);
         if (!listOk || !clearOk) {
             Console.print("FAIL util: ArrayList");
+            return false;
+        }
+
+        ChunkedList<i32> chunked = ChunkedList(4);
+        for (bytes i = 0; i < 25; ++i) {
+            ChunkedList.add(chunked, (i32) (i * 3));
+        }
+        bool chunkOk = ChunkedList.bucketSize(chunked) == 4 && ChunkedList.bucketCount(chunked) == 3 && ChunkedList.count(chunked) == 25;
+        for (bytes i = 0; i < 25; ++i) {
+            if (ChunkedList.get(chunked, i) != (i32) (i * 3)) {
+                chunkOk = false;
+            }
+        }
+        ChunkedList.set(chunked, 12, 999);
+        i32 chunkPop = ChunkedList.pop(chunked);
+        chunkOk = chunkOk && ChunkedList.get(chunked, 12) == 999 && chunkPop == 72 && ChunkedList.count(chunked) == 24;
+        ChunkedList.clear(chunked);
+        ChunkedList.add(chunked, 77);
+        chunkOk = chunkOk && ChunkedList.count(chunked) == 1 && ChunkedList.get(chunked, 0) == 77 && ChunkedList.bucketCount(chunked) == 3;
+        ChunkedList.close(chunked);
+        deconstruct(chunked);
+        if (!chunkOk) {
+            Console.print("FAIL util: ChunkedList");
             return false;
         }
 
@@ -223,7 +296,22 @@ class Main {
         polyOk = polyOk && List.isEmpty(poly);
         deconstruct(poly);
         if (!polyOk) {
-            Console.print("FAIL util: polymorphic List");
+            Console.print("FAIL util: polymorphic List (ArrayList)");
+            return false;
+        }
+
+        List<u32> cpoly = ChunkedList(4);
+        for (bytes i = 0; i < 10; ++i) {
+            List.add(cpoly, (u32) (i + 1));
+        }
+        List.set(cpoly, 4, (u32) 55);
+        u32 cpolyPop = List.pop(cpoly);
+        bool cpolyOk = List.count(cpoly) == 9 && !List.isEmpty(cpoly) && List.get(cpoly, 4) == (u32) 55 && cpolyPop == (u32) 10;
+        List.clear(cpoly);
+        cpolyOk = cpolyOk && List.isEmpty(cpoly);
+        deconstruct(cpoly);
+        if (!cpolyOk) {
+            Console.print("FAIL util: polymorphic List (ChunkedList)");
             return false;
         }
 
@@ -280,6 +368,60 @@ class Main {
             Console.print("FAIL lang: StringBuilder/String");
             return false;
         }
+
+        ReflectItem rb = ReflectItem(42, "alpha");
+        ReflectChild rc = ReflectChild(7, "beta", 99);
+        Class bCls = Class.of(rb);
+        Class cCls = Class.of(rc);
+        Field[] bFields = Class.fields(bCls);
+        Field[] cFields = Class.fields(cCls);
+        string[] bFns = Class.functions(bCls);
+        string[] bIfaces = Class.interfaces(bCls);
+        string[] cIfaces = Class.interfaces(cCls);
+
+        if (bFields.len != 2 || cFields.len != 3 || bFns.len != 1 || bIfaces.len != 2 || cIfaces.len != 2) {
+            deconstruct(rc);
+            deconstruct(rb);
+            Console.print("FAIL lang: reflect len bFields=", bFields.len, " cFields=", cFields.len,
+                          " bFns=", bFns.len, " bIfaces=", bIfaces.len, " cIfaces=", cIfaces.len);
+            return false;
+        }
+
+        bool metaOk = strEq(Field.name(bFields[0]), "id") && Field.isFinal(bFields[0]) &&
+                      Type.equals(Field.type(bFields[0]), Type.of((i32) 42)) &&
+                      strEq(Field.name(bFields[1]), "tag") && !Field.isFinal(bFields[1]) &&
+                      strEq(Field.name(cFields[2]), "extra") &&
+                      strEq(bFns[0], "getSecret") &&
+                      strEq(bIfaces[0], "ReflectTrait::fieldCount") &&
+                      strEq(bIfaces[1], "ReflectTrait::firstI32") &&
+                      strEq(cIfaces[0], "ReflectTrait::fieldCount");
+
+        maybe<i32> bId = Field.get<i32>(rb, bFields[0]);
+        maybe<string> bIdWrong = Field.get<string>(rb, bFields[0]);
+        maybe<string> bTag = Field.get<string>(rb, bFields[1]);
+        maybe<i32> bTagWrong = Field.get<i32>(rb, bFields[1]);
+        maybe<i32> cExtra = Field.get<i32>(rc, cFields[2]);
+        bool getOk = Maybe.isPresent(bId) && Maybe.orElse(bId, 0) == 42 &&
+                     Maybe.isEmpty(bIdWrong) &&
+                     Maybe.isPresent(bTag) && strEq(Maybe.orElse(bTag, ""), "alpha") &&
+                     Maybe.isEmpty(bTagWrong) &&
+                     Maybe.isPresent(cExtra) && Maybe.orElse(cExtra, 0) == 99;
+
+        bytes bCnt = ReflectItem.fieldCount(rb);
+        bytes cCnt = ReflectChild.fieldCount(rc);
+        maybe<i32> bFirst = ReflectItem.firstI32(rb);
+        maybe<i32> cFirst = ReflectChild.firstI32(rc);
+        bool ifaceOk = bCnt == 2 && cCnt == 3 &&
+                       Maybe.isPresent(bFirst) && Maybe.orElse(bFirst, 0) == 42 &&
+                       Maybe.isPresent(cFirst) && Maybe.orElse(cFirst, 0) == 7;
+
+        deconstruct(rc);
+        deconstruct(rb);
+        if (!metaOk || !getOk || !ifaceOk) {
+            Console.print("FAIL lang: reflect meta=", metaOk, " get=", getOk, " iface=", ifaceOk);
+            return false;
+        }
+
         Console.print("PASS lang");
         return true;
     }
@@ -297,9 +439,8 @@ class Main {
             return false;
         }
 
-        Future f = Future();
-        bool fOk = !Future.isGiven(f) && Future.setDesiredValue(f, 99) && Future.isGiven(f) && Future.get(f) == 99;
-        deconstruct(f);
+        future<u64> f = (u64) 0;
+        bool fOk = !Future.isReady(f) && Future.resolve(f, (u64) 99) && Future.isReady(f) && Future.getOr(f, (u64) 0) == (u64) 99;
         if (!fOk) {
             Console.print("FAIL objects: Future");
             return false;
@@ -322,9 +463,13 @@ class Main {
             return false;
         }
 
-        Probable pr = Probable((any) 1, 50, 100);
-        bool prOk = Probable.sample(pr, 10).ptr != null && Probable.sample(pr, 90).ptr == null;
-        deconstruct(pr);
+        probable<u32> pr = (u32) 7;
+        Probable.setSeed(pr, (u64) 42);
+        Probable.setWeights(pr, (u32) 100, (u32) 100);
+        u32 hit = pr;
+        Probable.setWeights(pr, (u32) 0, (u32) 100);
+        u32 miss = pr;
+        bool prOk = hit == (u32) 7 && miss == (u32) 0;
         if (!prOk) {
             Console.print("FAIL objects: Probable");
             return false;
