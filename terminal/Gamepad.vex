@@ -26,9 +26,21 @@
  * Use `Gamepad` to track live controller state and apply smooth radial deadzone
  * filtering (`filterDeadzoneX` / `filterDeadzoneY`) in `#hotcode` input loops.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. All state queries, setters,
- * and deadzone filters run in O(1) time with zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(gp)`.
+ * How it works: stores a 32-bit `buttons` bitmask (`BUTTON_A`..`BUTTON_HOME`), left/right
+ * thumbstick axes, triggers, rumble intensities, and `isConnected`. `filterDeadzoneX` and
+ * `filterDeadzoneY` compute vector magnitude `sqrt(x^2 + y^2)`, zero out inputs inside
+ * `deadzone`, and rescale `[deadzone, 1.0]` smoothly to `[0.0, 1.0]`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe). All state queries, setters, and deadzone filters run in O(1) time
+ * with zero allocations (`#hotcode`-safe). Release with `deconstruct(gp)`.
+ *
+ * Scope and Limitations:
+ * - Pure state container and deadzone math; does not poll OS controller drivers or send
+ *   rumble commands to hardware.
+ * - `filterDeadzoneX`/`filterDeadzoneY` clamp `deadzone` to at most `0.99` and return
+ *   raw axis values unchanged when `deadzone <= 0.0`.
+ * - Single-threaded only; concurrent updates require external synchronization.
  *
  * Example:
  * ```vex
