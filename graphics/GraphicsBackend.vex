@@ -24,13 +24,24 @@
  * Use `GraphicsBackend` to represent the active rendering API target (for example Metal,
  * Vulkan, DirectX, or software) and resolve human-readable names via `backendName`.
  *
- * Memory & `#hotcode`: `construct` allocates the descriptor handle; `backendName` runs
- * in O(1) time with zero allocations (`#hotcode`-safe). Release with `deconstruct(gb)`.
+ * How it works: stores the selected backend enum variant (`NONE`, `METAL`, `VULKAN`,
+ * `DIRECTX12`, or `UNDEFINED`) alongside `u32` viewport dimensions in a flat struct, and
+ * maps enum variants to static string literals via `switch` in `backendName`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the descriptor handle in the active
+ * arena (not `#hotcode`-safe); `backendName` runs in O(1) time with zero allocations
+ * (`#hotcode`-safe). Caller must release instances with `deconstruct(gb)`.
+ *
+ * Scope and Limitations:
+ * - Pure metadata descriptor; does not initialize a GPU device, swapchain, or surface.
+ * - `width` and `height` are stored as-is without clamping or validation.
+ * - `backendName` falls back to `"None"` for both `GraphicsBackend.NONE` and any
+ *   unrecognized enum value.
  *
  * Example:
  * ```vex
- * GraphicsBackend gb = GraphicsBackend(0, 1280, 720);
- * string name = GraphicsBackend.backendName(0);
+ * GraphicsBackend gb = GraphicsBackend(GraphicsBackend.METAL, 1280, 720);
+ * string name = GraphicsBackend.backendName(GraphicsBackend.METAL);
  * deconstruct(gb);
  * ```
  *
@@ -38,6 +49,7 @@
  * @field width   surface width in pixels
  * @field height  surface height in pixels
  * @see core.concurrent.Draw
+ * @see core.graphics.Texture
  */
 class GraphicsBackend {
     enum NONE;
@@ -82,7 +94,7 @@ class GraphicsBackend {
             case GraphicsBackend.VULKAN: { return "Vulkan"; }
             case GraphicsBackend.DIRECTX12: { return "DirectX12"; }
             case GraphicsBackend.UNDEFINED: { return "Undefined"; }
-            default: { return "None"; }
+            else: { return "None"; }
         }
     }
 }
