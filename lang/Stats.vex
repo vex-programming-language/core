@@ -21,17 +21,36 @@
 #import core.lang.StrictMath
 
 /**
- * Numerically stable descriptive and online statistics utility over `f64[]` and `f32[]` slices.
+ * Numerically stable descriptive and online statistics utility over `f64[]` (and
+ * `f32[]` for `sumf`/`meanf`) slices.
  *
  * Use `Stats` for compensated summation (Kahan-Babuska-Neumaier), single-pass Welford
- * variance/standard deviation, covariance/correlation, skewness/kurtosis, and order
- * statistics (`median`, `percentile`, `iqr`, `mad`). Prefer `core.lang.Math` for scalar
- * elementary math and `core.lang.StrictMath` for IEEE-754 transcendentals.
+ * variance/standard deviation, covariance/correlation, skewness/kurtosis, geometric and
+ * harmonic means, and order statistics (`median`, `percentile`, `iqr`, `mad`). Use
+ * `core.lang.Math` for scalar math and `core.lang.StrictMath` for IEEE-754 libm.
  *
- * Memory & `#hotcode`: every reduction (`sum`, `mean`, `variance`, `stdDev`, `min`, `max`,
- * `covariance`, `correlation`, `rms`, `zScore`, `medianInPlace`, `percentileInPlace`)
- * performs zero allocations (`#hotcode`-safe). Non-mutating order statistics (`median`,
- * `percentile`, `iqr`, `mad`) allocate one temporary sorted copy and free it before returning.
+ * How it works:
+ * `sum`/`sumf`/`mean`/`meanf` use Kahan-Babuska-Neumaier compensated summation to limit
+ * cancellation. `variance`/`sampleVariance`/`stdDev`/`sampleStdDev`/`covariance`/`correlation`
+ * use Welford's single-pass online recurrences. Order statistics sort with an in-place
+ * Shell sort (`n/2` halving gaps) and evaluate linear-interpolated percentiles on `[0, 100]`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every `#hotcode` reduction
+ * and in-place order helper (`sum`, `mean`, `variance`, `stdDev`, `min`, `max`, `range`,
+ * `covariance`, `correlation`, `skewness`, `kurtosis`, `rms`, `geometricMean`,
+ * `harmonicMean`, `zScore`, `percentileSorted`, `percentileInPlace`, `medianInPlace`)
+ * performs zero allocations (`#hotcode`-safe). Non-mutating order helpers (`percentile`,
+ * `median`, `iqr`, `mad`) allocate temporary `f64[]` scratch slices in the active arena
+ * and `deconstruct` them before returning (not `#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Empty, too-short, or mismatched-length inputs return `0.0d` (never crash); callers
+ *   must check slice lengths if `0.0d` is ambiguous.
+ * - `NaN` values are not filtered and propagate per IEEE-754 comparison/arithmetic rules.
+ * - `percentileInPlace`, `medianInPlace`, `percentile`, `median`, `iqr`, and `mad` sort
+ *   via Shell sort with halving gaps (fast on small/medium slices, worst-case O(n^2)).
+ * - Most methods accept `f64[]` only; only `sumf` and `meanf` take `f32[]`.
  *
  * Example:
  * ```vex
@@ -44,7 +63,7 @@
  * ```
  *
  * @see core.lang.StrictMath
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 class Stats {
     /**
@@ -611,10 +630,10 @@ class Stats {
     }
 
     /**
-     * Computes percentile `p` in `[0.0, 100.0]` by sorting `values` in place.
+     * Computes percentile `p` in `[0.0, 100.0]` by sorting `values` in place via Shell sort.
      *
-     * Mutates `values` to ascending order. Runs in O(n log n) time with zero allocations
-     * (`#hotcode`-safe).
+     * Mutates `values` to ascending order. Zero allocations (`#hotcode`-safe); worst-case
+     * O(n^2) time with halving gaps.
      *
      * @param values f64 slice (sorted in place)
      * @param p      percentile in [0.0, 100.0]
@@ -630,10 +649,10 @@ class Stats {
     }
 
     /**
-     * Computes the median (50th percentile) by sorting `values` in place.
+     * Computes the median (50th percentile) by sorting `values` in place via Shell sort.
      *
-     * Mutates `values` to ascending order. Runs in O(n log n) time with zero allocations
-     * (`#hotcode`-safe).
+     * Mutates `values` to ascending order. Zero allocations (`#hotcode`-safe); worst-case
+     * O(n^2) time with halving gaps.
      *
      * @param values f64 slice (sorted in place)
      * @return median value, or 0.0d when empty
