@@ -20,19 +20,38 @@
 
 
 /**
- * Dense 3D sphere-masked voxel grid storing only cells within `dx^2 + dy^2 + dz^2 <= radius^2`.
+ * Sphere-masked 3D voxel grid over a `(2 * radius + 1)^3` bounding cube accepting cells within `dx^2 + dy^2 + dz^2 <= radius^2`.
  *
  * Use `SphereArray` for 3D spherical brushes, voxel lighting kernels, and radial queries
- * where cubic grids waste ~48% of storage on corners outside the sphere.
+ * where O(1) direct indexing is preferred over compact offset tables.
  *
- * Memory & `#hotcode`: `construct` allocates the compact voxel buffer and slice offset
- * tables once. All coordinate checks and cell accessors run in O(1) time with zero
- * allocations (`#hotcode`-safe). Release with `deconstruct(sa)`.
+ * How it works:
+ * - Allocates a flat `u8[diameter^3 * stride]` backing buffer (`diameter = 2 * radius + 1`)
+ *   indexed linearly as `(gz * d * d + gy * d + gx) * stride` and precomputes `activeCount`
+ *   by counting valid cells inside the sphere on construction.
+ * - Every `contains*`, `slot*`, `get*`, `set*`, and `forEach` call enforces the spherical
+ *   mask `dx^2 + dy^2 + dz^2 <= radius^2`, rejecting corner voxels outside the sphere.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the full bounding cube buffer (`(2 * radius + 1)^3 * stride` bytes)
+ *   once in the active arena (not `#hotcode`-safe).
+ * - All post-construction accessors, bounds checks, and `forEach` perform zero allocations
+ *   and are `#hotcode`-safe.
+ * - Call `close(self)` before `deconstruct(sa)` to release the backing byte slice.
+ *
+ * Scope and Limitations:
+ * - Backing storage is the full `diameter^3 * stride` bounding cube (corner voxels remain
+ *   allocated in `data` but are inaccessible through the masked API).
+ * - Passing a negative `radius` produces an empty `SphereArray` (`diameter = 0`, `data = u8[0]`).
+ * - `slotGrid`/`slotOffset` return empty slices when `stride == 0` or the coordinate is outside
+ *   the sphere; returned views are invalidated by `close(self)`.
+ * - Single-threaded; no internal locking.
  *
  * Example:
  * ```vex
  * SphereArray sa = SphereArray(3, 4);
  * bytes n = sa.validVoxelCount();
+ * sa.close();
  * deconstruct(sa);
  * ```
  *
