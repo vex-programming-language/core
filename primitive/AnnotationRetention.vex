@@ -19,11 +19,26 @@
 #package core.primitive
 
 /**
- * Retention policy constants describing how far an `Annotation` survives.
+ * Retention policy constants describing how far an `Annotation` survives past parsing.
  *
- * - `SOURCE` (0): checked by the compiler and erased (0 bytes in `.vexc`).
- * - `VEXC` (1): persisted in the `.vexc` `ANNT` section for tools/LSP/docs.
+ * Use these constants as the second argument to `Annotation(targets, retention,
+ * repeatable, inherited)` when defining custom compiler or runtime annotations.
+ *
+ * How it works: exposes three `#final u8` compile-time constants (`SOURCE = 0`,
+ * `VEXC = 1`, `RUNTIME = 2`) read by `vexc` when serializing `.vexc` sections:
+ * - `SOURCE` (0): checked during compilation and erased (`0` bytes in `.vexc`).
+ * - `VEXC` (1): persisted in the `.vexc` `ANNT` section for IDE/LSP/docs tooling,
+ *   not loaded into runtime tables.
  * - `RUNTIME` (2): persisted in `.vexc` and queryable at runtime via `Class.*`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless constant namespace -- zero runtime
+ * storage and zero allocations (`#hotcode`-safe). Never instantiated or deconstructed.
+ *
+ * Scope and Limitations:
+ * - Only values `0`, `1`, and `2` are recognized by `vexc`; arbitrary `u8` values
+ *   outside this range are invalid retention policies.
+ * - Changing a `SOURCE` annotation to `RUNTIME` adds metadata bytes to `.vexc`
+ *   and runtime reflection tables.
  *
  * Example:
  * ```vex
