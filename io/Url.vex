@@ -22,11 +22,25 @@
 /**
  * Stateless URL formatting, default-port lookup, Base64 encoding, and HTTP auth header helpers.
  *
- * Use `Url` to format URLs and `Authorization` headers (`basicAuth`, `bearerAuth`)
- * into caller-provided `utf8[]` buffers with zero heap/arena allocations.
+ * Use `Url` to format URLs, encode RFC 4648 Base64, and build `Authorization` headers
+ * (`basicAuth`, `bearerAuth`) into caller-provided `utf8[]` buffers.
  *
- * Memory & `#hotcode`: stateless utility class; every method writes into caller-owned
- * output buffers with zero arena allocations (`#hotcode`-safe).
+ * How it works: pure-Vex byte formatting into caller-owned output slices, plus a
+ * class-private `#extern "strings.h"` `strcasecmp` call for case-insensitive scheme
+ * lookup in `defaultPort`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class. `defaultPort`, `base64`,
+ * and `bearerAuth` perform zero allocations (`#hotcode`-safe). `build` allocates a
+ * transient 16-byte digit scratch slice when formatting a non-default port, and
+ * `basicAuth` allocates transient `creds` and 768-byte Base64 scratch slices (neither
+ * is `#hotcode`-safe); both release their temporary slices before returning.
+ *
+ * Scope and Limitations:
+ * - `defaultPort` recognizes only `"https"` (443) and defaults all other schemes to 80.
+ * - `build` does not percent-encode host or path characters.
+ * - `basicAuth` enforces `user.len < 512`, `pass.len < 512`, and `user.len + 1 + pass.len < 512`.
+ * - All output buffers are NUL-terminated and return `-1` if `cap` is too small.
+ * - `#extern "strings.h"` declaration is strictly class-private.
  *
  * Example:
  * ```vex
@@ -40,7 +54,7 @@
  * @see core.io.WebSocket
  */
 class Url {
-    extern "strings.h" {
+    #extern "strings.h" {
         i32 strcasecmp(string a, string b);
     }
 
@@ -132,8 +146,9 @@ class Url {
     /**
      * Builds "scheme://host[:port]/path" into out, NUL-terminated.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
-     * miss, or error instead of crashing.
+     * Linear in output length; allocates a transient 16-byte scratch slice when
+     * formatting a non-default port (not `#hotcode`-safe). Returns `-1` if `out` is too
+     * small instead of crashing.
      *
      * @param scheme URL scheme (defaults to "http" if null)
      * @param host   target host (defaults to "" if null)
