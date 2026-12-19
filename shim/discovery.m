@@ -68,7 +68,7 @@ static VexDiscDisplay s_displays[kVexMaxDiscDisplays];
 static i32 s_displayCount = 0;
 static i32 s_displayPrimaryIndex = 0;
 
-static fn vex_sys_copy_str(utf8 *dst, bytes cap, string src)
+static fn vex_sys_copy_str(utf8 *dst, bytes cap, const char *src)
 {
     if (dst == NULL || cap == 0u) {
         return;
@@ -329,10 +329,10 @@ fn vex_sys_disc_bootstrap(void)
 #endif
 }
 
-string vex_sys_disc_hw_os(void) { return s_hwOs; }
-string vex_sys_disc_hw_arch(void) { return s_hwArch; }
-string vex_sys_disc_hw_model(void) { return s_hwModel; }
-string vex_sys_disc_hw_cpu_brand(void) { return s_hwCpuBrand; }
+string vex_sys_disc_hw_os(void) { return vex_str_from_cstr(s_hwOs); }
+string vex_sys_disc_hw_arch(void) { return vex_str_from_cstr(s_hwArch); }
+string vex_sys_disc_hw_model(void) { return vex_str_from_cstr(s_hwModel); }
+string vex_sys_disc_hw_cpu_brand(void) { return vex_str_from_cstr(s_hwCpuBrand); }
 i32 vex_sys_disc_hw_cpu_cores(void) { return s_hwCpuCores; }
 i32 vex_sys_disc_hw_cpu_threads(void) { return s_hwCpuThreads; }
 u64 vex_sys_disc_hw_ram_total(void) { return s_hwRamTotal; }
@@ -341,12 +341,12 @@ u64 vex_sys_disc_hw_storage_total(void) { return s_hwStorageTotal; }
 u64 vex_sys_disc_hw_storage_available(void) { return s_hwStorageAvailable; }
 bool vex_sys_disc_hw_has_battery(void) { return s_hwHasBattery; }
 f32 vex_sys_disc_hw_battery_level(void) { return s_hwBatteryLevel; }
-string vex_sys_disc_hw_battery_status(void) { return s_hwBatteryStatus; }
+string vex_sys_disc_hw_battery_status(void) { return vex_str_from_cstr(s_hwBatteryStatus); }
 
-string vex_sys_disc_gpu_name(void) { return s_gpuName; }
+string vex_sys_disc_gpu_name(void) { return vex_str_from_cstr(s_gpuName); }
 i32 vex_sys_disc_gpu_vendor_id(void) { return s_gpuVendorId; }
 i32 vex_sys_disc_gpu_device_id(void) { return s_gpuDeviceId; }
-string vex_sys_disc_gpu_api(void) { return s_gpuApi; }
+string vex_sys_disc_gpu_api(void) { return vex_str_from_cstr(s_gpuApi); }
 bool vex_sys_disc_gpu_unified_memory(void) { return s_gpuUnifiedMemory; }
 bool vex_sys_disc_gpu_compute_shaders(void) { return s_gpuComputeShaders; }
 bool vex_sys_disc_gpu_mesh_shaders(void) { return s_gpuMeshShaders; }
@@ -365,7 +365,7 @@ u32 vex_sys_disc_display_id(i32 index)
 
 string vex_sys_disc_display_name(i32 index)
 {
-    return (index >= 0 && index < s_displayCount) ? s_displays[index].name : "";
+    return (index >= 0 && index < s_displayCount) ? vex_str_from_cstr(s_displays[index].name) : VEX_STR_EMPTY;
 }
 
 i32 vex_sys_disc_display_current_width(i32 index)
