@@ -19,15 +19,37 @@
 #package core.structures
 
 /**
- * Lock-free atomic 64-bit reactive word engine with watcher registration and drain queues.
+ * Lock-free atomic 64-bit reactive word engine with inline observer slots and coalescing drain.
  *
- * Use `ReactiveEngine` as the core building block for thread-safe reactive values
- * (`ReactivePrimitive`, `ReactiveObject`, `ReactiveProbable`) that can wake
- * `core.concurrent.ReactiveThread` workers on mutation.
+ * Use `ReactiveEngine` as the low-level building block for thread-safe reactive cells
+ * (`ReactivePrimitive`, `ReactiveObject`, `ReactiveProbable`) that coalesce producer writes
+ * and dispatch callbacks on an owner thread or `core.concurrent.ReactiveThread`.
  *
- * Memory & `#hotcode`: `construct` allocates watcher tables; `load`, `store`, and
- * `drain` perform zero arena allocations (`#hotcode`-safe). Call `close(self)` and
- * `deconstruct(re)` when done.
+ * How it works:
+ * - Stores an `atomic<u64> value`, an `atomic<bool> dirty` flag, an owner-affine `shadow` word,
+ *   and 4 fixed inline observer slots per channel (`onSet0..3`, `onChanged0..3`, `onGet0..3`,
+ *   `onNull0..3`) with opaque `any` userdata pointers.
+ * - `store(word)` atomically writes `value` and sets `dirty = true` without invoking callbacks.
+ * - `drain()` clears `dirty`, reads `value`, fires `onSet*`, fires `onChanged*` if `value != shadow`
+ *   (updating `shadow`), and fires `onNull*` if `value == 0`. `load()` reads `value` atomically
+ *   and fires `onGet*` synchronously on the calling thread.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates only the `ReactiveEngine` handle itself in the active arena (all 16
+ *   observer slots live inline in the struct; no separate watcher tables are allocated).
+ * - `load`, `store`, `drain`, `watch*`, `unwatch*`, `observerCount`, `isDirty`, `isActive`,
+ *   and `close` perform zero allocations (`#hotcode`-safe if registered callbacks are `#hotcode`-safe).
+ * - Call `close(self)` before `deconstruct(re)` to clear observers and mark the engine inactive.
+ *
+ * Scope and Limitations:
+ * - Fixed capacity of 4 observers per channel; `watch*` returns `false` when all 4 slots are
+ *   full or `cb == null`.
+ * - Multiple `store` calls between `drain` calls coalesce into a single drained batch observing
+ *   only the latest word.
+ * - `store` and `load` use atomics for `value`/`dirty`, but `shadow` and observer registration
+ *   slots are non-atomic; `watch*`, `unwatch*`, `drain`, and `close` must run on the owner
+ *   thread (or under external synchronization).
+ * - `unwatch*` matches both `cb` and `userdata.ptr` identically.
  *
  * Example:
  * ```vex
@@ -80,9 +102,9 @@
  */
 class ReactiveEngine {
     struct {
-        atomic u64 value,
+        atomic<u64> value,
         u64 shadow,
-        atomic bool dirty,
+        atomic<bool> dirty,
         bool active,
         fn(u64, any) onSet0,
         any onSetData0,
@@ -127,9 +149,9 @@ class ReactiveEngine {
      * @param initialWord initial 64-bit value
      */
     construct(u64 initialWord) {
-        self.value = (atomic) initialWord;
+        self.value = initialWord;
         self.shadow = initialWord;
-        self.dirty = (atomic) false;
+        self.dirty = false;
         self.active = true;
         self.onSet0 = null;
         self.onSetData0 = (any) 0;
@@ -226,8 +248,8 @@ class ReactiveEngine {
      * @param word new 64-bit value
      */
     fn store(self, u64 word) {
-        self.value = (atomic) word;
-        self.dirty = (atomic) true;
+        self.value = word;
+        self.dirty = true;
     }
 
     /**
@@ -243,7 +265,7 @@ class ReactiveEngine {
         if (!self.dirty) {
             return false;
         }
-        self.dirty = (atomic) false;
+        self.dirty = false;
         u64 val = (u64) self.value;
         u64 old = self.shadow;
         if (self.onSet0 != null) {
