@@ -27,9 +27,23 @@
  * Use `KeyMap` to bind semantic actions to modifier chords, multi-tap sequences, or
  * hold-duration thresholds without duplicating raw key-code checks across UI views.
  *
- * Memory & `#hotcode`: `construct` and binding registration allocate in the active
- * arena; lookup and gesture classification perform zero allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(km)` when done.
+ * How it works: encodes `(gestureMode | modifiers | keyOrButtonCode)` into 64-bit combo
+ * IDs stored alongside `KeyMap(true)` callback slots. `resolve` scans active bindings
+ * against live `Key`/`Mouse` state, fires the highest-priority `KMODE_*` match whose
+ * modifier mask equals live modifiers, and consumes matching gestures.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `bind` allocate backing slices in the
+ * active arena (not `#hotcode`-safe); lookup, `buildCombo*`, and `resolve` perform zero
+ * allocations (`#hotcode`-safe). Always call `close(self)` before `deconstruct(km)`.
+ *
+ * Scope and Limitations:
+ * - Codes `< 32` (`MOUSE_ID_MAX`) are interpreted as `Mouse` buttons; codes `>= 32` as
+ *   `Key` codes.
+ * - `resolve` fires at most one binding per call (highest `KMODE_*` mask) and consumes
+ *   other matching gestures whose modifier masks do not match live modifiers.
+ * - `close(self)` frees internal binding arrays and slot wrappers, but does NOT
+ *   deconstruct attached `Key` or `Mouse` instances.
+ * - Single-threaded only; concurrent `bind`/`resolve` requires external synchronization.
  *
  * Example:
  * ```vex
