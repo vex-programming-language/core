@@ -23,9 +23,20 @@
  *
  * Use `TouchHandler` to register touch callbacks and attach them to a `Touch` hub.
  *
- * Memory & `#hotcode`: `construct` allocates the handle; all setters and `dispatch*`
- * methods run in O(1) time with zero allocations (`#hotcode`-safe if callbacks are).
- * Release with `deconstruct(th)`.
+ * How it works: stores four nullable function-pointer fields (`onTouchDown`, `onTouchUp`,
+ * `onTouchMove`, `onTouchCancel`) and invokes the matching callback in O(1).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe); all setters and `dispatch*` methods run in O(1) time with zero
+ * allocations (`#hotcode`-safe provided registered callbacks are `#hotcode`-safe). Release
+ * with `deconstruct(th)`.
+ *
+ * Scope and Limitations:
+ * - Single callback per event slot; setting a new callback overwrites any prior callback
+ *   on that slot (`null` clears it).
+ * - Dispatches synchronously on the caller's thread.
+ * - Single-threaded configuration; mutating callbacks concurrently with dispatch requires
+ *   external synchronization.
  *
  * Example:
  * ```vex
