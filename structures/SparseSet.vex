@@ -20,19 +20,41 @@
 
 
 /**
- * O(1) ECS-style sparse-to-dense entity/component set with fixed capacity and stride.
+ * O(1) ECS-style sparse-to-dense entity/component set with fixed capacity and optional byte stride.
  *
- * Use `SparseSet` for cache-dense iteration over active entities while supporting O(1)
- * insert, remove (swap-and-pop), and membership lookup by entity ID (`0 .. maxEntities - 1`).
+ * Use `SparseSet` for cache-dense iteration over active entities (`denseEntities`, `denseData`)
+ * while supporting O(1) insert, swap-remove, and membership lookup by integer entity ID in
+ * `[0, maxEntities)`.
  *
- * Memory & `#hotcode`: `construct` allocates the sparse, dense, and payload arrays once.
- * All runtime insert, remove, contains, and lookup methods run in O(1) time with zero
- * allocations (`#hotcode`-safe). Release with `deconstruct(ss)`.
+ * How it works:
+ * - Maintains `sparse[maxEntities]` (mapping `entityId -> denseIndex`, initialized to `-1`),
+ *   `dense[capacity]` (mapping `denseIndex -> entityId`), and an optional tightly packed
+ *   `data[capacity * stride]` byte buffer.
+ * - `remove(entityId)` moves the last dense entry (and its `stride` component bytes) into the
+ *   vacated slot so `dense[0..count)` stays contiguous without holes.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates `dense[capacity]`, `sparse[maxEntities]`, and `data[capacity * stride]`
+ *   (or `u8[0]` when `stride == 0`) once in the active arena.
+ * - Every post-construction method (`add`, `addSlot`, `remove`, `contains`, `get`, `set`,
+ *   `getSlot`, `denseEntities`, `denseData`, `count`, `exhaustionCount`) performs zero
+ *   allocations and is `#hotcode`-safe.
+ * - Call `close(self)` before `deconstruct(ss)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Fixed capacity: `add` returns `false` and increments `exhaustionCount` when full or when
+ *   `entityId` is outside `[0, maxEntities)`.
+ * - `remove` uses swap-and-pop, so dense iteration order is NOT stable across removals.
+ * - `addSlot` and `getSlot` return borrowed views into `self.data` that become invalid after
+ *   `remove` (if swapped) or `close`; they return an empty slice when `stride == 0`.
+ * - Single-threaded; no internal locking.
  *
  * Example:
  * ```vex
  * SparseSet ss = SparseSet(64, 1024, 8);
+ * ss.add(7);
  * bytes n = ss.count();
+ * ss.close();
  * deconstruct(ss);
  * ```
  *
