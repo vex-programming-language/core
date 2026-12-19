@@ -19,27 +19,49 @@
 #package core.primitive
 
 /**
- * Stack-value asynchronous result cell holding a value that resolves once.
+ * Stack-value single-resolution asynchronous result cell for one-shot values.
  *
- * Use `future<T>` for thread, I/O, or network results that arrive later. Use
- * `core.primitive.maybe<T>` for synchronous presence/absence and `core.primitive.lazy<T>`
- * for on-demand deferred computation.
+ * Use `future<T>` when a producer publishes a result later and a consumer polls
+ * or reads it once ready. Use `core.primitive.Maybe` (`maybe<T>`) for synchronous
+ * presence/absence, `core.primitive.Lazy` (`lazy<T>`) for on-demand deferred
+ * computation, and `core.primitive.Mail` (`mail<T>`) for continuous multi-frame
+ * snapshot streams.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: stores `{ T value; atomic<bool> ready; }` on the stack. Plain
+ * reads (`T v = f;`) load `ready` with `memory_order_acquire` and return `value`
+ * when ready or a zero-initialized `T` (`{0}`) while still pending. Direct
+ * assignment (`f = result;`) writes `value` and publishes `ready = true` with
+ * `memory_order_release`; assigning `null` zeroes `value` and clears `ready`
+ * with `memory_order_release`.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation across initialization, resolution, and polling (`#hotcode`-safe).
+ * Never requires `deconstruct(...)` for scalar payloads.
+ *
+ * Scope and Limitations:
+ * - Single-writer resolution only: `resolve(self, result)` checks `if (self.ready)`
+ *   before writing `self.value` and setting `self.ready = true` without a CAS
+ *   guard, so two threads calling `resolve` concurrently can race.
+ * - Non-blocking only: reading an unresolved `future<T>` does NOT sleep or wait;
+ *   it immediately returns zero-initialized `T` (`{0}`). Check `isReady(self)` or
+ *   use `getOr(self, fallback)` to distinguish pending from a real zero result.
+ * - Direct assignment (`f = val`) overwrites `value` unconditionally, unlike
+ *   `resolve(self, val)` which rejects writes after the first completion.
+ * - Resetting via `f = null` does NOT call `deconstruct(...)` on an owned handle.
  *
  * Example:
  * ```vex
- * future<u32> pending = 0;
- * pending = 42;
- * u32 code = pending;
+ * future<u32> pending = (u32) 0;
+ * Future.resolve(pending, (u32) 42);
+ * u32 code = Future.getOr(pending, (u32) 99);
  * ```
  *
- * @field value resolved payload (default until `ready` is true)
- * @field ready atomic completion flag
- * @see core.primitive.maybe
- * @see core.primitive.lazy
- * @see core.primitive.sync
+ * @field value resolved payload (zero-initialized until `ready` becomes true)
+ * @field ready atomic acquire/release completion flag
+ * @see core.primitive.Maybe
+ * @see core.primitive.Lazy
+ * @see core.primitive.Mail
+ * @see core.primitive.Sync
  */
 class Future<T> {
 
@@ -48,18 +70,19 @@ class Future<T> {
     }
 
     struct {
-        atomic bool ready
+        atomic<bool> ready
     }
 
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this future has been resolved.
+     * Reports whether this future has been resolved (`self.ready == true`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Performs an atomic acquire load on `self.ready`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self future instance
-     * @return true when resolved
+     * @return true when resolved, or false while pending
      */
     #hotcode
     bool isReady(self) {
@@ -67,14 +90,19 @@ class Future<T> {
     }
 
     /**
-     * Resolves this future once with `result`.
+     * Resolves this future once with `result` if not already resolved.
      *
-     * Subsequent calls after resolution return false without overwriting `value`.
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Returns `false` without modifying `self.value` when `self.ready` is already
+     * true. Otherwise writes `self.value = result` and publishes `self.ready = true`
+     * with release semantics.
+     *
+     * Scope and Limitations: intended for a single producer; concurrent calls to
+     * `resolve` from multiple threads are not serialized by CAS. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self   future instance
      * @param result resolved value to publish
-     * @return true if this call resolved the future, false if already resolved
+     * @return true if this call resolved the future, or false if already resolved
      */
     #hotcode
     bool resolve(self, T result) {
@@ -82,18 +110,20 @@ class Future<T> {
             return false;
         }
         self.value = result;
-        self.ready = (atomic) true;
+        self.ready = true;
         return true;
     }
 
     /**
-     * Returns the resolved value when ready, or `fallback` if still pending.
+     * Returns the resolved payload when `self.ready` is true, or `fallback` while pending.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Prefer `getOr` over a raw read when a legitimate zero result must be
+     * distinguished from an unresolved future. O(1) time, zero allocations
+     * (`#hotcode`-safe).
      *
      * @param self     future instance
-     * @param fallback value returned while unresolved
-     * @return resolved value or fallback
+     * @param fallback value returned while `self.ready` is false
+     * @return resolved `self.value` if ready, otherwise `fallback`
      */
     #hotcode
     T getOr(self, T fallback) {
