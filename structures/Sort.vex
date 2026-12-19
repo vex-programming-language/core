@@ -20,17 +20,40 @@
 
 
 /**
- * Stateless sorting algorithms including `pdqSort` (pattern-defeating quicksort),
- * `driftSort` (adaptive stable run-merging sort), `quickSort`, `mergeSort`, `heapSort`,
- * `insertionSort`, `selectionSort`, `bubbleSort`, and LSD `radixSort`.
+ * Stateless sorting and partitioning algorithms over typed slices and byte-strided buffers.
  *
- * Use `Sort.pdqSort*` for fast O(n log n) worst-case unstable sorting that drops to O(n)
- * on sorted, reverse-sorted, or duplicate-heavy inputs. Use `Sort.driftSort*` when
- * stability matters (preserving equal-key order) while staying O(n) on pre-existing runs.
+ * Use `Sort.pdqSort*` for fast O(n log n) worst-case unstable in-place sorting that drops to
+ * O(n) on sorted, reverse-sorted, or duplicate-heavy inputs. Use `Sort.driftSort*` when
+ * stability matters (preserving equal-key order) while staying O(n) on natural runs. Use
+ * `radixSortUint32`, `radixSortUint64`, or `radixSortPairsUint64` for linear-time unsigned
+ * integer sorting.
  *
- * Memory & `#hotcode`: `pdqSort*`, `quickSort`, `heapSort`, `insertionSort`,
- * `selectionSort`, and `bubbleSort` operate strictly in place (`#hotcode`-safe).
- * `driftSort*`, `mergeSort`, and `radixSort*` use scratch buffers.
+ * How it works:
+ * - `pdqSort` / `pdqSortI32` / `pdqSortI64` / `pdqSortF64`: pattern-defeating quicksort with
+ *   Tukey ninther / median-of-3 pivot selection, equal-key partitioning, partial insertion sort
+ *   shortcut (8-move budget), insertion sort for `<= 24` elements, and heapsort fallback after
+ *   `floor(log2(n))` unbalanced partitions.
+ * - `driftSort` / `driftSortI32` / `driftSortI64` / `driftSortF64`: detects ascending and
+ *   strictly descending runs, extends runs shorter than 24 with insertion sort, and stably
+ *   merges adjacent runs.
+ * - Also provides `quickSort` (introsort), `mergeSort` (bottom-up stable), `heapSort`,
+ *   `insertionSort`, `selectionSort`, `bubbleSort`, `partitionInt32`, and 8-bit LSD radix sorts.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}`.
+ * - `pdqSort*`, `quickSort`, `heapSort`, `insertionSort`, `selectionSort`, `bubbleSort`, and
+ *   `partitionInt32` operate strictly in place with zero allocations (`#hotcode`-safe).
+ * - `driftSort*`, `mergeSort`, and `radixSort*` allocate and free temporary arena scratch/index
+ *   slices internally and are NOT `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `pdqSortF64` and `driftSortF64` assume finite `f64` inputs; `NaN` values violate strict
+ *   weak ordering and can yield unsorted output.
+ * - Byte-strided comparators receive `(offsetA, offsetB)` in bytes (not element indices) and
+ *   must define a strict weak ordering (`< 0`, `0`, `> 0`).
+ * - `mergeSort` and byte-strided `driftSort` require a caller-owned `scratch` slice of at
+ *   least `count * elementSize` bytes in addition to their internal index buffers.
+ * - Thread-safe on disjoint slices; concurrent mutation of overlapping slices is unsafe.
  *
  * Example:
  * ```vex
@@ -40,7 +63,7 @@
  * deconstruct(xs);
  * ```
  *
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 class Sort {
     /**
@@ -134,10 +157,10 @@ class Sort {
     }
 
     /**
-     * Sorts count elements in place using insertion sort.
+     * Sorts `count` elements in place using stable insertion sort.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(n^2) worst-case / O(n) nearly-sorted time, zero allocations (`#hotcode`-safe).
+     * Returns `false` without crashing when preconditions or bounds are not met.
      *
      * @param values      target byte slice
      * @param count       number of elements
@@ -266,10 +289,10 @@ class Sort {
     }
 
     /**
-     * Sorts count elements in place using heapsort.
+     * Sorts `count` elements in place using unstable heapsort.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(n log n) worst-case time, zero allocations (`#hotcode`-safe). Returns `false`
+     * without crashing when preconditions or bounds are not met.
      *
      * @param values      target byte slice
      * @param count       number of elements
