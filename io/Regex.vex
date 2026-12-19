@@ -33,15 +33,32 @@
  * and capture-group extraction (`Span`). Construct once, check `isValid(self)` (or
  * `error(self)` on failure), and reuse across many subjects.
  *
- * Memory & `#hotcode`: `construct` compiles the pattern into `RegexProgram` and
- * `CharClass[]` tables. Matching methods reuse internal VM state. Always call
- * `close(self)` and `deconstruct(re)` when done.
+ * How it works: `construct` parses `pattern` with `RegexParser` into a `NodeList` AST
+ * and `CharClass[]` 256-bit byte bitmaps, then lowers the AST to `RegexProgram`
+ * Thompson-NFA bytecode. Each `isMatch`, `isFullMatch`, `find`, or `findGroups` call
+ * creates a transient `RegexVm` over that compiled program and closes it before return.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` compiles and owns `RegexProgram` and
+ * `CharClass[]`; matching calls allocate and close a transient `RegexVm` per call (not
+ * `#hotcode`-safe). Metadata getters (`isValid`, `error`, `pattern`, `flags`,
+ * `groupCount`, `instCount`, `classCount`) are O(1) `#hotcode`-safe. Call `close(self)`
+ * before `deconstruct(re)`.
+ *
+ * Scope and Limitations:
+ * - Byte-level (ASCII/UTF-8 byte) NFA; no Unicode property classes (`\p{...}`),
+ *   backreferences, lookarounds, or lazy/possessive quantifiers.
+ * - Compiler ceilings inherited from `RegexParser`/`RegexProgram`: `MAX_NODES = 8192`,
+ *   `MAX_CLASSES = 4096`, `MAX_DEPTH = 128`, `MAX_REPEAT = 1000`, `MAX_PROGRAM = 32768`.
+ * - Matching methods allocate a transient `RegexVm` per call; use `RegexVm` directly
+ *   if you need to amortize VM allocation across many subjects.
+ * - `close(self)` must be called before `deconstruct(re)` to free `program` and
+ *   `classes`.
  *
  * Example:
  * ```vex
  * Regex re = Regex("[a-z]+");
  * if (re.isValid()) {
- *     bool ok = re.isValid();
+ *     bool ok = re.isMatch("abc");
  * }
  * re.close();
  * deconstruct(re);
@@ -267,8 +284,8 @@ class Regex {
     /**
      * Returns true when the pattern matches anywhere in subject.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Allocates and closes a transient `RegexVm` per call (not `#hotcode`-safe). Returns
+     * `false` without crashing when `self.valid` is false.
      *
      * @param self    Regex instance
      * @param subject subject string
@@ -290,8 +307,8 @@ class Regex {
     /**
      * Returns true when the pattern matches and consumes the entire subject.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Allocates and closes a transient `RegexVm` per call (not `#hotcode`-safe). Returns
+     * `false` without crashing when `self.valid` is false.
      *
      * @param self    Regex instance
      * @param subject subject string
@@ -318,7 +335,7 @@ class Regex {
     /**
      * Finds the first leftmost match in subject[0..length) and returns its Span.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates and closes a transient `RegexVm` per call (not `#hotcode`-safe).
      *
      * @param self    Regex instance
      * @param subject subject string
@@ -343,7 +360,8 @@ class Regex {
     /**
      * Finds the first leftmost match and writes group spans into outSpans.
      *
-     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     * Allocates and closes a transient `RegexVm` per call (not `#hotcode`-safe).
+     * Writes at most `outSpans.len` spans.
      *
      * @param self     Regex instance
      * @param subject  subject string
