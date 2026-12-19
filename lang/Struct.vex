@@ -19,18 +19,36 @@
 #package core.lang
 
 /**
- * Relational and Structure-of-Arrays (SoA) database join operations over key columns.
+ * Relational and Structure-of-Arrays (SoA) database join operations over `i64[]`
+ * and `string[]` key columns.
  *
- * Join methods (`innerJoin`, `join`, `leftJoin`, `rightJoin`, `fullJoin`) return
- * a newly allocated `i64[]` containing packed `(leftIdx, rightIdx)` index pairs
- * with length `2 * pairCount`. Unmatched rows use `(i64) -1` as the sentinel
- * index. `semiJoin` and `antiJoin` return a 1D `i64[]` of matching or unmatched
- * left row indices.
+ * Use `Struct` to join parallel SoA key columns (`innerJoin`/`join`, `leftJoin`,
+ * `rightJoin`, `fullJoin`, `semiJoin`, `antiJoin`) and inspect the resulting index
+ * pairs (`pairCount`, `leftAt`, `rightAt`, `hasLeft`, `hasRight`) or key counts
+ * (`groupCount`, `distinctCount`). Use `core.lang.Array` for general slice utilities.
  *
- * Ownership: every join method allocates a caller-owned `i64[]` slice that
- * should be released with `deconstruct(...)`. Accessor and counting helpers
- * (`pairCount`, `leftAt`, `rightAt`, `hasLeft`, `hasRight`, `groupCount`,
- * `distinctCount`) never allocate and are `#hotcode`-safe.
+ * How it works:
+ * Join methods execute a two-pass nested-loop scan over `leftKeys` and `rightKeys`
+ * (pass 1 counts exact matches, pass 2 populates a newly allocated `i64[]`). Pair
+ * joins pack `(leftIdx, rightIdx)` sequentially in an `i64[2 * pairCount]` slice using
+ * `(i64) -1` as the unmatched sentinel; `semiJoin` and `antiJoin` return a 1D `i64[]`
+ * of matching or unmatched left row indices.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every join method
+ * allocates a caller-owned `i64[]` in the active arena (not `#hotcode`-safe); release
+ * it with `deconstruct(...)`. Accessor and counting helpers (`pairCount`, `leftAt`,
+ * `rightAt`, `hasLeft`, `hasRight`, `groupCount`, `distinctCount`) perform zero
+ * allocations and are explicitly `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Nested-loop O(n * m) joins and O(n^2) `distinctCount` with no hash table or sort
+ *   index; intended for small-to-medium SoA columns, not million-row tables.
+ * - Equality joins on `i64[]` and `string[]` keys only (no inequality predicates,
+ *   composite keys, or generic key types).
+ * - `groupCount` and `distinctCount` accept `i64[]` only (no `string[]` overloads).
+ * - Duplicate keys produce the full Cartesian product of matching pairs in `innerJoin`,
+ *   `leftJoin`, `rightJoin`, and `fullJoin`.
  *
  * Example:
  * ```vex
@@ -46,7 +64,7 @@
  * deconstruct(leftPairs);
  * ```
  *
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 class Struct {
     /**
