@@ -19,16 +19,35 @@
 #package core.lang
 
 /**
- * Cold compile-time metadata reflection for functions, methods, and inline lambdas.
+ * Cold compile-time metadata reflection and dynamic export lookup for functions,
+ * methods, and inline lambdas.
  *
- * `Function` cannot be constructed; callers acquire metadata directly from an
- * existing method reference (`Console::print`, `MyMath::noise`) or anonymous
- * inline lambda (`(u32 x) { return x; }`, whose name resolves to `"anonymous"`).
- * All queries resolve to static read-only constants with zero heap allocation
- * and zero overhead on ordinary function calls.
+ * Use `Function` to inspect a function reference's name, `#discrete`/`#hotcode`/`#intrinsic`
+ * qualifiers, raw code address, or to resolve an `#export` symbol from a dynamically loaded
+ * `.vexc` module (`Compiler.load`). Use `core.lang.Class` for class/field/method annotation
+ * metadata and `core.lang.Compiler` for compiling or loading modules.
  *
- * Memory & `#hotcode`: every method is a zero-allocation compiler intrinsic and
- * is `#hotcode`-safe.
+ * How it works:
+ * All methods are `#intrinsic` hooks lowered by the compiler. Metadata queries (`getName`,
+ * `getFullName`, `isDiscrete`, `isHotcode`, `isIntrinsic`, `address`) fold to static
+ * read-only constants at compile time for direct method references (`Console::print`,
+ * `MyMath::noise`) and inline lambdas (`(u32 x) { return x; }`), adding zero runtime
+ * overhead to ordinary calls. `Function.get(mod, name)` performs a cold symbol lookup in
+ * the loaded `.vexc` module descriptor.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). All metadata intrinsics
+ * perform zero allocations and are `#hotcode`-safe. `Function.get` is a cold lookup meant
+ * to be cached before entering hot paths.
+ *
+ * Scope and Limitations:
+ * - Inline lambdas and dynamic function-pointer variables report `"anonymous"` for both
+ *   `getName` and `getFullName`.
+ * - `address(fnRef)` returns `0` for bodyless `#intrinsic` declarations that have no
+ *   standalone compiled C symbol.
+ * - `Function.get(mod, name)` only resolves symbols explicitly annotated `#export` in the
+ *   loaded module and returns `null` when missing.
+ * - Read-only reflection; does not inspect parameter types, return types, or call stacks.
  *
  * Example:
  * ```vex
@@ -38,6 +57,7 @@
  * ```
  *
  * @see core.lang.Class
+ * @see core.lang.Compiler
  * @see core.lang.Object
  */
 class Function {
