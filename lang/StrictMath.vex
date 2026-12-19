@@ -20,19 +20,41 @@
 
 /**
  * Full-precision IEEE-754 double- (`f64`, default and `*d`) and single-precision
- * (`f32`, `*f`) math library backed by host `math.h`.
+ * (`f32`, `*f`) math library backed by host `<math.h>`, plus cross-platform
+ * deterministic FDLIBM-grade software routines (`*Fdlibm`).
  *
- * Unsuffixed methods (`sin`, `cos`, `sqrt`, etc.) operate on `f64` by default.
- * Use `*f` for explicit `f32` or `*d` for explicit `f64`. Prefer `core.lang.Math`
- * as the unified entry point for both strict and fast (`f*`) operations.
+ * Use `StrictMath` when you need full libm functions beyond `core.lang.Math`
+ * (`cbrt`, `hypot`, `fma`, `expm1`, `log1p`, `log2`, `log10`, `sinh`/`cosh`,
+ * `asinh`/`acosh`/`atanh`, `fmod`, `remainder`, `copysign`, `erf`/`erfc`,
+ * `tgamma`/`lgamma`, `rint`/`nearbyint`), or bit-reproducible cross-platform
+ * transcendentals (`sinFdlibm`, `cosFdlibm`, `tanFdlibm`, `logFdlibm`, `log10Fdlibm`).
+ * Use `core.lang.Math` for unified overloaded `#intrinsic` GPU/CPU math and
+ * `core.lang.FastMath` for branchless software approximations.
  *
- * Memory & `#discrete`: stateless utility class; every method performs zero allocations,
- * is `#discrete` (GPU-lowerable), and implies `#hotcode`.
+ * How it works:
+ * Wraps the class-private `#extern "math.h"` C99/C23 libm functions for `#discrete`
+ * methods, and implements `*Fdlibm` in pure Vex using Cody-Waite split-constant `pi/2`
+ * reduction and Sun FDLIBM kernel polynomials.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method runs in
+ * O(1) time with zero allocations (`#hotcode`-safe). Host `<math.h>` wrappers are
+ * `#discrete` (which implies `#hotcode`); `*Fdlibm` routines are `#hotcode` (CPU).
+ *
+ * Scope and Limitations:
+ * - Libm wrappers inherit host platform `<math.h>` rounding/ULP behavior; use
+ *   `*Fdlibm` when identical cross-platform bit results are required.
+ * - `invSqrt*` returns `0.0` for `x <= 0`; `tanFdlibm` returns `0.0d` when `cos == 0`;
+ *   `logFdlibm` and `log10Fdlibm` return `0.0d` for `x <= 0` instead of `NaN`/`-Inf`.
+ * - Extended functions (`asinh`, `acosh`, `atanh`, `fmod`, `remainder`, `copysign`,
+ *   `erf`, `erfc`, `tgamma`, `lgamma`) and all `*Fdlibm` methods are `f64`-only.
+ * - `#extern "math.h"` is class-private and not directly callable outside `StrictMath`.
  *
  * Example:
  * ```vex
  * f64 r = StrictMath.sqrt(2.0d);
  * f32 s = StrictMath.sinf(1.0f);
+ * f64 det = StrictMath.sinFdlibm(1.0d);
  * ```
  *
  * @see core.lang.Math
@@ -47,7 +69,7 @@ class StrictMath {
     #final f64 DEG_TO_RAD = 0.01745329251994329577d;
     #final f64 RAD_TO_DEG = 57.2957795130823208768d;
 
-    extern "math.h" {
+    #extern "math.h" {
         f32 sinf(...);
         f32 cosf(...);
         f32 tanf(...);
