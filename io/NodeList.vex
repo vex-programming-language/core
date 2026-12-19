@@ -23,11 +23,23 @@
  * Flat index-addressed AST node pool used internally by `RegexParser` and `RegexProgram`.
  *
  * Use `NodeList` to store parsed regex AST nodes in parallel arena slices indexed by
- * `u32` node IDs with zero pointer chasing.
+ * `u32` node IDs with zero pointer chasing. Most callers should use `core.io.Regex`.
  *
- * Memory & `#hotcode`: `construct` and `add` (when growing) allocate arena slices.
- * All `*At` accessors and `count` run in O(1) time with zero allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(nl)` when done.
+ * How it works: stores node attributes across 8 parallel arena slices (`kinds`,
+ * `litBytes`, `a`, `b`, `repMin`, `repMax`, `group`, `clsIndex`). Starts at capacity 0
+ * and doubles from `SEED_CAPACITY = 64` when `add` needs more room.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` initializes empty zero-length slices; `add`
+ * allocates/reallocates all 8 parallel slices when growing (not `#hotcode`-safe). All
+ * `*At` getters, `set*` setters, and `count` run in O(1) time with zero allocations
+ * (`#hotcode`-safe). Call `close(self)` before `deconstruct(nl)`.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; no internal synchronization.
+ * - `*At` getters return `0` on out-of-range indices; `set*` setters are silent no-ops
+ *   when `index >= count`.
+ * - `add` returns `NODE_NONE` (`0xFFFFFFFF`) if growth or indexing fails.
+ * - `close(self)` must be called before `deconstruct(nl)` to release the 8 slices.
  *
  * Example:
  * ```vex
@@ -233,7 +245,8 @@ class NodeList {
     /**
      * Appends a zeroed node of the given kind and returns its index.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Amortized O(1) time; may allocate and copy all 8 parallel slices when growing from
+     * `SEED_CAPACITY = 64` (not `#hotcode`-safe).
      *
      * @param self NodeList instance
      * @param kind node kind tag
