@@ -22,13 +22,34 @@
 /**
  * Immutable runtime type descriptor for a vex lang class.
  *
- * Every class that declares a `struct {}` emits a static `Class` descriptor
- * holding its exact case-sensitive name and underlying payload byte width.
- * Boxed `any` values carry a pointer to their `Class` descriptor so callers
- * can inspect or validate dynamic values before unboxing without reflection
- * overhead on normal typed handles.
+ * Use `Class` to inspect a class's name, payload struct byte width, boxed `any`
+ * runtime type, handle identity, or runtime-retained `#annotation` metadata on
+ * the class, its fields, or its methods. Use `core.lang.Type` for compile-time
+ * primitive/type-tag queries and `core.lang.Function` for function metadata.
  *
- * All methods on `Class` are zero-allocation compiler intrinsics (`#hotcode`-safe).
+ * How it works:
+ * Every class declaring a `struct {}` emits a static read-only `Class` descriptor
+ * holding `#final string name` and `#final bytes size`, plus a static table of
+ * runtime-retained annotations. Boxed `any` values carry a pointer to their
+ * `Class` descriptor so `Class.of` and `Class.isInstance` work without per-object
+ * reflection overhead on typed handles. All methods are `#intrinsic` hooks
+ * lowered directly by the compiler.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Descriptors live in static read-only memory; callers never construct or
+ * `deconstruct` a `Class`. All methods perform zero allocations and are
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Read-only metadata; you cannot mutate class layouts, fields, or annotations
+ *   at runtime.
+ * - `Class.of(value)` returns `null` for naked untyped `any` values; `name(null)`
+ *   returns `""`, `size(null)` returns `0`, and `isInstance(v, null)` returns
+ *   `false`.
+ * - Only annotations retained at runtime appear in `hasAnnotation`,
+ *   `annotationCount`, `annotationName`, `annotationArg`, `field*`, and `method*`.
+ * - `Class.equals(a, b)` checks handle identity (pointer + generation), not
+ *   structural field equality.
  *
  * Example:
  * ```vex
@@ -41,6 +62,8 @@
  * @field name exact case-sensitive class name
  * @field size byte size of the underlying instance struct
  * @see core.lang.Object
+ * @see core.lang.Type
+ * @see core.lang.Function
  */
 class Class {
     struct {
@@ -116,49 +139,146 @@ class Class {
 
     /**
      * Returns true when class `mod` carries a runtime-retained annotation named `annotName`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod       runtime Class descriptor
+     * @param annotName exact annotation name (without leading `#`)
+     * @return true when the annotation is present on `mod`
      */
     #intrinsic
     bool hasAnnotation(Class mod, string annotName);
 
     /**
      * Returns the number of runtime-retained annotations attached to class `mod`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod runtime Class descriptor
+     * @return count of runtime-retained annotations on `mod`, or 0 when `mod` is null
      */
     #intrinsic
     bytes annotationCount(Class mod);
 
     /**
      * Returns the name of the runtime-retained annotation at `idx` on class `mod`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod runtime Class descriptor
+     * @param idx zero-based annotation index (< `annotationCount(mod)`)
+     * @return annotation name string, or "" when out of range
      */
     #intrinsic
     string annotationName(Class mod, bytes idx);
 
     /**
      * Returns the stringified argument at `argIdx` for `annotName` on class `mod`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod       runtime Class descriptor
+     * @param annotName exact annotation name
+     * @param argIdx    zero-based argument index
+     * @return stringified argument value, or "" when missing or out of range
      */
     #intrinsic
     string annotationArg(Class mod, string annotName, bytes argIdx);
 
     /**
      * Returns true when field `fieldName` on class `mod` carries `annotName`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod       runtime Class descriptor
+     * @param fieldName exact struct field name
+     * @param annotName exact annotation name
+     * @return true when `fieldName` carries `annotName`
      */
     #intrinsic
     bool fieldHasAnnotation(Class mod, string fieldName, string annotName);
 
     /**
      * Returns the stringified argument at `argIdx` for `annotName` on `fieldName`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod       runtime Class descriptor
+     * @param fieldName exact struct field name
+     * @param annotName exact annotation name
+     * @param argIdx    zero-based argument index
+     * @return stringified argument value, or "" when missing or out of range
      */
     #intrinsic
     string fieldAnnotationArg(Class mod, string fieldName, string annotName, bytes argIdx);
 
     /**
      * Returns true when method `methodName` on class `mod` carries `annotName`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod        runtime Class descriptor
+     * @param methodName exact method name
+     * @param annotName  exact annotation name
+     * @return true when `methodName` carries `annotName`
      */
     #intrinsic
     bool methodHasAnnotation(Class mod, string methodName, string annotName);
 
     /**
      * Returns the stringified argument at `argIdx` for `annotName` on `methodName`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param mod        runtime Class descriptor
+     * @param methodName exact method name
+     * @param annotName  exact annotation name
+     * @param argIdx     zero-based argument index
+     * @return stringified argument value, or "" when missing or out of range
      */
     #intrinsic
     string methodAnnotationArg(Class mod, string methodName, string annotName, bytes argIdx);
+
+    /**
+     * Returns a static read-only slice of `Field` descriptors for every
+     * reflectable non-private field declared on `cls` (including inherited
+     * struct fields).
+     *
+     * Zero allocations (`#hotcode`-safe). Returns an empty slice when `cls`
+     * is null or declares no reflectable fields.
+     *
+     * @param cls runtime Class descriptor (may be null)
+     * @return static read-only slice of `Field` descriptors
+     * @see core.lang.Field
+     */
+    #intrinsic
+    Field[] fields(Class cls);
+
+    /**
+     * Returns a static read-only slice of non-private method names declared
+     * on `cls` (excluding constructors, destructors, and `#interface`
+     * definitions).
+     *
+     * Zero allocations (`#hotcode`-safe). Returns an empty slice when `cls`
+     * is null or declares no public functions.
+     *
+     * @param cls runtime Class descriptor (may be null)
+     * @return static read-only slice of method name strings
+     */
+    #intrinsic
+    string[] functions(Class cls);
+
+    /**
+     * Returns a static read-only slice of `"Owner::method"` names for every
+     * `#interface` function adopted by `cls` via `#implements` (including
+     * entries inherited from parent classes).
+     *
+     * Zero allocations (`#hotcode`-safe). Returns an empty slice when `cls`
+     * is null or implements no interfaces.
+     *
+     * @param cls runtime Class descriptor (may be null)
+     * @return static read-only slice of `"Owner::method"` interface strings
+     */
+    #intrinsic
+    string[] interfaces(Class cls);
 }
