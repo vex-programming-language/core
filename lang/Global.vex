@@ -21,15 +21,32 @@
 #import core.re.SpinLock
 
 /**
- * Synchronized shared `u64` cell with atomic reads, locked writes, and compare-and-set.
+ * Synchronized shared `u64` cell with lock-free atomic reads and spinlock-guarded
+ * non-blocking writes and compare-and-set.
  *
- * Use `Global` for cross-thread shared configuration words, counters, or handles where
- * atomic visibility and CAS updates are required. Use `core.lang.Local` for per-thread
- * isolated storage instead.
+ * Use `Global` for cross-thread shared configuration words, counters, or packed handles.
+ * Use `core.lang.Local` for per-thread slot storage, `core.primitive.Future` for one-shot
+ * single-assignment publication, or `core.concurrent.Atomic` / `core.re.Sync` for
+ * stronger atomic/blocking synchronization.
  *
- * Memory & `#hotcode`: `construct` allocates the handle and `SpinLock`. `get`, `set`,
- * and `compareAndSet` perform zero allocations (`#hotcode`-safe). Release with
- * `deconstruct(g)`.
+ * How it works:
+ * Stores `atomic<u64> value` alongside a `SpinLock lock`. `get(self)` reads `value`
+ * directly without locking. `set(self, value)` and `compareAndSet(self, expected, value)`
+ * attempt a single non-blocking `SpinLock.tryLock(self.lock, 0)` before updating `value`
+ * and unlocking.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates both the `Global` handle and its internal `SpinLock` in the
+ * active arena (not `#hotcode`-safe). `get`, `set`, and `compareAndSet` perform zero
+ * allocations (`#hotcode`-safe). Release with `deconstruct(g)` (the internal `SpinLock`
+ * is reclaimed with the arena).
+ *
+ * Scope and Limitations:
+ * - Both `set` and `compareAndSet` use a single non-blocking `SpinLock.tryLock(lock, 0)`
+ *   with zero spin retries: under concurrent writer contention, `set` silently drops the
+ *   write without error and `compareAndSet` returns `false` even if `value == expected`.
+ * - Stores a raw `u64` payload only; no generic typing or waiting/notification.
+ * - No `close()` method; ensure no threads access the handle before `deconstruct(g)`.
  *
  * Example:
  * ```vex
@@ -42,11 +59,12 @@
  * @field value shared atomic 64-bit payload
  * @field lock  spinlock serializing compare-and-set and store operations
  * @see core.lang.Local
- * @see core.lang.Future
+ * @see core.primitive.Future
+ * @see core.concurrent.Atomic
  */
 class Global {
     struct {
-        atomic u64 value,
+        atomic<u64> value,
         SpinLock lock
     }
 
@@ -59,7 +77,7 @@ class Global {
      * @param initialValue starting 64-bit payload
      */
     construct(u64 initialValue) {
-        self.value = (atomic) initialValue;
+        self.value = initialValue;
         self.lock = SpinLock();
     }
 
@@ -76,9 +94,11 @@ class Global {
     }
 
     /**
-     * Stores a new 64-bit value.
+     * Attempts a single non-blocking store of a new 64-bit value.
      *
-     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
+     * Uses `SpinLock.tryLock(self.lock, 0)`; if another thread currently holds the lock,
+     * this call returns immediately without updating `value`. Zero arena allocations
+     * (`#hotcode`-safe).
      *
      * @param self  global instance
      * @param value new 64-bit payload
@@ -87,20 +107,21 @@ class Global {
         if (!SpinLock.tryLock(self.lock, (u64) 0)) {
             return;
         }
-        self.value = (atomic) value;
+        self.value = value;
         SpinLock.unlock(self.lock);
     }
 
     /**
-     * Atomically replaces expected with value if the current value matches expected.
+     * Attempts a single non-blocking compare-and-set replacing `expected` with `value`.
      *
-     * Synchronized via lock/atomic state; zero arena allocations (`#hotcode`-safe).
-     * Returns `false` without crashing when preconditions or bounds are not met.
+     * Uses `SpinLock.tryLock(self.lock, 0)`; returns `false` if the current value does
+     * not match `expected` OR if another thread currently holds `self.lock`. Zero arena
+     * allocations (`#hotcode`-safe).
      *
      * @param self     global instance
      * @param expected expected current value
      * @param value    replacement value
-     * @return true if the comparison matched and the update succeeded
+     * @return true if the lock was acquired, value matched expected, and the store succeeded
      */
     bool compareAndSet(self, u64 expected, u64 value) {
         if (!SpinLock.tryLock(self.lock, (u64) 0)) {
@@ -108,7 +129,7 @@ class Global {
         }
         bool matched = ((u64) self.value == expected);
         if (matched) {
-            self.value = (atomic) value;
+            self.value = value;
         }
         SpinLock.unlock(self.lock);
         return matched;
