@@ -19,18 +19,36 @@
 #package core.lang
 
 /**
- * Cold runtime loader for precompiled `.vexc` plugin modules.
+ * Cold runtime loader and unloader for precompiled `.vexc` modules and in-memory Vex scripts.
  *
- * `Compiler.load(path)` reads a `.vexc` module from disk, verifies its header
- * and format version, and compiles its exported functions into the active
- * runtime (native ARM64 JIT when running under `--jit`, or VM bytecode under
- * `--interp`). Individual `#export` functions are then resolved with
- * `Function.get(mod, "name")`.
+ * Use `Compiler` to dynamically load `.vexc` plugins (`load`, `loadUntrusted`, `loadTrusted`)
+ * or compile Vex source text/files in scripting hosts (`loadSource`, `loadFile`), then resolve
+ * `#export` functions via `Function.get(mod, "name")`.
+ *
+ * How it works:
+ * - Every method is a compiler `#intrinsic` backed by the host runtime (`vexrun` / `vexrun-script`).
+ * - `load*` verifies the `.vexc` header/format version (and Ed25519 signature in `loadTrusted`)
+ *   and prepares executable code for the active backend (native ARM64 JIT under `--jit` or
+ *   VM bytecode under `--interp`), returning a `Class` module handle.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Each successful `load*` allocates a module arena and JIT/bytecode buffers in the runtime.
+ * - Release loaded modules explicitly with `Compiler.unload(mod)`.
+ * - Strictly cold path; none of the `Compiler` methods are `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `loadUntrusted` strips Doctor `PROVED_*` optimization flags so all bounds, slice, division,
+ *   and handle checks execute at runtime.
+ * - `loadSource` and `loadFile` require a scripting host (`vexrun-script`) that registered a
+ *   source-compiler callback; otherwise they return `null`.
+ * - Calling any function handle resolved from `mod` after `Compiler.unload(mod)` traps.
+ * - `Compiler.lastError()` returns the most recent failure message on the calling thread only.
  *
  * Example:
  * ```vex
  * Class mod = Compiler.loadUntrusted("plugin.vexc");
  * i64 fn(i64, i64) add = Function.get(mod, "add");
+ * Compiler.unload(mod);
  * ```
  *
  * @see core.lang.Function
