@@ -23,17 +23,38 @@
 /**
  * Utility library for immutable, NUL-terminated UTF-8 `string` values.
  *
- * In Vex, string literals (`"hello"`) have type `string` (immutable) and never
- * convert implicitly to `utf8[]`. Use `String` for common immutable operations
- * (`concatenate`, `join`, `split`, `trim`, `contains`, `toUpper`, `toLower`,
- * `sub`), `String.toUtf8(s)` / `String.asCharArray(s)` when you need a mutable
- * `utf8[]` buffer, and `core.re.StringBuilder` for incremental loop building.
+ * Use `String` for common immutable string queries (`isEmpty`, `hasText`, `equals`,
+ * `equalsIgnoreCase`, `are`, `none`, `areIgnoreCase`, `startsWith`/`startsWithAny`,
+ * `endsWith`/`endsWithAny`, `indexOf`, `contains`/`containsAny`), slicing/trimming
+ * (`sub`, `substring`, `trim`), splitting (`split`, `splitLine`), formatting (`parse`),
+ * and building (`concatenate`, `join`, `repeat`, `toUpper`, `toLower`). Use
+ * `core.lang.UTF8` for mutable `utf8[]` buffers and codepoint/UTF-8 decoding, and
+ * `core.re.StringBuilder` for incremental loop building without intermediate allocations.
  *
- * Memory & `#hotcode`: query methods (`isEmpty`, `equals`, `equalsIgnoreCase`,
- * `startsWith`, `endsWith`, `indexOf`, `contains`) never allocate and are
- * `#hotcode`-safe. Methods returning a new `string`, `string[]`, or `utf8[]`
- * allocate in the active arena (`split`, `toUtf8`, and `asCharArray` return
- * caller-owned slices that should be passed to `deconstruct(...)`).
+ * How it works:
+ * String literals (`"hello"`) have immutable type `string` and never implicitly convert
+ * to `utf8[]`. Query methods inspect bytes directly (`s[i]`, `s.len`). Substring/trim
+ * operations slice the underlying string (`text[start, end]`). Building/case operations
+ * allocate a temporary `utf8[]` buffer in the active arena and convert via
+ * `UTF8.toString`. `parse(any)` is a compiler `#intrinsic` formatting primitives,
+ * vectors, and matrices.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). All query/predicate
+ * methods perform zero allocations (`#hotcode`-safe). `concatenate`, `join`, `split`,
+ * `splitLine`, `toUpper`, `toLower`, `repeat`, `toUtf8`, `asCharArray`, and `parse`
+ * allocate in the active arena (not `#hotcode`-safe); pass caller-owned slices from
+ * `split`, `splitLine`, `toUtf8`, and `asCharArray` to `deconstruct(...)`.
+ *
+ * Scope and Limitations:
+ * - Byte-oriented ASCII semantics: `equalsIgnoreCase`, `areIgnoreCase`, `toUpper`,
+ *   `toLower`, and `trim` handle ASCII letters (`A-Z`/`a-z`) and ASCII whitespace
+ *   (`' '`, `'\t'`, `'\r'`, `'\n'`) only -- no Unicode case-folding or whitespace.
+ * - `sub`/`substring` slice by byte offsets `[start, end)` and do not validate UTF-8
+ *   codepoint boundaries.
+ * - `split` accepts a single-byte `utf8` delimiter only; `indexOf`/`contains` use a
+ *   naive O(n * m) byte scan.
+ * - Null inputs are handled defensively (returning `""`, `string[0]`, `false`, or `-1`).
  *
  * Example:
  * ```vex
