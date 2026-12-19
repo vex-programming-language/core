@@ -21,12 +21,30 @@
 /**
  * Low-level OS thread handle wrapper with `join`, `sleepMillis`, and `currentId`.
  *
- * Use `Thread` when you need a raw OS thread running `fn(any) entry`. Prefer
- * `VexThread`, `Compute`, or `Dispatch` for structured queue-based worker loops.
+ * Use `Thread` when you need a raw one-shot OS thread running `fn(any) entry`.
+ * Prefer `core.concurrent.VexThread`, `Compute`, or `Dispatch` for persistent
+ * queue-based worker loops.
  *
- * Memory & `#hotcode`: `construct` spawns an OS thread via the runtime shim. Always
- * call `join(self)`, `close(self)`, and `deconstruct(t)` so threads do not outlive
- * shared arena memory.
+ * How it works: `construct(entry, arg)` spawns a native OS thread via
+ * class-private `#extern "shim/thread_os.h"` (`thread_os_spawn`) and stores the
+ * opaque `u64 osHandle`. `join(self)` waits up to `DEFAULT_JOIN_TIMEOUT_NS`
+ * (`500_000_000` ns = 500 ms) via `thread_os_join`, clears `osHandle = 0`, and
+ * sets `joined = true`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the `Thread` handle in
+ * the active arena and spawns an OS thread (not `#hotcode`-safe). `join`,
+ * `sleepMillis`, `currentId`, and `close` perform zero arena allocations. Always
+ * call `join(self)` / `close(self)` before `deconstruct(t)` so the spawned thread
+ * cannot outlive shared arena memory.
+ *
+ * Scope and Limitations:
+ * - Bounded join timeout: `join(self)` waits at most `500 ms`
+ *   (`DEFAULT_JOIN_TIMEOUT_NS`), then sets `joined = true` and clears
+ *   `osHandle` even if `thread_os_join` timed out and returned `false`.
+ * - `arg` (`any`) is borrowed -- caller must keep `arg` alive until the thread
+ *   finishes.
+ * - `#extern "shim/thread_os.h"` declarations are strictly class-private to
+ *   `Thread`.
  *
  * Example:
  * ```vex
@@ -34,13 +52,13 @@
  * Thread.sleepMillis(1);
  * ```
  *
- * @field osHandle opaque OS thread handle
- * @field joined   true once join(self) has completed
+ * @field osHandle opaque OS thread handle (`0` once joined)
+ * @field joined   true once `join(self)` has been called
  * @see core.concurrent.VexThread
  * @see core.re.SpinLock
  */
 class Thread {
-    extern "shim/thread_os.h" {
+    #extern "shim/thread_os.h" {
         u64 thread_os_spawn(fn(any) entry, any arg);
         bool thread_os_join(u64 handle, u64 timeoutNs);
         fn thread_os_sleep_ms(u32 ms);
