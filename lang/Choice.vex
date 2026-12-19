@@ -20,22 +20,39 @@
 
 
 /**
- * Indexed callback dispatch table mapping 0-based choice indices to object pointers.
+ * Indexed callback dispatch table mapping 0-based choice indices to `u64` object payloads.
  *
  * Use `Choice` to bind a fixed list of opaque object handles (`u64[]`) to a single
- * dispatcher callback `fn(bytes index, u64 objectPtr, any userdata)`. Out-of-range
- * indices are ignored safely instead of crashing.
+ * dispatcher callback `fn(bytes index, u64 objectPtr, any userdata)` for menu items,
+ * branch tables, or command routing.
  *
- * Memory & `#hotcode`: `construct` copies `min(objectPtrs.len, count)` entries into an
- * owned arena slice. `length`, `getObject`, and `trigger` perform zero allocations
- * (`#hotcode`-safe provided the dispatcher itself is `#hotcode`-safe). Release with
- * `deconstruct(c)`.
+ * How it works:
+ * - `construct` copies `min(objectPtrs.len, count)` entries into an owned `u64[]` slice
+ *   and stores the `dispatcher` function pointer.
+ * - `trigger(index, userdata)` bounds-checks `index` and invokes
+ *   `dispatcher(index, objectPtrs[index], userdata)` when `dispatcher != null`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `Choice` handle and its copied `objectPtrs` slice in the
+ *   active arena (not `#hotcode`-safe).
+ * - `length`, `getObject`, and `trigger` perform zero allocations (`#hotcode`-safe provided
+ *   `dispatcher` is `#hotcode`-safe). Release with `deconstruct(c)`.
+ *
+ * Scope and Limitations:
+ * - Immutable after construction: options and the dispatcher cannot be added, removed, or
+ *   reassigned in place.
+ * - Out-of-range indices are silently ignored by `trigger`, and `getObject` returns `0`
+ *   (indistinguishable from a legitimate `0` payload; check `index < c.length()`).
+ * - Does not own or `deconstruct` objects referenced by the `u64` payloads.
+ * - No `close(self)` method; the internal `objectPtrs` slice lives in the active arena.
  *
  * Example:
  * ```vex
  * u64[] ptrs = u64[2];
- * Choice c = Choice(ptrs, myDispatch, 2);
- * c.trigger(0, null);
+ * ptrs[0] = (u64) 10;
+ * ptrs[1] = (u64) 20;
+ * Choice c = Choice(ptrs, null, 2);
+ * u64 first = c.getObject(0);
  * deconstruct(c);
  * deconstruct(ptrs);
  * ```
@@ -44,7 +61,7 @@
  * @field dispatcher branch callback invoked with (index, objectPtr, userdata)
  * @field count      number of live options
  * @see core.lang.Passive
- * @see core.lang.Probable
+ * @see core.primitive.Probable
  */
 class Choice {
     struct {
