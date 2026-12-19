@@ -20,15 +20,31 @@
 
 
 /**
- * Static 3D k-d tree for nearest-neighbor and spherical radius point queries.
+ * Static balanced 3D k-d tree for nearest-neighbor and spherical radius point queries.
  *
- * Use `KdTree` when querying point clouds for closest match (`nearest`) or all points
- * within a radius (`queryRadius`). Use `Octree` for dynamic point insertion or `Bvh`
- * for raycasting against bounding boxes.
+ * Use `KdTree` for immutable point clouds queried by closest match (`nearest`) or spherical
+ * radius (`queryRadius`). Use `Octree` for dynamic point insertion or `Bvh` for raycasts
+ * against bounding boxes.
  *
- * Memory & `#hotcode`: `construct` builds the balanced tree in the active arena.
- * `nearest`, `queryRadius`, and `getCount` perform zero allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(kd)` when done.
+ * How it works:
+ * - Construction builds a balanced binary tree over parallel SoA node slices (`nodeX`, `nodeY`,
+ *   `nodeZ`, `nodePayload`, `nodeAxis`, `nodeLeft`, `nodeRight`) by cycling split axes
+ *   `depth % 3` (`0 = X, 1 = Y, 2 = Z`) and partitioning around the median via `quickSelectAxis`.
+ * - Queries descend the near child first and prune the far subtree whenever the squared plane
+ *   distance exceeds the current best squared distance (or `radius * radius`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct(xs, ys, zs, payloads, count)` allocates 7 node slices of length `count` plus a
+ *   transient `order[count]` permutation slice (freed before returning).
+ * - `queryRadius` and `getCount` perform zero allocations (`#hotcode`-safe). `nearest` allocates
+ *   and frees two 1-element slices (`i32[1]` and `f32[1]`) and is NOT `#hotcode`-safe.
+ * - Call `close(self)` before `deconstruct(kd)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Static after construction: points cannot be inserted, removed, or moved without rebuilding.
+ * - `nearest` initializes its best squared distance sentinel to `1.0e30`; points farther than
+ *   `sqrt(1.0e30)` from the query will not improve on the sentinel.
+ * - Construction is single-threaded; concurrent read-only queries are safe once built.
  *
  * Example:
  * ```vex
@@ -506,9 +522,10 @@ class KdTree {
     }
 
     /**
-     * Collects up to maxCount payloads within radius of (qx, qy, qz).
+     * Collects up to `maxCount` payloads within `radius` of `(qx, qy, qz)`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(log N + k) average / O(N) worst-case time, zero allocations (`#hotcode`-safe).
+     * Returns `0` if the tree is empty, `radius < 0`, `maxCount == 0`, or `outPayloads.len < maxCount`.
      *
      * @param self        KdTree instance
      * @param qx          query X
