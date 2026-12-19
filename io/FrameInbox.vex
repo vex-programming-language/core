@@ -20,15 +20,27 @@
 
 
 /**
- * Thread-safe single-slot/bounded binary frame mailbox with timed polling and cancellation.
+ * Bounded binary frame mailbox with timed polling and cancellation.
  *
- * Use `FrameInbox` to pass incoming network or WebSocket frames from an I/O thread to
- * a consumer thread with bounded `poll(timeoutNs, ...)` waits and clean `cancel()`
- * wakeup during shutdown.
+ * Use `FrameInbox` to stage incoming network or WebSocket bytes and poll them with
+ * bounded `poll(timeoutNs, ...)` waits and clean `cancel()` wakeup during shutdown.
  *
- * Memory & `#hotcode`: `construct` allocates backing buffer and sync primitives. `feed`,
- * `poll`, `cancel`, and `clear` perform zero arena allocations. Call `close(self)` and
- * `deconstruct(inbox)` when done.
+ * How it works: maintains a fixed 4096-byte `rxBuf` (`RX_CAP`) and `rxLen` count.
+ * `feed` appends incoming bytes up to `RX_CAP`; `poll` checks `rxLen > 0` or sleeps
+ * in 1 ms (`net_posix_sleep_us(1000)`) increments up to `budget` nanoseconds, then
+ * copies all buffered bytes into `dest` and resets `rxLen = 0`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the 4096-byte `rxBuf` in the
+ * active arena (not `#hotcode`-safe). `feed`, `cancel`, `clear`, and getters/setters
+ * perform zero arena allocations (`#hotcode`-safe); `poll` sleeps when empty. Always
+ * call `close(self)` before `deconstruct(inbox)`.
+ *
+ * Scope and Limitations:
+ * - `#extern "shim/net_posix.h"` bindings are strictly class-private.
+ * - Fixed `RX_CAP = 4096`; `feed` returns `false` and drops the write if `rxLen + len > 4096`.
+ * - `timeoutNs` is clamped to `POLL_MAX_NS = 100_000_000` (100 ms) per `poll` call.
+ * - Fields (`rxLen`, `cancelled`) are non-atomic; concurrent producer/consumer threads
+ *   must synchronize externally.
  *
  * Example:
  * ```vex
@@ -47,7 +59,7 @@
  * @see core.io.VexWsSource
  */
 class FrameInbox {
-    extern "shim/net_posix.h" {
+    #extern "shim/net_posix.h" {
         u64 net_posix_now_ns();
         fn net_posix_sleep_us(u32 us);
     }
