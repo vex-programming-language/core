@@ -28,9 +28,25 @@
  * Use `Mouse` to track live pointer coordinates, button transitions, and dispatch
  * events to global or window-scoped `MouseHandler` listeners.
  *
- * Memory & `#hotcode`: `construct` and listener registration allocate backing slices;
- * pointer queries and dispatch perform zero allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(m)` when done.
+ * How it works: maintains 16-slot per-button press/release/tap/hold arrays, a 1024-entry
+ * packed 64-bit event ring (`queuePacked`/`queueWindowIds`), and global plus
+ * window-scoped `MouseHandler` lists. Motion and scroll coordinates are packed into
+ * 16-bit signed halves inside the 64-bit ring payload.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `addListener`, and `attachWindow` allocate
+ * backing slices in the active arena (not `#hotcode`-safe). Pointer queries, `push*Event`,
+ * and `dispatchEvents` perform zero allocations (`#hotcode`-safe). Always call
+ * `close(self)` before `deconstruct(m)`.
+ *
+ * Scope and Limitations:
+ * - Fixed `BUTTON_COUNT = 16` and `QUEUE_CAPACITY = 1024`; button indices outside `0..15`
+ *   are ignored and events beyond queue capacity are dropped silently.
+ * - `pushMoveEvent`, `pushMoveDeltaEvent`, and `pushDragEvent` truncate coordinates to
+ *   signed 16-bit integers; `pushScrollEvent` scales deltas by 100x and clamps to
+ *   `[-32768, 32767]`.
+ * - `close(self)` frees internal slices and listener arrays without deconstructing
+ *   caller-owned `MouseHandler` or attached `Key` instances.
+ * - Single-threaded only; concurrent `push*` and `dispatchEvents` requires external sync.
  *
  * Example:
  * ```vex
@@ -1080,7 +1096,7 @@ class Mouse {
             case Mouse.MOUSE_LEFT: { return "Left"; }
             case Mouse.MOUSE_RIGHT: { return "Right"; }
             case Mouse.MOUSE_MIDDLE: { return "Middle"; }
-            default: { return "Button"; }
+            else: { return "Button"; }
         }
     }
 }
