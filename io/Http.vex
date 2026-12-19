@@ -22,14 +22,31 @@
 #import core.io.Url
 
 /**
- * Mutable HTTP/1.1 request builder and synchronous client over `Tls` / host sockets.
+ * Mutable HTTP/1.1 request builder, synchronous client, and loopback micro-server.
  *
  * Use `Http` when you need full control over scheme, method, host, port, path, request
  * headers, body, and status/response inspection. Use `core.io.NetFacade` for one-call
  * GET/POST JSON helpers.
  *
- * Memory & `#hotcode`: allocates request/response buffers and performs blocking network
- * I/O; not `#hotcode`-safe. Always call `close(self)` and `deconstruct(http)` when done.
+ * How it works: formats an HTTP/1.1 request with `Connection: close` into an 8192-byte
+ * header block and sends it over a POSIX TCP socket (`http`) or `core.io.Tls` (`https`),
+ * parsing status line, `Content-Type`, and `Content-Length` or `Transfer-Encoding:
+ * chunked` response bodies. Also wraps `net_posix_tcp_listen`/`accept` for single-shot
+ * loopback server testing.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `perform`, `respond`, `listen`, and
+ * `acceptOne` allocate buffers in the active arena and perform blocking network I/O
+ * (not `#hotcode`-safe). Configuration setters and result getters are O(1) `#hotcode`-safe.
+ * Always call `close(self)` before `deconstruct(http)`.
+ *
+ * Scope and Limitations:
+ * - `#extern` bindings (`shim/net_posix.h`, `strings.h`) are strictly class-private.
+ * - HTTP/1.1 with `Connection: close` only; no keep-alive pooling, HTTP/2, or
+ *   automatic redirect following.
+ * - Fixed limits: `MAX_HEADERS = 16`, `HEADER_BLOCK_CAP = 8192`, and `SERVER_BODY_CAP = 16384`.
+ * - Rejects CR/LF characters in `method`, `path`, `host`, and header names/values to
+ *   prevent header injection.
+ * - Single-threaded only; concurrent requests require separate `Http` instances.
  *
  * Example:
  * ```vex
@@ -67,7 +84,7 @@
  * @see core.io.Url
  */
 class Http {
-    extern "shim/net_posix.h" {
+    #extern "shim/net_posix.h" {
         i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs);
         fn net_posix_set_timeout(i32 fd, u32 timeoutMs);
         bool net_posix_send_all(i32 fd, u8[] data, bytes offset, bytes len);
@@ -78,7 +95,7 @@ class Http {
         i32 net_posix_tcp_accept(i32 listenFd, u32 timeoutMs);
     }
 
-    extern "strings.h" {
+    #extern "strings.h" {
         i32 strcasecmp(string a, string b);
     }
 
