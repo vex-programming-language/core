@@ -23,13 +23,37 @@
 /**
  * High-resolution monotonic nanosecond timer and frame delta-time tracker.
  *
- * Use `Nanotime` both for static monotonic/wall-clock reads (`Nanotime.now()`,
- * `Nanotime.unixMillis()`, `Nanotime.elapsedSeconds()`) and as a per-loop instance
- * tracking `deltaTime` and `totalTime` via `tick(self)` or `tickWithClock(self, clk)`.
+ * Use `Nanotime` both for static monotonic/wall-clock queries (`Nanotime.init()`,
+ * `Nanotime.now()`, `Nanotime.unixMillis()`, `Nanotime.elapsedSeconds()`) and as a
+ * per-loop timer instance tracking `deltaTime` and `totalTime` via `tick(self)` or
+ * `tickWithClock(self, clock)`. Use `core.lang.Timer` for fixed-duration countdowns,
+ * `core.lang.Clock` for virtual pause/time-scale control, and `core.lang.DateTime`
+ * for decomposed UTC calendar fields.
  *
- * Memory & `#hotcode`: `construct` allocates the instance handle. All static queries,
- * `tick`, `reset`, and getters perform zero allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(nt)` when done.
+ * How it works:
+ * Delegates to the class-private `#extern "shim/time_os.h"` (`vex_time_mono_nanos`,
+ * `vex_time_wall_millis`, `vex_time_epoch_init`, `vex_time_epoch_start_nanos`,
+ * `vex_time_epoch_elapsed_nanos`). Each `Nanotime` instance records `startNanos`,
+ * `lastNanos`, `currentNanos`, `deltaTime`, and `totalTime`; `tick`/`tickWithClock`
+ * sample monotonic nanoseconds and advance `deltaTime` and `totalTime` in seconds
+ * (scaling by `Clock.timeScale` or `0.0` when paused).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
+ * call `close(self)` and `deconstruct(nt)` when finished. All field getters run in O(1)
+ * with zero allocations (`#hotcode`-safe). Static time queries, `reset`, `tick`, and
+ * `tickWithClock` perform zero Vex arena allocations while invoking the host OS clock
+ * shim.
+ *
+ * Scope and Limitations:
+ * - Static process-epoch helpers (`startNanos`, `elapsedNanos`, `elapsedMillis`,
+ *   `elapsedSeconds`) return `0` / `0.0` until `Nanotime.init()` has been called once.
+ * - `elapsedNanosOf(self)` and `deltaNanos(self)` read the cached `currentNanos` from
+ *   the last `tick`/`tickWithClock`/`reset` call; they do NOT re-sample the OS clock.
+ * - `unixMillis()` reads the host wall clock, which is non-monotonic and may jump on
+ *   NTP adjustments; use `now()` for monotonic intervals.
+ * - Instance methods are not thread-safe; synchronize external mutations across threads.
+ * - `#extern "shim/time_os.h"` is class-private and not callable outside `Nanotime`.
  *
  * Example:
  * ```vex
@@ -47,9 +71,10 @@
  * @field totalTime    cumulative scaled elapsed seconds
  * @see core.lang.Clock
  * @see core.lang.Timer
+ * @see core.lang.DateTime
  */
 class Nanotime {
-    extern "shim/time_os.h" {
+    #extern "shim/time_os.h" {
         fn vex_time_epoch_init();
         u64 vex_time_mono_nanos();
         u64 vex_time_wall_millis();
