@@ -22,17 +22,35 @@
 /**
  * Dynamic 3D octree spatial index supporting AABB range and sphere queries.
  *
- * Use `Octree` when inserting 3D point payloads dynamically within a known world AABB
- * and querying subregions. Use `KdTree` for static point clouds or `Bvh` for raycasts.
+ * Use `Octree` when inserting 3D point payloads dynamically within a known world AABB and
+ * querying subregions. Use `KdTree` for static point clouds or `Bvh` for raycasts against
+ * bounding boxes.
  *
- * Memory & `#hotcode`: `construct` and `insert` (when subdividing nodes) allocate in
- * the active arena. `aabbContainsPoint`, `aabbIntersects`, `aabbIntersectsSphere`, and
- * `queryRange` perform zero allocations (`#hotcode`-safe). Release with `deconstruct(ot)`.
+ * How it works:
+ * - Stores nodes in parallel SoA slices (initial capacity 16, doubling via `growNodes`) and
+ *   items in an intrusive linked-list pool (initial capacity 32, doubling via `growItems`).
+ * - Leaves hold up to `maxItemsPerNode` items (default 8) before subdividing into 8 child
+ *   octants up to `maxDepth` (default 8); points at `maxDepth` accumulate in the leaf.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates initial node and item pools; `insert` may grow either pool and
+ *   subdivide leaves (not `#hotcode`-safe).
+ * - `aabbContainsPoint`, `aabbIntersects`, `aabbIntersectsSphere`, `queryRange`, `querySphere`,
+ *   `count`, `exhaustionCount`, and `clear` (when `nodeCap > 0`) perform zero allocations and
+ *   are `#hotcode`-safe.
+ * - Call `close(self)` before `deconstruct(ot)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Points outside the root AABB `[rootMin, rootMax]` are rejected by `insert` (`false`).
+ * - Passing `0` for `maxDepth` or `maxItemsPerNode` defaults to `8`.
+ * - Individual item removal or relocation is not supported; use `clear(self)` and re-insert.
+ * - Single-threaded; no internal locking.
  *
  * Example:
  * ```vex
  * Octree ot = Octree(-100.0, -100.0, -100.0, 100.0, 100.0, 100.0);
  * ot.insert(1.0, 2.0, 3.0, 42);
+ * ot.close();
  * deconstruct(ot);
  * ```
  *
@@ -642,8 +660,9 @@ class Octree {
     /**
      * Inserts a point and 64-bit payload into the octree.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(maxDepth) average time; may allocate from or double the item and node pools during
+     * subdivision (not `#hotcode`-safe). Returns `false` without crashing when the point lies
+     * outside the root AABB or the octree is closed.
      *
      * @param self    Octree instance
      * @param x       point X
@@ -760,9 +779,10 @@ class Octree {
     }
 
     /**
-     * Queries all payloads inside the axis-aligned bounding box [min, max].
+     * Queries all payloads inside the axis-aligned bounding box `[min, max]`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(log N + k) average / O(N) worst-case time, zero allocations (`#hotcode`-safe).
+     * Stops collecting once `outPayloads.len` entries are written.
      *
      * @param self        Octree instance
      * @param minX        query AABB minimum X
@@ -860,9 +880,10 @@ class Octree {
     }
 
     /**
-     * Queries all payloads within radius of (centerX, centerY, centerZ).
+     * Queries all payloads within `radius` of `(centerX, centerY, centerZ)`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(log N + k) average / O(N) worst-case time, zero allocations (`#hotcode`-safe).
+     * Stops collecting once `outPayloads.len` entries are written.
      *
      * @param self        Octree instance
      * @param centerX     sphere center X
