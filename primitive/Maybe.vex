@@ -21,23 +21,43 @@
 /**
  * Deterministic optional stack-value wrapper representing presence or absence of `T`.
  *
- * Use `maybe<T>` when a value may be absent without relying on sentinel numbers or
- * null pointers (including tri-state `maybe<bool>`). Use `core.primitive.probable<T>`
- * for stochastic weighted rolls and `core.primitive.future<T>` for async results.
+ * Use `maybe<T>` when a value may legitimately be absent without inventing magic
+ * sentinel values (including tri-state `maybe<bool>`). Use `core.primitive.Coexist`
+ * (`coexist<T, Err>`) when absence must carry a typed error payload,
+ * `core.primitive.Probable` (`probable<T>`) for weighted stochastic rolls, and
+ * `core.primitive.Future` (`future<T>`) for asynchronous cross-thread completion.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: stores `{ T value; bool present; }` directly on the stack. Any
+ * non-null assignment updates `value` and sets `present = true`; assigning `null`
+ * zero-initializes `value` and clears `present = false`. Plain reads (`T v = m;`)
+ * lower to `self.present ? self.value : (T){0}` without branching to a trap.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation on initialization, read, write, or query (`#hotcode`-safe). Does not
+ * require `deconstruct(...)` for scalar payloads.
+ *
+ * Scope and Limitations:
+ * - Reading an empty `maybe<T>` directly (`T v = m;`) does NOT trap -- it
+ *   silently evaluates to a zero-initialized `T` (`0`, `false`, or `null`).
+ *   Always check `Maybe.isPresent(m)` or use `Maybe.orElse(m, fallback)` when
+ *   `0` is a valid present value.
+ * - Not thread-safe; concurrent reads and writes across threads require `sync<maybe<T>>`.
+ * - Clearing with `m = null` does NOT automatically call `deconstruct(...)` on a
+ *   previously stored owned class handle -- release owned payloads first.
  *
  * Example:
  * ```vex
- * maybe<u32> found = 42;
- * u32 v = found;
+ * maybe<u32> found = (u32) 42;
+ * if (Maybe.isPresent(found)) {
+ *     u32 v = Maybe.orElse(found, (u32) 0);
+ * }
  * ```
  *
- * @field value   payload when `present` is true
+ * @field value   payload when `present` is true (zeroed when absent)
  * @field present true when `value` holds a valid payload
- * @see core.primitive.probable
- * @see core.primitive.future
+ * @see core.primitive.Coexist
+ * @see core.primitive.Probable
+ * @see core.primitive.Future
  */
 class Maybe<T> {
 
@@ -52,12 +72,12 @@ class Maybe<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether a value is present.
+     * Reports whether this wrapper currently holds a present value (`self.present == true`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self maybe instance
-     * @return true when a value is present
+     * @return true when a value is present, or false when empty
      */
     #hotcode
     bool isPresent(self) {
@@ -65,12 +85,12 @@ class Maybe<T> {
     }
 
     /**
-     * Reports whether this wrapper is empty.
+     * Reports whether this wrapper is empty (`self.present == false`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self maybe instance
-     * @return true when no value is present
+     * @return true when no value is present, or false when populated
      */
     #hotcode
     bool isEmpty(self) {
@@ -78,13 +98,14 @@ class Maybe<T> {
     }
 
     /**
-     * Returns the payload if present, or `fallback` otherwise.
+     * Returns the stored payload when `self.present` is true, or `fallback` when empty.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Prefer `orElse` over a raw read when a zero value (`0` / `false`) must be
+     * distinguished from absence. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self     maybe instance
-     * @param fallback value returned when absent
-     * @return present value or fallback
+     * @param fallback value returned when `self.present` is false
+     * @return stored `self.value` if present, otherwise `fallback`
      */
     #hotcode
     T orElse(self, T fallback) {
