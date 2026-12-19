@@ -1,0 +1,462 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.lang.Object
+#import core.lang.String
+#import core.structures.ArrayList
+
+/**
+ * Configuration and path-filtering rules for `core.io.FileWatcher`.
+ *
+ * Use `FileWatchProps` to configure OS coalescing latency (`latencyMs`), per-path
+ * debounce window (`debounceMs`), recursive subtree watching (`recursive`), directory
+ * event emission (`emitDirectories`), hidden path filtering (`ignoreHidden`), and
+ * custom ignore patterns (`addIgnorePattern`, `addStandardIgnores`).
+ *
+ * How it works:
+ * - Stores scalar timing/behavior knobs plus an `ArrayList<string>` of ignore patterns.
+ * - `matchesIgnore(relPath)` checks each `/`-separated path segment against hidden-dot
+ *   rules (when `ignoreHidden` is true) and against every registered pattern:
+ *   exact segment match (`"node_modules"`, `".git"`), suffix wildcard (`"*.tmp"`, `"*.swp"`),
+ *   prefix wildcard (`"build*"`), or full relative path prefix.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct`, `addIgnorePattern`, `addStandardIgnores`, and `clone` allocate in the
+ *   active arena (not `#hotcode`-safe).
+ * - All getters, setters, `ignorePatternCount`, `ignorePatternAt`, and `matchesIgnore`
+ *   perform zero allocations (`#hotcode`-safe).
+ * - Call `close(props)` then `deconstruct(props)` when done.
+ *
+ * Scope and Limitations:
+ * - Pattern matching supports exact segment names, leading `*` suffix globs (`*.ext`),
+ *   trailing `*` prefix globs (`prefix*`), and relative path prefixes; full regex or
+ *   recursive globstar expressions are not implemented (use `core.io.Regex` when needed).
+ * - `latencyMs` clamps to at least `1` ms when passed `0` via `setLatencyMs`.
+ *
+ * Example:
+ * ```vex
+ * FileWatchProps props = FileWatchProps();
+ * FileWatchProps.addStandardIgnores(props);
+ * FileWatchProps.setDebounceMs(props, 60);
+ * bool skip = FileWatchProps.matchesIgnore(props, ".git/HEAD");
+ * FileWatchProps.close(props);
+ * deconstruct(props);
+ * ```
+ *
+ * @field latencyMs       OS event coalescing latency in milliseconds (default 80)
+ * @field debounceMs      per-path software debounce window in milliseconds (default 60)
+ * @field recursive       watch nested subdirectories recursively (default true)
+ * @field emitDirectories emit events for directory entries themselves (default false)
+ * @field ignoreHidden    skip paths with any `.`-prefixed segment (default true)
+ * @field ignorePatterns  growable list of segment/glob ignore patterns
+ * @see core.io.FileWatcher
+ * @see core.io.FileWatchEvent
+ */
+class FileWatchProps {
+    struct {
+        u32 latencyMs,
+        u32 debounceMs,
+        bool recursive,
+        bool emitDirectories,
+        bool ignoreHidden,
+        ArrayList<string> ignorePatterns
+    }
+
+    /**
+     * Constructs default `FileWatchProps` (`latencyMs=80`, `debounceMs=60`,
+     * `recursive=true`, `emitDirectories=false`, `ignoreHidden=true`, empty ignore list).
+     */
+    construct() {
+        self.latencyMs = (u32) 80;
+        self.debounceMs = (u32) 60;
+        self.recursive = true;
+        self.emitDirectories = false;
+        self.ignoreHidden = true;
+        ArrayList<string> patterns = ArrayList(8);
+        self.ignorePatterns = patterns;
+    }
+
+    /**
+     * Returns the OS stream coalescing latency in milliseconds.
+     *
+     * @param self props instance
+     * @return latency in milliseconds
+     */
+    u32 latencyMs(self) {
+        return self.latencyMs;
+    }
+
+    /**
+     * Sets the OS stream coalescing latency in milliseconds (values < 1 clamp to 1).
+     *
+     * @param self props instance
+     * @param ms   latency in milliseconds
+     */
+    fn setLatencyMs(self, u32 ms) {
+        self.latencyMs = (ms < (u32) 1) ? (u32) 1 : ms;
+    }
+
+    /**
+     * Returns the per-path software debounce window in milliseconds (`0` disables debounce).
+     *
+     * @param self props instance
+     * @return debounce window in milliseconds
+     */
+    u32 debounceMs(self) {
+        return self.debounceMs;
+    }
+
+    /**
+     * Sets the per-path software debounce window in milliseconds (`0` disables debounce).
+     *
+     * @param self props instance
+     * @param ms   debounce window in milliseconds
+     */
+    fn setDebounceMs(self, u32 ms) {
+        self.debounceMs = ms;
+    }
+
+    /**
+     * Returns true when subdirectories are watched recursively.
+     *
+     * @param self props instance
+     * @return recursive flag
+     */
+    bool isRecursive(self) {
+        return self.recursive;
+    }
+
+    /**
+     * Enables or disables recursive subtree watching.
+     *
+     * @param self      props instance
+     * @param recursive true for recursive watching, false for root-level only
+     */
+    fn setRecursive(self, bool recursive) {
+        self.recursive = recursive;
+    }
+
+    /**
+     * Returns true when directory-level change events are emitted to callers.
+     *
+     * @param self props instance
+     * @return emitDirectories flag
+     */
+    bool emitDirectories(self) {
+        return self.emitDirectories;
+    }
+
+    /**
+     * Enables or disables emitting directory-level events.
+     *
+     * @param self props instance
+     * @param emit true to emit directory events, false to emit file events only
+     */
+    fn setEmitDirectories(self, bool emit) {
+        self.emitDirectories = emit;
+    }
+
+    /**
+     * Returns true when paths containing any `.`-prefixed segment are ignored.
+     *
+     * @param self props instance
+     * @return ignoreHidden flag
+     */
+    bool ignoreHidden(self) {
+        return self.ignoreHidden;
+    }
+
+    /**
+     * Enables or disables automatic filtering of hidden (`.`-prefixed) segments.
+     *
+     * @param self   props instance
+     * @param ignore true to ignore hidden files and directories
+     */
+    fn setIgnoreHidden(self, bool ignore) {
+        self.ignoreHidden = ignore;
+    }
+
+    /**
+     * Adds an ignore pattern if non-empty and not already present.
+     *
+     * @param self    props instance
+     * @param pattern exact segment name, `*.suffix`, `prefix*`, or relative prefix
+     * @return true if added, false if empty or duplicate
+     */
+    bool addIgnorePattern(self, string pattern) {
+        if (pattern.len == 0 || self.hasIgnorePattern(pattern)) {
+            return false;
+        }
+        ArrayList.add(self.ignorePatterns, pattern);
+        return true;
+    }
+
+    /**
+     * Adds standard developer-workspace ignore patterns (`.git`, `node_modules`,
+     * `build`, `.vexbuild`, `cmake-build-debug`, `target`, `__pycache__`, `.DS_Store`,
+     * `*.swp`, `*.tmp`, `*~`).
+     *
+     * @param self props instance
+     */
+    fn addStandardIgnores(self) {
+        (fn) self.addIgnorePattern(".git");
+        (fn) self.addIgnorePattern("node_modules");
+        (fn) self.addIgnorePattern("build");
+        (fn) self.addIgnorePattern(".vexbuild");
+        (fn) self.addIgnorePattern("cmake-build-debug");
+        (fn) self.addIgnorePattern("target");
+        (fn) self.addIgnorePattern("__pycache__");
+        (fn) self.addIgnorePattern(".DS_Store");
+        (fn) self.addIgnorePattern("*.swp");
+        (fn) self.addIgnorePattern("*.tmp");
+        (fn) self.addIgnorePattern("*~");
+    }
+
+    /**
+     * Reports whether `pattern` is currently registered in `ignorePatterns`.
+     *
+     * @param self    props instance
+     * @param pattern pattern to check
+     * @return true if present
+     */
+    bool hasIgnorePattern(self, string pattern) {
+        bytes n = ArrayList.count(self.ignorePatterns);
+        for (bytes i = 0; i < n; i++) {
+            if (Object.equals(ArrayList.get(self.ignorePatterns, i), pattern)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes `pattern` from `ignorePatterns` if present.
+     *
+     * Uses swap-remove; pattern order is not guaranteed stable after removal.
+     *
+     * @param self    props instance
+     * @param pattern pattern to remove
+     * @return true if found and removed, false otherwise
+     */
+    bool removeIgnorePattern(self, string pattern) {
+        bytes n = ArrayList.count(self.ignorePatterns);
+        for (bytes i = 0; i < n; i++) {
+            if (Object.equals(ArrayList.get(self.ignorePatterns, i), pattern)) {
+                bytes lastIdx = n - 1;
+                if (i != lastIdx) {
+                    string lastPat = ArrayList.get(self.ignorePatterns, lastIdx);
+                    ArrayList.set(self.ignorePatterns, i, lastPat);
+                }
+                (fn) ArrayList.pop(self.ignorePatterns);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes all registered ignore patterns while retaining list capacity.
+     *
+     * @param self props instance
+     */
+    fn clearIgnorePatterns(self) {
+        ArrayList.clear(self.ignorePatterns);
+    }
+
+    /**
+     * Returns the number of registered ignore patterns.
+     *
+     * @param self props instance
+     * @return pattern count
+     */
+    bytes ignorePatternCount(self) {
+        return ArrayList.count(self.ignorePatterns);
+    }
+
+    /**
+     * Returns the ignore pattern at 0-based index `idx`, or `""` if out of bounds.
+     *
+     * @param self props instance
+     * @param idx  0-based index
+     * @return pattern string, or ""
+     */
+    string ignorePatternAt(self, bytes idx) {
+        if (idx >= ArrayList.count(self.ignorePatterns)) {
+            return "";
+        }
+        return ArrayList.get(self.ignorePatterns, idx);
+    }
+
+    /**
+     * Checks whether a path segment `s[segStart..segEnd)` matches `pattern`.
+     *
+     * @param s        full relative path
+     * @param segStart inclusive start byte index of segment
+     * @param segEnd   exclusive end byte index of segment
+     * @param pattern  ignore pattern
+     * @return true when matched
+     */
+    private bool segmentMatches(string s, bytes segStart, bytes segEnd, string pattern) {
+        bytes segLen = segEnd - segStart;
+        bytes pLen = pattern.len;
+        if (pattern.len < 1 || segLen < 1) {
+            return false;
+        }
+        if ((u8) pattern[0] == 42) {
+            bytes sufLen = pLen - 1;
+            if (sufLen == 0) {
+                return true;
+            }
+            if (segLen < sufLen) {
+                return false;
+            }
+            bytes base = segEnd - sufLen;
+            for (bytes i = 0; i < sufLen; i++) {
+                if ((base + i) >= s.len || (i + 1) >= pattern.len) {
+                    return false;
+                }
+                if ((u8) s[base + i] != (u8) pattern[i + 1]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        bytes lastPatIdx = pLen - 1;
+        if (lastPatIdx < pattern.len && (u8) pattern[lastPatIdx] == 42) {
+            bytes preLen = pLen - 1;
+            if (segLen < preLen) {
+                return false;
+            }
+            for (bytes i = 0; i < preLen; i++) {
+                if ((segStart + i) >= s.len || i >= pattern.len) {
+                    return false;
+                }
+                if ((u8) s[segStart + i] != (u8) pattern[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (segLen != pLen) {
+            return false;
+        }
+        for (bytes i = 0; i < pLen; i++) {
+            if ((segStart + i) >= s.len || i >= pattern.len) {
+                return false;
+            }
+            if ((u8) s[segStart + i] != (u8) pattern[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Reports whether `relPath` should be ignored according to `ignoreHidden` and
+     * all registered `ignorePatterns`.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self    props instance
+     * @param relPath relative path using `/` separators
+     * @return true when `relPath` should be skipped
+     */
+    bool matchesIgnore(self, string relPath) {
+        bytes n = relPath.len;
+        if (n == 0) {
+            return false;
+        }
+        bytes patCount = ArrayList.count(self.ignorePatterns);
+        bytes segStart = 0;
+        for (bytes i = 0; i <= n; i++) {
+            bool atEnd = (i == n);
+            bool atSep = false;
+            if (!atEnd && i < relPath.len) {
+                u8 ch = (u8) relPath[i];
+                atSep = (ch == 47 || ch == 92);
+            }
+            if (atEnd || atSep) {
+                bytes segEnd = i;
+                if (segEnd > segStart) {
+                    if (self.ignoreHidden && segStart < relPath.len && (u8) relPath[segStart] == 46) {
+                        return true;
+                    }
+                    for (bytes pi = 0; pi < patCount; pi++) {
+                        string pat = ArrayList.get(self.ignorePatterns, pi);
+                        if (FileWatchProps.segmentMatches(relPath, segStart, segEnd, pat)) {
+                            return true;
+                        }
+                    }
+                }
+                segStart = i + 1;
+            }
+        }
+        for (bytes pi = 0; pi < patCount; pi++) {
+            string pat = ArrayList.get(self.ignorePatterns, pi);
+            bytes plen = pat.len;
+            if (plen > 0 && String.startsWith(relPath, pat)) {
+                if (relPath.len == plen) {
+                    return true;
+                }
+                if (plen < relPath.len) {
+                    u8 sep = (u8) relPath[plen];
+                    if (sep == 47 || sep == 92) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Creates an independent deep copy of this `FileWatchProps` instance.
+     *
+     * Caller owns the returned copy and must call `close` + `deconstruct`.
+     *
+     * @param self props instance
+     * @return cloned `FileWatchProps`
+     */
+    FileWatchProps clone(self) {
+        FileWatchProps copy = FileWatchProps();
+        copy.latencyMs = self.latencyMs;
+        copy.debounceMs = self.debounceMs;
+        copy.recursive = self.recursive;
+        copy.emitDirectories = self.emitDirectories;
+        copy.ignoreHidden = self.ignoreHidden;
+        bytes n = ArrayList.count(self.ignorePatterns);
+        for (bytes i = 0; i < n; i++) {
+            (fn) FileWatchProps.addIgnorePattern(copy, ArrayList.get(self.ignorePatterns, i));
+        }
+        return copy;
+    }
+
+    /**
+     * Releases internal ignore-pattern storage idempotently.
+     *
+     * @param self props instance
+     */
+    fn close(self) {
+        if (!Object.isNull(self.ignorePatterns)) {
+            ArrayList.close(self.ignorePatterns);
+            deconstruct(self.ignorePatterns);
+        }
+    }
+}
