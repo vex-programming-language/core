@@ -174,14 +174,15 @@ static VexCoreTlsSession *vexTlsSession(u64 connHandle) {
 }
 
 u64 tls_apple_connect(string host, i32 port) {
-    if (host == nullptr || host[0] == '\0' || port <= 0 || port > 65535) {
+    if (host.ptr == nullptr || host.len == 0u || port <= 0 || port > 65535) {
         return 0u;
     }
+    const char *hostC = vex_str_cstr(vex_ctx_temp(), host);
     u64 handle = 0u;
     @autoreleasepool {
         utf8 service[16];
         snprintf(service, sizeof(service), "%d", port);
-        nw_endpoint_t endpoint = nw_endpoint_create_host(host, service);
+        nw_endpoint_t endpoint = nw_endpoint_create_host(hostC, service);
         if (endpoint == nullptr) {
             return 0u;
         }
