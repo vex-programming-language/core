@@ -25,15 +25,28 @@
  * Native macOS desktop window with a Metal-backed `CAMetalLayer` surface,
  * authored in pure vex lang over `core.lang.ObjC`.
  *
- * `Window` initializes `NSApplication`, allocates and configures an `NSWindow`,
- * attaches a Retina-scaled `CAMetalLayer` bound to the default Metal GPU device,
- * pumps non-blocking `NSEvent` queues via `poll()`, and presents cleared frames
- * directly through a `MTLCommandQueue` via `clearAndPresent(...)`. Zero `.m`
- * files or C window wrappers are used.
+ * Use `Window` to open a native AppKit window and drive a `CAMetalLayer` render loop
+ * directly from `.vex` without writing `.m` or C window wrappers.
  *
- * Memory & `#hotcode`: owns retained Objective-C handles (`nsWindow`, `layer`,
- * `device`, `queue`). Always call `win.close()` before `deconstruct(win)`;
- * `close(self)` is idempotent.
+ * How it works: `construct` initializes `NSApplication`, allocates a titled resizable
+ * `NSWindow` (`styleMask = 15`), attaches a Retina-scaled `CAMetalLayer` bound to the
+ * default Metal device (`pixelFormat = 80` / BGRA8Unorm), and creates a `MTLCommandQueue`.
+ * `poll()` drains up to 256 pending `NSEvent` messages per call and syncs Retina scale
+ * and drawable size; `clearAndPresent(...)` acquires `nextDrawable`, encodes a clear
+ * render pass, and commits it.
+ *
+ * Memory, Ownership & `#hotcode`: owns retained Objective-C/Metal handles (`nsWindow`,
+ * `layer`, `device`, `queue`). `width`, `height`, `scale`, `isOpen`, `layerHandle`,
+ * `deviceHandle`, and `queueHandle` are O(1) `#hotcode`-safe getters. Always call
+ * `win.close()` before `deconstruct(win)`; `close(self)` is idempotent.
+ *
+ * Scope and Limitations:
+ * - macOS-only (`NSApplication`, `NSWindow`, `CAMetalLayer`); fails silently on non-Apple
+ *   hosts or headless sessions without an AppKit display server, leaving `isOpen == false`.
+ * - `poll()` drains at most 256 events per call; heavy event bursts span multiple ticks.
+ * - `CAMetalLayer` is configured as `framebufferOnly = 1` with BGRA8Unorm (`80`) format.
+ * - Single-threaded main-thread AppKit contract; must be constructed and polled on the
+ *   main UI thread.
  *
  * Example:
  * ```vex
@@ -45,6 +58,16 @@
  * deconstruct(win);
  * ```
  *
+ * @field nsApp        borrowed `NSApplication` shared instance handle
+ * @field nsWindow     retained `NSWindow` handle (0 after `close`)
+ * @field contentView  borrowed `NSView` content view handle
+ * @field layer        retained `CAMetalLayer` handle
+ * @field device       retained `id<MTLDevice>` handle
+ * @field queue        retained `id<MTLCommandQueue>` handle
+ * @field logicalW     current logical width in points
+ * @field logicalH     current logical height in points
+ * @field backingScale current display backing scale factor
+ * @field open         true while the window remains open and visible
  * @see core.lang.ObjC
  */
 class Window {
