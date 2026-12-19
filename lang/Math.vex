@@ -20,15 +20,38 @@
 
 /**
  * Unified mathematics facade providing overloaded `#intrinsic` hardware-lowered
- * operations (`f16`, `f32`, `b16`, `f64`) and host-only `FastMath` software
- * approximations (`fsin`, `fcos`, ...).
+ * operations (`f16`, `f32`, `b16`, `f64`), mathematical constants (`PI`, `TAU`, `E`),
+ * and host-CPU `FastMath` software approximations (`fsin`, `fcos`, `finvSqrt`, ...).
  *
- * Overload rules:
- * - `f16` and `f32` overloads are `#discrete #intrinsic`: they lower directly to
- *   native GPU hardware instructions (Metal / Vulkan) and C `<math.h>` on CPU.
- * - `b16` and `f64` overloads are `#intrinsic` (host CPU only, not `#discrete`).
- * - `f*` methods (`fsin`, `fcos`, `finvSqrt`, ...) are host-CPU software approximations
- *   delegating to `FastMath` (not `#discrete` and not `#intrinsic`).
+ * Use `Math` as the default entry point for scalar trigonometry, roots, exponentials,
+ * rounding, clamping, interpolation, and `smoothstep`. Use `core.lang.StrictMath` for
+ * strict libm functions not exposed here (`nearbyint`, `hypot`, etc.) and `core.lang.Vec`
+ * for SIMD vector operations.
+ *
+ * How it works:
+ * - `f16` and `f32` overloads (plus `roundi`) are `#discrete #intrinsic`: the compiler
+ *   lowers them directly to native GPU shader instructions (Metal / Vulkan) and C
+ *   `<math.h>` on CPU.
+ * - `b16` and `f64` overloads (plus `roundl`) are `#intrinsic` (host CPU only, not
+ *   `#discrete`).
+ * - `f*` methods (`fsin`, `fcos`, `ftan`, `fatan`, `fatan2`, `finvSqrt`, `finv`, `fabs`,
+ *   `fround`, `fclamp`, `flerp`, `fapproxEqual`, `ftoRadians`, `ftoDegrees`, `fsqrt`,
+ *   `flog`, `fexp`, `fpow`) delegate to pure-Vex `FastMath` approximations on `f16`,
+ *   `f32`, and `f64`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method runs in O(1)
+ * time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Only `f16` and `f32` `#intrinsic` overloads (and `roundi`) are `#discrete` (GPU
+ *   kernel compatible); `b16`, `f64`, `roundl`, `pi()`/`tau()`/`e()`, and all `f*`
+ *   approximations are host-CPU only.
+ * - `f*` methods inherit `FastMath`'s approximation error and domain-clamping behavior
+ *   (returning `0.0` for invalid domains instead of `NaN`/`Inf`) and have no `b16`
+ *   overloads.
+ * - Scalar floating-point operations only; use `core.lang.Vec` for `vec2f`/`vec3f`/`vec4f`
+ *   and `core.lang.Stats` for slice reductions.
  *
  * Example:
  * ```vex
@@ -39,6 +62,8 @@
  * ```
  *
  * @see core.lang.FastMath
+ * @see core.lang.StrictMath
+ * @see core.lang.Vec
  */
 #import core.lang.FastMath
 
@@ -1056,8 +1081,9 @@ class Math {
      * @return angle in radians
      */
     #discrete
-    #intrinsic
-    f16 toRadians(f16 deg);
+    f16 toRadians(f16 deg) {
+        return deg * ((f16) 0.017453292519943295);
+    }
 
     /**
      * Computes `f32` degrees-to-radians conversion.
@@ -1066,8 +1092,9 @@ class Math {
      * @return angle in radians
      */
     #discrete
-    #intrinsic
-    f32 toRadians(f32 deg);
+    f32 toRadians(f32 deg) {
+        return deg * 0.017453292519943295f;
+    }
 
     /**
      * Computes `b16` degrees-to-radians conversion.
@@ -1075,8 +1102,9 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #intrinsic
-    b16 toRadians(b16 deg);
+    b16 toRadians(b16 deg) {
+        return deg * ((b16) 0.017453292519943295);
+    }
 
     /**
      * Computes `f64` degrees-to-radians conversion.
@@ -1084,8 +1112,9 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
-    #intrinsic
-    f64 toRadians(f64 deg);
+    f64 toRadians(f64 deg) {
+        return deg * 0.017453292519943295;
+    }
 
     /**
      * Computes `f16` radians-to-degrees conversion.
@@ -1094,8 +1123,9 @@ class Math {
      * @return angle in degrees
      */
     #discrete
-    #intrinsic
-    f16 toDegrees(f16 rad);
+    f16 toDegrees(f16 rad) {
+        return rad * ((f16) 57.29577951308232);
+    }
 
     /**
      * Computes `f32` radians-to-degrees conversion.
@@ -1104,8 +1134,9 @@ class Math {
      * @return angle in degrees
      */
     #discrete
-    #intrinsic
-    f32 toDegrees(f32 rad);
+    f32 toDegrees(f32 rad) {
+        return rad * 57.29577951308232f;
+    }
 
     /**
      * Computes `b16` radians-to-degrees conversion.
@@ -1113,8 +1144,9 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #intrinsic
-    b16 toDegrees(b16 rad);
+    b16 toDegrees(b16 rad) {
+        return rad * ((b16) 57.29577951308232);
+    }
 
     /**
      * Computes `f64` radians-to-degrees conversion.
@@ -1122,8 +1154,9 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
-    #intrinsic
-    f64 toDegrees(f64 rad);
+    f64 toDegrees(f64 rad) {
+        return rad * 57.29577951308232;
+    }
 
     /**
      * Computes host-CPU fast approximate `f16` sine via `FastMath.sin`.
@@ -1687,5 +1720,56 @@ class Math {
      */
     f64 fpow(f64 base, f64 exp) {
         return FastMath.pow(base, exp);
+    }
+
+    /**
+     * Rebases a Q32.32 fixed-point `vec2q` world position relative to `origin`
+     * and converts the local delta to single-precision `vec2f`.
+     *
+     * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
+     * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
+     * time with zero allocations (`#discrete` and `#hotcode`-safe).
+     *
+     * @param pos    world-space position in Q32.32 fixed point
+     * @param origin local camera or frame origin in Q32.32 fixed point
+     * @return camera-relative delta as `vec2f`
+     */
+    #discrete
+    vec2f rebase(vec2q pos, vec2q origin) {
+        return (vec2f) (pos - origin);
+    }
+
+    /**
+     * Rebases a Q32.32 fixed-point `vec3q` world position relative to `origin`
+     * and converts the local delta to single-precision `vec3f`.
+     *
+     * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
+     * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
+     * time with zero allocations (`#discrete` and `#hotcode`-safe).
+     *
+     * @param pos    world-space position in Q32.32 fixed point
+     * @param origin local camera or frame origin in Q32.32 fixed point
+     * @return camera-relative delta as `vec3f`
+     */
+    #discrete
+    vec3f rebase(vec3q pos, vec3q origin) {
+        return (vec3f) (pos - origin);
+    }
+
+    /**
+     * Rebases a Q32.32 fixed-point `vec4q` world position relative to `origin`
+     * and converts the local delta to single-precision `vec4f`.
+     *
+     * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
+     * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
+     * time with zero allocations (`#discrete` and `#hotcode`-safe).
+     *
+     * @param pos    world-space position in Q32.32 fixed point
+     * @param origin local camera or frame origin in Q32.32 fixed point
+     * @return camera-relative delta as `vec4f`
+     */
+    #discrete
+    vec4f rebase(vec4q pos, vec4q origin) {
+        return (vec4f) (pos - origin);
     }
 }
