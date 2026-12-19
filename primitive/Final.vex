@@ -21,11 +21,29 @@
 /**
  * Immutable stack-value primitive wrapper that binds a value once at initialization.
  *
- * Use `final<T>` for read-only values, configuration constants, and immutable fields
- * read directly like plain primitives. Reassignment is rejected at compile time.
+ * Use `final<T>` for read-only values, configuration constants, and immutable
+ * struct fields that should read transparently like plain primitives while
+ * forbidding any reassignment after initialization. Use `core.primitive.Lazy`
+ * (`lazy<T>`) when initialization must be deferred until first read, or
+ * `core.primitive.Maybe` (`maybe<T>`) when a value may be absent.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: wraps `T value` with `#final` inside a `#primitive` value struct.
+ * Reads lower directly to `self.value` with zero indirection or runtime checks;
+ * any assignment, compound update, or increment/decrement after initialization
+ * is rejected at compile time with `[FINAL]`.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation and zero runtime overhead (`#hotcode`-safe). Does not require
+ * `deconstruct(...)` for scalar payloads.
+ *
+ * Scope and Limitations:
+ * - Immutability is shallow: if `T` is a class handle or borrowed slice (`T[]`),
+ *   `final<T>` prevents rebinding the handle/view itself, not mutating fields or
+ *   elements reachable through it.
+ * - Cannot be left uninitialized and assigned later; the value must be bound at
+ *   declaration.
+ * - If `T` owns heap/arena memory (for example a class handle), the caller is
+ *   still responsible for calling `deconstruct(...)` on the underlying resource.
  *
  * Example:
  * ```vex
@@ -34,8 +52,8 @@
  * ```
  *
  * @field value immutable bound payload
- * @see core.primitive.maybe
- * @see core.primitive.lazy
+ * @see core.primitive.Maybe
+ * @see core.primitive.Lazy
  */
 class Final<T> {
 
