@@ -25,9 +25,21 @@
  * Use `CharClass` to represent bracket expressions (`[a-z0-9_]`), negated sets, and
  * predefined shorthands (`\d`, `\w`, `\s`) with O(1) byte membership tests.
  *
- * Memory & `#hotcode`: `construct` allocates the backing bitset; `clear`, `addByte`,
- * `addRange`, and membership queries perform zero allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(cc)` when done.
+ * How it works: stores a 32-byte (`CLASS_BYTES = 32`) bitmap covering all 256 byte
+ * values (`0..255`). `addByte`, `addRange`, and `addPredefined` set bits (optionally
+ * folding ASCII `'A'..'Z'` and `'a'..'z'`), and `negate` XORs every byte with `0xFF`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the 32-byte `bits` slice in
+ * the active arena (not `#hotcode`-safe). `clear`, `addByte`, `addRange`, `negate`, and
+ * `test` perform zero allocations (`#hotcode`-safe). Always call `close(self)` before
+ * `deconstruct(cc)`.
+ *
+ * Scope and Limitations:
+ * - Byte-level (`0..255`) only; does not decode multi-byte UTF-8 codepoints.
+ * - `addRange(lo, hi, ...)` is a silent no-op when `hi < lo`.
+ * - `addPredefined` recognizes only `d`, `D`, `w`, `W`, `s`, and `S`; other letters are
+ *   ignored.
+ * - Single-threaded only; concurrent mutation requires external synchronization.
  *
  * Example:
  * ```vex
