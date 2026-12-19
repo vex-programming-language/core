@@ -20,19 +20,36 @@
 
 
 /**
- * Compiler-lowered Objective-C runtime ABI invocation surface for Apple targets.
+ * Compiler-lowered Objective-C runtime ABI invocation surface for Apple platforms
+ * (macOS / iOS).
  *
- * `ObjC` exposes raw runtime lookup (`getClass`, `sel`), autorelease pool
- * scoping (`poolPush`, `poolPop`), explicit retain/release (`retain`, `release`),
- * and ABI-safe `objc_msgSend` dispatch (`send0`..`send4`, `sendBool0`/`1`,
- * `sendF64`, `sendSetF64`, `sendRect`, `sendSetSize`, `sendInitRect`,
- * `sendClearColor`). All platform object construction (such as `NSWindow` and
- * `CAMetalLayer` in `core.graphics.Window`) is authored directly in `.vex` on
- * top of these primitives with zero `.m` wrapper code.
+ * Use `ObjC` to call Cocoa, AppKit, Foundation, and Metal APIs directly from `.vex`
+ * without authoring `.m` wrapper files -- for example window creation (`NSWindow`) and
+ * `CAMetalLayer` setup in `core.graphics.Window`. Prefer higher-level `core.graphics.*`
+ * classes for normal application code.
  *
- * Memory & `#hotcode`: handles are raw opaque `u64` Objective-C pointers.
- * Callers must wrap autoreleased allocations inside `poolPush()` / `poolPop(...)`
- * and balance explicit `retain` / `alloc` / `new` ownership with `release`.
+ * How it works:
+ * All methods are `#intrinsic` hooks lowered by the compiler to Objective-C runtime C
+ * calls (`objc_getClass`, `sel_registerName`, `objc_autoreleasePoolPush`/`Pop`,
+ * `objc_retain`/`objc_release`, `MTLCreateSystemDefaultDevice`, and typed `objc_msgSend`
+ * trampolines matching arm64/x86_64 calling conventions for integer/pointer words,
+ * `BOOL`, `CGFloat`, `CGRect`, `CGSize`, `initWithContentRect:...`, and `MTLClearColor`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Handles are raw opaque
+ * `u64` Objective-C pointers managed outside Vex arenas: wrap autoreleased objects in
+ * matching LIFO `poolPush()` / `poolPop(pool)` scopes and pair every owning `alloc`,
+ * `new`, `retain`, or `defaultMetalDevice()` handle with `ObjC.release(obj)`. Not
+ * `#hotcode`-safe (invokes Objective-C dynamic dispatch and Foundation/Metal allocators).
+ *
+ * Scope and Limitations:
+ * - Apple targets only (macOS / iOS with Objective-C runtime); non-Apple platforms do
+ *   not provide Cocoa/Metal classes.
+ * - Zero compile-time type checking on receiver class, selector arity, or argument ABI:
+ *   calling the wrong `send*` signature for a selector causes undefined behavior or crashes.
+ * - `send*` helpers return `0u` / `false` / `0.0d` when `target` or `sel` is `0u`.
+ * - AppKit UI selectors (`NSApplication`, `NSWindow`, etc.) must be called on the main
+ *   thread per Apple platform rules.
  *
  * Example:
  * ```vex
