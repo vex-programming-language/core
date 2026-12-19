@@ -27,8 +27,24 @@
  * Use `RegexParser` directly only when inspecting or compiling regex ASTs manually;
  * most callers should use `core.io.Regex`.
  *
- * Memory & `#hotcode`: allocates AST nodes and character classes in the active arena;
- * not `#hotcode`-safe. Call `close(self)` and `deconstruct(p)` when done.
+ * How it works: parses `pattern[0..length)` via recursive descent (`parseAlternation`
+ * -> `parseConcat` -> `parseRepeat` -> `parseAtom`) into a flat `NodeList` AST and
+ * a growable `CharClass[]` bitmap table. Records only the first parse error.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `parse` allocate AST nodes and
+ * `CharClass` bitmaps in the active arena (not `#hotcode`-safe). Accessors (`ok`,
+ * `error`, `nodes`, `groupCount`, `classCount`, `releaseClasses`) are O(1)
+ * `#hotcode`-safe. `releaseClasses(self)` transfers `CharClass[]` ownership to the
+ * caller; otherwise `close(self)` frees them. Call `close(self)` then `deconstruct(p)`.
+ *
+ * Scope and Limitations:
+ * - Fixed ceilings: `MAX_NODES = 8192`, `MAX_CLASSES = 4096`, `MAX_DEPTH = 128`,
+ *   `MAX_REPEAT = 1000`.
+ * - Supports `(?:...)` non-capturing groups, `^`/`$`, `.`, `[...]`, `\d\D\w\W\s\S`,
+ *   `\xHH`, and `{m,n}`.
+ * - Rejects lookarounds, backreferences, Unicode properties, and stacked, lazy, or
+ *   possessive quantifiers.
+ * - Single-threaded only.
  *
  * Example:
  * ```vex
