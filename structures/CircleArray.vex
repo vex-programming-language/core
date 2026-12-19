@@ -20,19 +20,35 @@
 
 
 /**
- * Dense 2D disk-masked spatial grid storing only cells within `dx^2 + dy^2 <= radius^2`.
+ * 2D disk-masked spatial grid exposing only cells within `dx^2 + dy^2 <= radius^2`.
  *
  * Use `CircleArray` for circular brushes, radial AoE queries, and 2D visibility masks
- * where square grids waste ~21% of memory on out-of-radius corners.
+ * where out-of-radius corners should be rejected by `contains*` / `get*` / `set*` and
+ * skipped by `forEach`.
  *
- * Memory & `#hotcode`: `construct` allocates the compact cell storage and row offset
- * tables once. All coordinate mapping, bounds checks, and cell read/write methods run
- * in O(1) time with zero allocations (`#hotcode`-safe). Release with `deconstruct(ca)`.
+ * How it works: allocates a flat bounding-square byte buffer of size
+ * `(2 * radius + 1)^2 * stride` and guards every grid/offset access with the circular
+ * predicate `dx^2 + dy^2 <= radius^2`. `activeCount` caches the exact number of valid
+ * cells inside the disk.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the backing `u8[]` slice once
+ * in the active arena (negative radius yields an empty `u8[0]` array). All coordinate
+ * mapping, bounds checks, `slot*`, `get*`, `set*`, and `forEach` calls perform zero
+ * allocations (`#hotcode`-safe). Call `close(self)` before `deconstruct(ca)`.
+ *
+ * Scope and Limitations:
+ * - Backing storage is the full `diameter^2 * stride` bounding square (corner slots
+ *   exist in memory but are inaccessible through the circular API).
+ * - Single-threaded only; no internal synchronization.
+ * - `slotGrid` / `slotOffset` return an empty `u8[0]` slice when out of bounds or
+ *   outside the disk; `get*` / `set*` return `false`.
+ * - `close(self)` must be called before `deconstruct(ca)` to free `self.data`.
  *
  * Example:
  * ```vex
  * CircleArray ca = CircleArray(4, 4);
  * bytes n = ca.validCellCount();
+ * ca.close();
  * deconstruct(ca);
  * ```
  *
