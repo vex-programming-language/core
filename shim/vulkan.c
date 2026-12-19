@@ -133,7 +133,7 @@ static bytes VulkanShim_bpp(u32 fmt)
 
 static void *VulkanShim_openLoader(void)
 {
-    static const string candidates[6] = {
+    static const char *const candidates[6] = {
         "/opt/homebrew/lib/libvulkan.1.dylib",
         "/opt/homebrew/lib/libMoltenVK.dylib",
         "libvulkan.1.dylib",
@@ -490,10 +490,10 @@ fn vulkan_device_destroy(u64 devHandle)
 string vulkan_device_name(u64 devHandle)
 {
     if (devHandle == 0u) {
-        return "none";
+        return VEX_STR_LIT("none");
     }
     VulkanShimDevice *st = (VulkanShimDevice*) (uintptr_t) devHandle;
-    return (*st).nameBuf;
+    return vex_str_from_cstr((*st).nameBuf);
 }
 
 u64 vulkan_device_max_buffer_bytes(u64 devHandle)
@@ -718,7 +718,7 @@ bool vulkan_texture_clear(u64 devHandle, u64 texHandle, u32 rgba)
 static u64 vulkan_compute_pipeline_create_from_words(VulkanShimDevice *dev, const u32 *words,
                                                      bytes byteLen, string entryName)
 {
-    if (dev == nullptr || words == nullptr || entryName == nullptr) {
+    if (dev == nullptr || words == nullptr || entryName.ptr == nullptr) {
         return 0u;
     }
     if (byteLen < 4u || (byteLen % 4u) != 0u) {
@@ -780,7 +780,7 @@ static u64 vulkan_compute_pipeline_create_from_words(VulkanShimDevice *dev, cons
     cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cpci.stage.module = mod;
-    cpci.stage.pName = entryName;
+    cpci.stage.pName = vex_str_cstr(vex_ctx_temp(), entryName);
     cpci.layout = pl;
 
     VkPipeline pipe = VK_NULL_HANDLE;
@@ -818,11 +818,11 @@ u64 vulkan_compute_pipeline_create_bytes(u64 devHandle, const u32 *spvWords, byt
 
 u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName)
 {
-    if (devHandle == 0u || spvPath == NULL || entryName == NULL) {
+    if (devHandle == 0u || spvPath.ptr == NULL || entryName.ptr == NULL) {
         return 0u;
     }
     VulkanShimDevice *dev = (VulkanShimDevice*) (uintptr_t) devHandle;
-    FILE *f = fopen(spvPath, "rb");
+    FILE *f = fopen(vex_str_cstr(vex_ctx_temp(), spvPath), "rb");
     if (f == NULL) {
         return 0u;
     }
@@ -983,7 +983,7 @@ bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf
 bool vulkan_is_available(void) { return false; }
 u64 vulkan_device_create(void) { return 0u; }
 fn vulkan_device_destroy(u64 devHandle) { (void) devHandle; }
-string vulkan_device_name(u64 devHandle) { (void) devHandle; return "none"; }
+string vulkan_device_name(u64 devHandle) { (void) devHandle; return VEX_STR_LIT("none"); }
 u64 vulkan_device_max_buffer_bytes(u64 devHandle) { (void) devHandle; return 0u; }
 bool vulkan_device_has_unified_memory(u64 devHandle) { (void) devHandle; return false; }
 bool vulkan_device_wait_idle(u64 devHandle) { (void) devHandle; return false; }
