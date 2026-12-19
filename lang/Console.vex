@@ -22,12 +22,36 @@
 /**
  * Standard terminal stream interface (`stdin`, `stdout`, `stderr`) for a vex lang process.
  *
- * Variadic output intrinsics (`print`, `write`, `error`, `warn`, `throw`) accept any mix
- * of primitives, `string`, `utf8[]`, `enum`, SIMD vectors, and `Class` descriptors without
- * format strings or heap formatting buffers.
+ * Use `Console` for line/formatted terminal output, ANSI-colored logging, diagnostics,
+ * and blocking line/byte input from `stdin`. Use `core.terminal.*` for full-screen TUI
+ * rendering, raw-mode input, and structured terminal layout, and `core.io.*` for file
+ * or byte-stream I/O.
  *
- * `#hotcode`: `Console.print` and `Console.throw` are forbidden inside `#hotcode` functions
- * (compile-time `[HOT]` error) to keep hot loops free of synchronous I/O stalls.
+ * How it works:
+ * All methods are `#intrinsic` hooks lowered directly by the compiler to C stdio and
+ * runtime stream helpers. Variadic output intrinsics (`print`, `write`, `cprint`,
+ * `cwrite`, `error`, `warn`, `throw`) expand per-argument at compile time for primitives,
+ * `string`, `utf8[]`, `enum`, SIMD vectors, and `Class` descriptors without requiring
+ * format strings or heap formatting buffers. `cprint`/`cwrite` emit 24-bit ANSI escape
+ * sequences when stdout is a TTY (respecting `NO_COLOR` and `VEX_FORCE_COLOR`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Output intrinsics perform
+ * zero Vex arena allocations; `readLine()` allocates the returned `string` in the active
+ * arena. `Console.print` and `Console.throw` are rejected inside `#hotcode` functions
+ * with a compile-time `[HOT]` error, and all blocking/stdio calls are unsuitable for hot
+ * loops.
+ *
+ * Scope and Limitations:
+ * - Synchronous blocking I/O only; `readLine` and `readChar` block the calling thread
+ *   until input or EOF arrives.
+ * - `Console.throw(...)` prints a `file:line` diagnostic to `stderr` and continues
+ *   execution -- it does NOT abort or unwind. Use `System.crash(...)` to halt immediately.
+ * - `print` and `write` concatenate arguments with no automatic separator spaces.
+ * - `printf` forwards to C `printf` format specifiers; mismatched specifiers follow
+ *   host C stdio behavior.
+ * - `clear()` emits ANSI escape sequences unconditionally; guard with `isTty()` when
+ *   output may be redirected.
  *
  * Example:
  * ```vex
@@ -37,6 +61,7 @@
  * ```
  *
  * @see core.lang.System
+ * @see core.terminal.Terminal
  */
 class Console {
     /**
