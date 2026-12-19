@@ -27,10 +27,21 @@
  * contiguous cache-friendly storage. Use `core.re.Ring<T>` instead for fixed-capacity
  * non-allocating bounded buffers, or `core.re.Queue<T>` for single-ended FIFO.
  *
- * Memory & `#hotcode`: `construct`, `grow`, `pushFront`, and `pushBack` (when full)
- * allocate a doubled arena slice. `popFront`, `popBack`, `peekFront`, `peekBack`,
+ * How it works: stores elements in a contiguous `T[]` ring buffer indexed by wrapping
+ * `head` (front) and `tail` (one past back) cursors modulo `cap`. When `count == cap`,
+ * `grow` allocates a doubled `T[]` slice and linearizes elements from `head` to `0..count-1`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `grow`, `pushFront`, and `pushBack` (when
+ * full) allocate a doubled arena slice. `popFront`, `popBack`, `peekFront`, `peekBack`,
  * `len`, `isEmpty`, and `clear` never allocate and are `#hotcode`-safe. Call
  * `deconstruct(d)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent access requires external synchronization.
+ * - `initialCap == 0` in `construct` defaults silently to `16`.
+ * - `popFront`, `popBack`, `peekFront`, and `peekBack` abort via `System.crash(...)`
+ *   when the deque is empty.
+ * - `clear()` resets `head`, `tail`, and `count` to `0` without deconstructing `T` items.
  *
  * Example:
  * ```vex
@@ -86,8 +97,13 @@ class Deque {
     fn grow(self) {
         bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
         T[] nextBuf = T[nextCap];
-        for (bytes i = 0; i < self.count; i++) {
-            nextBuf[i] = self.buf[(self.head + i) % self.cap];
+        if (self.cap > 0 && self.buf.len > 0) {
+            for (bytes i = 0; i < self.count && i < nextBuf.len; i++) {
+                bytes src = (self.head + i) % self.cap;
+                if (src < self.buf.len) {
+                    nextBuf[i] = self.buf[src];
+                }
+            }
         }
         self.buf = nextBuf;
         self.head = 0;
@@ -108,8 +124,15 @@ class Deque {
         if (self.count == self.cap) {
             self.grow();
         }
-        self.head = (self.head + self.cap - 1) % self.cap;
-        self.buf[self.head] = val;
+        if (self.cap == 0) {
+            System.crash("Deque.pushFront: zero capacity");
+        }
+        bytes nextHead = (self.head + self.cap - 1) % self.cap;
+        if (nextHead >= self.buf.len) {
+            System.crash("Deque.pushFront: backing buffer out of bounds");
+        }
+        self.head = nextHead;
+        self.buf[nextHead] = val;
         self.count = self.count + 1;
     }
 
@@ -125,6 +148,9 @@ class Deque {
     fn pushBack(self, T val) {
         if (self.count == self.cap) {
             self.grow();
+        }
+        if (self.cap == 0 || self.tail >= self.buf.len) {
+            System.crash("Deque.pushBack: backing buffer out of bounds");
         }
         self.buf[self.tail] = val;
         self.tail = (self.tail + 1) % self.cap;
@@ -144,6 +170,9 @@ class Deque {
     T popFront(self) {
         if (self.count == 0) {
             System.crash("Deque.popFront: empty deque");
+        }
+        if (self.cap == 0 || self.head >= self.buf.len) {
+            System.crash("Deque.popFront: backing buffer out of bounds");
         }
         T val = self.buf[self.head];
         self.head = (self.head + 1) % self.cap;
@@ -165,8 +194,15 @@ class Deque {
         if (self.count == 0) {
             System.crash("Deque.popBack: empty deque");
         }
-        self.tail = (self.tail + self.cap - 1) % self.cap;
-        T val = self.buf[self.tail];
+        if (self.cap == 0) {
+            System.crash("Deque.popBack: zero capacity");
+        }
+        bytes nextTail = (self.tail + self.cap - 1) % self.cap;
+        if (nextTail >= self.buf.len) {
+            System.crash("Deque.popBack: backing buffer out of bounds");
+        }
+        self.tail = nextTail;
+        T val = self.buf[nextTail];
         self.count = self.count - 1;
         return val;
     }
@@ -184,6 +220,9 @@ class Deque {
         if (self.count == 0) {
             System.crash("Deque.peekFront: empty deque");
         }
+        if (self.head >= self.buf.len) {
+            System.crash("Deque.peekFront: backing buffer out of bounds");
+        }
         return self.buf[self.head];
     }
 
@@ -200,7 +239,13 @@ class Deque {
         if (self.count == 0) {
             System.crash("Deque.peekBack: empty deque");
         }
+        if (self.cap == 0) {
+            System.crash("Deque.peekBack: zero capacity");
+        }
         bytes idx = (self.tail + self.cap - 1) % self.cap;
+        if (idx >= self.buf.len) {
+            System.crash("Deque.peekBack: backing buffer out of bounds");
+        }
         return self.buf[idx];
     }
 
