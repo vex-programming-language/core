@@ -23,15 +23,31 @@
 /**
  * Call-by-name probabilistic stack-value primitive wrapper.
  *
- * `probable<T>` wraps a candidate value `T` with a PRNG seed and rational hit
- * weight (`weight / total`). Reading a `probable<T>` automatically rolls via
- * its intrinsic `call(self)` hook, returning `value` on a hit or zero/null on
- * a miss. Configure the PRNG state and odds with `Probable.setSeed`,
- * `Probable.randomSeed`, and `Probable.setWeights`.
+ * Use `probable<T>` for weighted stochastic rolls (loot tables, proc chances,
+ * sampling gates) where each read independently rolls against a rational hit
+ * ratio (`weight / total`). Use `core.primitive.Maybe` (`maybe<T>`) for
+ * deterministic presence/absence and `core.security.SecureRandom` when
+ * cryptographic unpredictability is required.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation.
- * `setSeed` and `setWeights` are `#hotcode`-safe; `randomSeed` reads the system
- * clock via `System.nanoTime()`. No `deconstruct(...)` needed.
+ * How it works: stores `{ T value; u64 seed; u32 weight; u32 total; }` on the
+ * stack. Every read (`T rolled = p;`) lowers to `vex_probable_roll(&p.seed, p.weight, p.total)`:
+ * it advances `p.seed` in place and returns `p.value` on a hit or a
+ * zero-initialized `T` (`{0}`) on a miss. When `total == 0`, the runtime rolls
+ * at 50/50 odds.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation. Reads, `setSeed`, and `setWeights` are O(1) and `#hotcode`-safe;
+ * `randomSeed` calls `System.nanoTime()` and is not marked `#hotcode`. Never
+ * requires `deconstruct(...)` for scalar payloads.
+ *
+ * Scope and Limitations:
+ * - Non-cryptographic PRNG: deterministic and fast, but completely unsuitable
+ *   for security tokens, keys, or gambling fairness -- use `core.security.SecureRandom`.
+ * - Every read mutates `self.seed` in place; reading the same `probable<T>` twice
+ *   produces two independent rolls (not a cached result).
+ * - A miss returns zero-initialized `T` (`{0}`), which is indistinguishable from
+ *   a hit when `value` itself is `0` or `false`.
+ * - Not thread-safe: concurrent reads from multiple threads race on `self.seed`.
  *
  * Example:
  * ```vex
@@ -41,12 +57,13 @@
  * u32 rolled = loot;
  * ```
  *
- * @field value  candidate value returned on a hit
- * @field seed   deterministic PRNG state updated on each read
+ * @field value  candidate value returned on a successful roll
+ * @field seed   deterministic 64-bit PRNG state mutated on every read
  * @field weight numerator of hit probability (`0..total`)
  * @field total  denominator of hit probability (`0` defaults to 50/50)
- * @see core.primitive.maybe
- * @see core.primitive.lazy
+ * @see core.primitive.Maybe
+ * @see core.primitive.Lazy
+ * @see core.security.SecureRandom
  */
 class Probable<T> {
 
@@ -63,7 +80,7 @@ class Probable<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Sets the deterministic PRNG seed for this probable value.
+     * Sets the deterministic 64-bit PRNG seed for subsequent rolls on this value.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
@@ -76,7 +93,10 @@ class Probable<T> {
     }
 
     /**
-     * Seeds this probable value from the monotonic nanosecond clock.
+     * Seeds this probable value from the monotonic nanosecond clock (`System.nanoTime()`).
+     *
+     * Not `#hotcode`-safe (performs an OS clock query) and not cryptographically
+     * secure.
      *
      * @param self probable instance
      */
@@ -87,11 +107,13 @@ class Probable<T> {
     /**
      * Sets the hit probability ratio (`weight / total`) for subsequent reads.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Passing `total == 0` selects the default 50/50 roll; `weight >= total`
+     * (with `total > 0`) always hits; `weight == 0` (with `total > 0`) always
+     * misses. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self   probable instance
      * @param weight hit weight numerator
-     * @param total  hit weight denominator
+     * @param total  hit weight denominator (`0` = default 50/50)
      */
     #hotcode
     fn setWeights(self, u32 weight, u32 total) {
