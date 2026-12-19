@@ -25,12 +25,28 @@
  * RFC 6455 WebSocket client supporting text/binary frames, UTF-8 validation, and timed polling.
  *
  * Use `WebSocket` to open `ws://` or `wss://` connections, poll incoming frames within
- * a millisecond budget, and send text or binary payloads with configurable max message
- * size enforcement.
+ * a millisecond budget, and send text, binary, ping, or close frames with configurable
+ * max message size enforcement.
  *
- * Memory & `#hotcode`: allocates frame buffers and performs network I/O; not
- * `#hotcode`-safe. `utf8Valid` performs zero allocations (`#hotcode`-safe). Always call
- * `close(self)` and `deconstruct(ws)` when done.
+ * How it works: parses `ws://` / `wss://` URLs, connects via class-private
+ * `#extern "shim/net_posix.h"` sockets or `core.io.Tls`, performs the RFC 6455 HTTP
+ * upgrade handshake with in-Vex SHA-1 `Sec-WebSocket-Accept` verification, masks all
+ * outbound client frames with 4-byte random keys, reassembles fragmented inbound frames
+ * up to `maxMessageBytes` (default 16 MiB), and replies to server PINGs automatically.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `open`, `poll`, `pollCode`, and all
+ * `write*` methods allocate frame/reassembly buffers and perform network I/O (not
+ * `#hotcode`-safe). `utf8Valid`, `getState`, `isOpen`, `getLastKind*`, `getLastLength`,
+ * `copyLastPayload`, `getCloseCode`, and frame counters perform zero allocations
+ * (`#hotcode`-safe). Call `close(self)` before `deconstruct(ws)`.
+ *
+ * Scope and Limitations:
+ * - Client role only; rejects masked server frames and non-zero RSV bits (no
+ *   permessage-deflate or custom extensions).
+ * - Fixed limits: `HOST_BYTES = 256`, `PATH_BYTES = 2048`, `HANDSHAKE_MAX_BYTES = 8192`,
+ *   `CONTROL_MAX_BYTES = 125`, `CLOSE_REASON_BYTES = 123`.
+ * - Single-threaded only; no internal locking.
+ * - `#extern "shim/net_posix.h"` bindings are strictly class-private.
  *
  * Example:
  * ```vex
@@ -67,7 +83,7 @@
  * @see core.io.VexWsSource
  */
 class WebSocket {
-    extern "shim/net_posix.h" {
+    #extern "shim/net_posix.h" {
         u64 net_posix_now_ms();
         i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs);
         fn net_posix_set_timeout(i32 fd, u32 timeoutMs);
