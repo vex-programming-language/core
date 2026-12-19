@@ -19,112 +19,154 @@
 #package core.re
 
 #import core.lang.System
+#import core.structures.List
 
 /**
- * Linear-growth dynamic list that expands capacity in fixed `chunkSize` increments.
+ * Zero-copy exponentially-bucketed dynamic list (`ChunkedList<T>`) implementing `List<T>`.
  *
- * Use `ChunkedList<T>` when memory headroom is tight and doubling growth (as in
- * `core.structures.ArrayList`) would over-allocate. Trade-off: repeated `add` calls
- * beyond `chunkSize` pay O(n) copy overhead more frequently than doubling.
+ * Use `ChunkedList<T>` when elements must never be copied or relocated on growth and
+ * memory should expand bucket by bucket without copying prior elements. Use
+ * `core.structures.ArrayList<T>` when a single contiguous `T[]` backing buffer is
+ * required for SIMD or linear cache-streaming scans.
  *
- * Memory & `#hotcode`: `construct` and `add` (when `count == cap`) allocate a new
- * arena slice of `cap + chunkSize` elements. `get`, `set`, `len`, and `clear` never
- * allocate and are `#hotcode`-safe. Call `deconstruct(list)` when done.
+ * How it works: maintains a growable spine of owned bucket handles
+ * (`Chunk<T>[] buckets`, starting at 8 slots and doubling only the tiny header spine
+ * if more than 8 buckets are needed). Bucket 0 has power-of-two capacity
+ * `baseSize = 1 << baseShift` (default `16`), and bucket `k` has capacity
+ * `baseSize << k`. Mapping 0-based `idx` to `(bucket, slot)` runs in O(1) with zero
+ * loops and zero division: `a = (idx >> baseShift) + 1`, `bi = floor(log2(a))` via a
+ * 5-step bit-shift ladder, and `oi = idx - (((1 << bi) - 1) << baseShift)`. When
+ * `add` crosses into a new bucket, it allocates one fresh `Chunk<T>` bucket and never
+ * copies any previously stored `T` elements.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates zero element buckets and zero
+ * spine memory (both are allocated lazily on `add`). `add` allocates only when crossing
+ * into a brand-new bucket beyond `bucketCount` (and doubles the tiny header spine only
+ * at 8, 16, 32 buckets). `count`, `len`, `isEmpty`, `bucketSize`, `bucketCount`, `get`,
+ * `set`, `pop`, and `clear` perform zero allocations (`#hotcode`-safe). `clear` resets
+ * `count = 0` and retains allocated buckets for zero-allocation reuse. Call
+ * `close(list)` then `deconstruct(list)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent mutation requires external synchronization.
+ * - Elements are contiguous within each bucket, not across bucket boundaries.
+ * - `chunkSize == 0` defaults to `16`; non-power-of-two sizes round up to the next
+ *   power of two (capped at `1 << 20` so all 32 buckets fit in 64-bit indices).
+ * - Maximum capacity is `baseSize * ((1 << 32) - 1)` elements (68+ billion at default
+ *   `baseSize = 16`); exceeding 32 buckets traps via `System.crash(...)`.
+ * - `get` and `set` trap via `System.crash(...)` when `idx >= count(self)`.
+ * - `pop` on an empty list traps via `System.crash("ChunkedList.pop: empty list")`.
+ * - `clear` and `close` do not recursively `deconstruct` element handles stored in `T`.
  *
  * Example:
  * ```vex
  * ChunkedList<i32> xs = ChunkedList(32);
- * xs.add(10);
- * xs.add(20);
- * i32 first = xs.get(0);
+ * ChunkedList.add(xs, 10);
+ * ChunkedList.add(xs, 20);
+ * i32 first = ChunkedList.get(xs, 0);
+ * ChunkedList.close(xs);
  * deconstruct(xs);
  * ```
  *
- * @field data      backing arena element slice
- * @field count     number of active elements
- * @field cap       allocated capacity in elements
- * @field chunkSize fixed element increment added on each growth
+ * @field buckets     owned spine slice of `Chunk<T>` bucket handles
+ * @field bucketCount number of allocated buckets currently live in `buckets`
+ * @field baseSize    power-of-two element capacity of bucket 0
+ * @field baseShift   bit shift such that `(1 << baseShift) == baseSize`
+ * @field count       active element count across all buckets
  * @see core.structures.ArrayList
  * @see core.structures.List
  */
-class ChunkedList {
+class ChunkedList : List {
+    private class Chunk {
+        struct<U> {
+            U[] data
+        }
+
+        construct(bytes cap) {
+            self.data = U[cap];
+        }
+
+        fn close(self) {
+            if (self.data.len > 0) {
+                deconstruct(self.data);
+                self.data = {};
+            }
+        }
+    }
+
     struct<T> {
-        T[] data,
-        bytes count,
-        bytes cap,
-        bytes chunkSize
+        Chunk<T>[] buckets,
+        bytes bucketCount,
+        bytes baseSize,
+        bytes baseShift,
+        bytes count
     }
 
     /**
-     * Constructs an empty ChunkedList that grows by `chunkSize` elements at a time.
+     * Constructs an empty `ChunkedList<T>` with default initial bucket size of 16.
      *
-     * Defaults `chunkSize` to 16 when `chunkSize == 0`. Allocates the initial chunk in
-     * the active arena; not `#hotcode`-safe.
+     * Allocates zero element buckets up front; the first bucket is allocated on the
+     * first `add` call.
+     */
+    construct() {
+        construct(16);
+    }
+
+    /**
+     * Constructs an empty `ChunkedList<T>` with bucket 0 rounded up to a power of two
+     * at least `chunkSize` elements wide.
      *
-     * @param chunkSize elements per growth chunk (0 defaults to 16)
+     * Defaults `chunkSize` to 16 when `chunkSize == 0`. Allocates zero element buckets
+     * up front; each bucket `k` of size `baseSize << k` is allocated lazily on `add`.
+     *
+     * @param chunkSize minimum elements in bucket 0 (0 defaults to 16; rounded up to power of 2)
      */
     construct(bytes chunkSize) {
-        bytes cs = chunkSize > 0 ? chunkSize : 16;
-        self.chunkSize = cs;
-        self.cap = cs;
+        bytes req = chunkSize > 0 ? chunkSize : 16;
+        bytes sz = 1;
+        bytes shift = 0;
+        while (sz < req && shift < 20) {
+            sz = sz << 1;
+            shift = shift + 1;
+        }
+        self.buckets = {};
+        self.baseSize = sz;
+        self.baseShift = shift;
+        self.bucketCount = 0;
         self.count = 0;
-        self.data = T[cs];
     }
 
-    /**
-     * Appends `val` to the end of the list, growing capacity by `chunkSize` when full.
-     *
-     * Complexity: O(1) when `count < cap`; O(n) on chunk boundary reallocation.
-     *
-     * @param self list instance
-     * @param val  element value to append
-     */
-    fn add(self, T val) {
-        if (self.count == self.cap) {
-            bytes nextCap = self.cap + self.chunkSize;
-            T[] nextData = T[nextCap];
-            for (bytes i = 0; i < self.count; i++) {
-                nextData[i] = self.data[i];
-            }
-            self.data = nextData;
-            self.cap = nextCap;
+    private bytes bucketIndexOf(bytes idx, bytes shift) {
+        bytes s = shift & 31;
+        bytes a = (idx >> s) + 1;
+        bytes bi = 0;
+        if (a >= 65536) {
+            a = a >> 16;
+            bi = bi + 16;
         }
-        self.data[self.count] = val;
-        self.count = self.count + 1;
+        if (a >= 256) {
+            a = a >> 8;
+            bi = bi + 8;
+        }
+        if (a >= 16) {
+            a = a >> 4;
+            bi = bi + 4;
+        }
+        if (a >= 4) {
+            a = a >> 2;
+            bi = bi + 2;
+        }
+        if (a >= 2) {
+            bi = bi + 1;
+        }
+        return bi;
     }
 
-    /**
-     * Returns the element at 0-based index `idx`.
-     *
-     * Precondition: `idx < len(self)`; otherwise aborts via
-     * `System.crash("ChunkedList.get: index out of bounds")`. O(1) time, `#hotcode`-safe.
-     *
-     * @param self list instance
-     * @param idx  0-based element index
-     * @return element stored at `idx`
-     */
-    T get(self, bytes idx) {
-        if (idx >= self.count) {
-            System.crash("ChunkedList.get: index out of bounds");
-        }
-        return self.data[idx];
-    }
-
-    /**
-     * Overwrites the element at 0-based index `idx` with `val`.
-     *
-     * Precondition: `idx < len(self)`; otherwise aborts via
-     * `System.crash("ChunkedList.set: index out of bounds")`. O(1) time, `#hotcode`-safe.
-     *
-     * @param self list instance
-     * @param idx  0-based element index
-     * @param val  replacement element value
-     */
-    fn set(self, bytes idx, T val) {
-        if (idx >= self.count) {
-            System.crash("ChunkedList.set: index out of bounds");
-        }
-        self.data[idx] = val;
+    private bytes bucketStartOf(bytes bi, bytes shift) {
+        bytes b = bi & 31;
+        bytes s = shift & 31;
+        bytes prefix = (((bytes) 1) << b) - 1;
+        return prefix << s;
     }
 
     /**
@@ -133,20 +175,243 @@ class ChunkedList {
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
-     * @return active element count (>= 0)
+     * @return active element count
+     */
+    #override
+    bytes count(self) {
+        return self.count;
+    }
+
+    /**
+     * Alias for `count(self)`: returns the number of active elements stored in the list.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return active element count
      */
     bytes len(self) {
         return self.count;
     }
 
     /**
-     * Resets the active element count to 0 while retaining allocated capacity.
+     * Returns true when the list contains zero elements.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return true when `count(self) == 0`
+     */
+    #override
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Returns the power-of-two element capacity of bucket 0.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return elements in bucket 0
+     */
+    bytes bucketSize(self) {
+        return self.baseSize;
+    }
+
+    /**
+     * Returns the number of buckets currently allocated in the spine.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return allocated bucket count
+     */
+    bytes bucketCount(self) {
+        return self.bucketCount;
+    }
+
+    /**
+     * Appends `value` to the end of the list without copying any existing elements.
+     *
+     * Allocates a new bucket of size `baseSize << bi` only when `count` enters an
+     * unallocated bucket (`bi == bucketCount`). Never copies previously stored `T`
+     * elements; if the bucket-header spine fills, only the tiny header slice doubles
+     * (at 8, 16, 32 buckets). O(1) amortized time; may allocate on new bucket
+     * boundaries (not `#hotcode`-safe).
+     *
+     * @param self  list instance
+     * @param value element value to append
+     */
+    #override
+    fn add(self, T value) {
+        bytes idx = self.count;
+        bytes bi = bucketIndexOf(idx, self.baseShift);
+        if (bi >= 32) {
+            System.crash("ChunkedList.add: bucket limit exceeded");
+        }
+        bytes oi = idx - bucketStartOf(bi, self.baseShift);
+        if (bi >= self.buckets.len) {
+            bytes newCap = self.buckets.len == 0 ? 8 : self.buckets.len * 2;
+            if (newCap > 32) {
+                newCap = 32;
+            }
+            Chunk<T>[] oldSpine = self.buckets;
+            Chunk<T>[] newSpine = Chunk<T>[newCap];
+            bytes copyN = self.bucketCount;
+            for (bytes i = 0; i < copyN && i < oldSpine.len && i < newSpine.len; ++i) {
+                newSpine[i] = oldSpine[i];
+            }
+            if (oldSpine.len > 0) {
+                deconstruct(oldSpine);
+            }
+            self.buckets = newSpine;
+        }
+        Chunk<T>[] spine = self.buckets;
+        if (bi >= spine.len) {
+            System.crash("ChunkedList.add: spine index out of bounds");
+        }
+        if (bi == self.bucketCount) {
+            bytes bShift = bi & 31;
+            bytes cap = self.baseSize << bShift;
+            Chunk<T> fresh = Chunk(cap);
+            spine[bi] = fresh;
+            self.bucketCount = self.bucketCount + 1;
+        }
+        Chunk<T> cur = spine[bi];
+        T[] b = cur.data;
+        if (oi >= b.len) {
+            System.crash("ChunkedList.add: bucket offset out of bounds");
+        }
+        b[oi] = value;
+        self.count = idx + 1;
+    }
+
+    /**
+     * Returns the element at 0-based index `idx`.
+     *
+     * Precondition: `idx < count(self)`; otherwise traps via
+     * `System.crash("ChunkedList.get: index out of bounds")`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @param idx  0-based element index
+     * @return element stored at `idx`
+     */
+    #override
+    T get(self, bytes idx) {
+        if (idx >= self.count) {
+            System.crash("ChunkedList.get: index out of bounds");
+        }
+        bytes bi = bucketIndexOf(idx, self.baseShift);
+        Chunk<T>[] spine = self.buckets;
+        if (bi >= self.bucketCount || bi >= spine.len) {
+            System.crash("ChunkedList.get: index out of bounds");
+        }
+        bytes oi = idx - bucketStartOf(bi, self.baseShift);
+        Chunk<T> cur = spine[bi];
+        T[] b = cur.data;
+        if (oi >= b.len) {
+            System.crash("ChunkedList.get: index out of bounds");
+        }
+        return b[oi];
+    }
+
+    /**
+     * Overwrites the element at 0-based index `idx` with `value`.
+     *
+     * Precondition: `idx < count(self)`; otherwise traps via
+     * `System.crash("ChunkedList.set: index out of bounds")`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
+     *
+     * @param self  list instance
+     * @param idx   0-based element index
+     * @param value replacement element value
+     */
+    #override
+    fn set(self, bytes idx, T value) {
+        if (idx >= self.count) {
+            System.crash("ChunkedList.set: index out of bounds");
+        }
+        bytes bi = bucketIndexOf(idx, self.baseShift);
+        Chunk<T>[] spine = self.buckets;
+        if (bi >= self.bucketCount || bi >= spine.len) {
+            System.crash("ChunkedList.set: index out of bounds");
+        }
+        bytes oi = idx - bucketStartOf(bi, self.baseShift);
+        Chunk<T> cur = spine[bi];
+        T[] b = cur.data;
+        if (oi >= b.len) {
+            System.crash("ChunkedList.set: index out of bounds");
+        }
+        b[oi] = value;
+    }
+
+    /**
+     * Removes and returns the last element in the list.
+     *
+     * Precondition: list must be non-empty (`count(self) > 0`); otherwise traps via
+     * `System.crash("ChunkedList.pop: empty list")`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self list instance
+     * @return removed last element
+     */
+    #override
+    T pop(self) {
+        if (self.count == 0) {
+            System.crash("ChunkedList.pop: empty list");
+        }
+        bytes idx = self.count - 1;
+        bytes bi = bucketIndexOf(idx, self.baseShift);
+        Chunk<T>[] spine = self.buckets;
+        if (bi >= self.bucketCount || bi >= spine.len) {
+            System.crash("ChunkedList.pop: index out of bounds");
+        }
+        bytes oi = idx - bucketStartOf(bi, self.baseShift);
+        Chunk<T> cur = spine[bi];
+        T[] b = cur.data;
+        if (oi >= b.len) {
+            System.crash("ChunkedList.pop: index out of bounds");
+        }
+        self.count = idx;
+        return b[oi];
+    }
+
+    /**
+     * Resets the active element count to 0 while retaining allocated buckets for
+     * zero-allocation reuse.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self list instance
      */
+    #override
     fn clear(self) {
+        self.count = 0;
+    }
+
+    /**
+     * Releases every allocated bucket and the bucket spine idempotently, resetting
+     * `count` and `bucketCount` to 0.
+     *
+     * Automatically invoked when `deconstruct(list)` runs; safe to call explicitly
+     * beforehand.
+     *
+     * @param self list instance
+     */
+    #override
+    fn close(self) {
+        Chunk<T>[] spine = self.buckets;
+        bytes n = self.bucketCount;
+        for (bytes i = 0; i < n && i < spine.len; ++i) {
+            Chunk<T> cur = spine[i];
+            deconstruct(cur);
+        }
+        if (self.buckets.len > 0) {
+            deconstruct(self.buckets);
+        }
+        self.bucketCount = 0;
         self.count = 0;
     }
 }
