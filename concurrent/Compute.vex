@@ -21,14 +21,36 @@
 #import core.concurrent.VexThread
 
 /**
- * Background compute job descriptor (`runFn`, `ctx`, `onDone`) and worker dispatch helpers.
+ * Background compute job descriptor (`runFn`, `ctx`, `onDone`) and round-robin
+ * `VexThread` worker pool.
  *
- * Use `Compute` to package off-thread CPU work items with an optional completion
- * callback and submit them to `VexThread` compute workers.
+ * Use `Compute` either as a tagged job descriptor (`Compute.makeJob(runFn, ctx, onDone)`)
+ * or as a worker pool (`Compute()`, `start(count)`, `submit(job)`). Use
+ * `core.primitive.Parallel` (`parallel<T...>`) for `#discrete` GPU/CPU data-parallel
+ * kernels, and `core.concurrent.Dispatch` for thread-safe callback marshaling onto
+ * an existing consumer thread.
  *
- * Memory & `#hotcode`: `construct` and `makeJob` allocate the job handle in the active
- * arena. Setters and predicates run in O(1) time with zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(job)`.
+ * How it works: `Compute` serves a dual role via two constructors -- `Compute()`
+ * allocates an 8-slot `VexThread[]` pool, while `Compute(runFn, ctx, onDone)`
+ * allocates a job tagged with `COMPUTE_JOB_TAG` (`0x434F4D50554A4F42`).
+ * `submit(self, job)` picks a worker using an atomic round-robin cursor (`rr++`)
+ * and probes up to `poolCount` workers; each worker executes `runFn(ctx)`
+ * followed by `onDone(ctx)`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()`, `construct(runFn, ctx, onDone)`,
+ * `makeJob`, `invoke()`, and `start()` allocate in the active arena or spawn
+ * OS threads (not `#hotcode`-safe). `submit`, `submitTo`, `isJob`, `runJob`, and
+ * setters perform zero allocations. Call `close(self)` and `deconstruct(pool)`
+ * on a pool, and `deconstruct(job)` on each job.
+ *
+ * Scope and Limitations:
+ * - Pool capacity is capped at `COMPUTE_POOL_MAX` (`8`) workers; `start(count)`
+ *   clamps `count` into `[1, 8]` and uses `DEFAULT_QUEUE_CAPACITY` (`4096`) per worker.
+ * - `runJob(task)` runs `runFn` and `onDone` synchronously on the worker thread
+ *   and does NOT call `deconstruct(job)` -- job lifetime remains with the caller.
+ * - `submit` returns `false` if all `poolCount` worker queues are full or if
+ *   `job.tag != COMPUTE_JOB_TAG`.
+ * - `isJob` checks `Class.name(cls) == "Compute"` and `!job.closed && job.tag == COMPUTE_JOB_TAG`.
  *
  * Example:
  * ```vex
@@ -36,16 +58,17 @@
  * deconstruct(job);
  * ```
  *
- * @field tag       magic tag (COMPUTE_JOB_TAG) when constructed as a job
- * @field runFn     primary compute callback receiving ctx
- * @field ctx       opaque context forwarded to runFn and onDone
- * @field onDone    optional completion callback invoked after runFn on the worker
+ * @field tag       magic tag (`COMPUTE_JOB_TAG`) when constructed as a job
+ * @field runFn     primary compute callback receiving `ctx`
+ * @field ctx       opaque context forwarded to `runFn` and `onDone`
+ * @field onDone    optional completion callback invoked after `runFn` on the worker
  * @field pool      fixed-capacity array of pooled compute workers
- * @field poolCount number of lazily started workers in pool
+ * @field poolCount number of lazily started workers in `pool`
  * @field rr        atomic round-robin dispatch cursor
- * @field closed    idempotency guard for close()
+ * @field closed    idempotency guard for `close()`
  * @see core.concurrent.VexThread
- * @see core.lang.Future
+ * @see core.concurrent.Dispatch
+ * @see core.primitive.Parallel
  */
 class Compute {
     #final u64 COMPUTE_JOB_TAG = 0x434F4D50554A4F42;
@@ -59,7 +82,7 @@ class Compute {
         fn(any) onDone,
         VexThread[] pool,
         bytes poolCount,
-        atomic bytes rr,
+        atomic<bytes> rr,
         bool closed
     }
 
@@ -76,7 +99,7 @@ class Compute {
         self.onDone = null;
         self.pool = VexThread[COMPUTE_POOL_MAX];
         self.poolCount = 0;
-        self.rr = (atomic) 0;
+        self.rr = 0;
         self.closed = false;
     }
 
@@ -97,7 +120,7 @@ class Compute {
         self.onDone = onDone;
         self.pool = VexThread[0];
         self.poolCount = 0;
-        self.rr = (atomic) ((bytes) 0);
+        self.rr = ((bytes) 0);
         self.closed = false;
     }
 
