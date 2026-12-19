@@ -22,20 +22,29 @@
  * Deterministic non-cryptographic 64-bit hash and bit-avalanche utility functions.
  *
  * Use `Hash` for hash tables (`HashMap`, `HashSet`, `SymbolTable`), fingerprints,
- * and deterministic bucketing. Implements SplitMix64 (`mix64`) and 64-bit FNV-1a
- * (`FNV_OFFSET = 0xCBF29CE484222325`, `FNV_PRIME = 0x100000001B3`). Do NOT use for
- * cryptographic signatures or password hashing.
+ * and deterministic bucketing. Use `core.security.DarkVault` / `SecureRandom` for
+ * cryptographic primitives instead.
  *
- * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
- * and is `#hotcode`-safe.
+ * How it works: provides SplitMix64 (`mix64`) as a bijective 64-bit avalanche finalizer
+ * and 64-bit FNV-1a (`FNV_OFFSET = 0xCBF29CE484222325`, `FNV_PRIME = 0x100000001B3`)
+ * over `u8[]`, `utf8[]`, and `string` byte sequences.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class; every method performs zero
+ * allocations and is `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Non-cryptographic only; vulnerable to hash-flooding collisions on untrusted inputs
+ *   and unsuitable for passwords, MACs, or signatures.
+ * - `utf8Fnv1a` and `stringFnv1a` hash raw UTF-8 code units without Unicode normalization.
+ * - Empty inputs return `FNV_OFFSET` (`0xCBF29CE484222325`).
  *
  * Example:
  * ```vex
  * u64 h = Hash.mix64(Hash.stringFnv1a("vexlang"));
  * ```
  *
- * @see core.re.HashMap
- * @see core.re.HashSet
+ * @see core.structures.HashMap
+ * @see core.structures.HashSet
  * @see core.re.SymbolTable
  */
 class Hash {
