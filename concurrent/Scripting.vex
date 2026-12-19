@@ -24,21 +24,39 @@
 /**
  * Dedicated scripting worker wrapper over `VexThread` for isolated script task execution.
  *
- * Use `Scripting` to submit script evaluation jobs off the UI and render threads and
- * shut the worker down cleanly via `stop(self)`.
+ * Use `Scripting` to run `Compute` script evaluation jobs off the UI and render
+ * threads (`run(self)`, `submit(self, task)`), or spawn standalone scripting
+ * workers via `invoke()`, and shut them down cleanly via `stop(self)` and `close(self)`.
  *
- * Memory & `#hotcode`: spawns an OS worker thread; not `#hotcode`-safe. Call `stop(self)`
- * and `deconstruct(sc)` on teardown.
+ * How it works: owns a single `VexThread` created with `typeId = 6`,
+ * `DEFAULT_QUEUE_CAPACITY = 1024`, `tickWhenIdle = false`, and `core = false`.
+ * `construct()` leaves the worker stopped; call `run(self)` to start the OS
+ * thread before expecting submitted tasks to execute.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` and `invoke()` allocate a
+ * `VexThread` handle and its 1024-slot ring; `run(self)` spawns an OS thread
+ * (not `#hotcode`-safe). `submit`, `submitTo`, `stop`, and `getWorker` perform
+ * zero allocations. Call `close(self)` and `deconstruct(sc)` on teardown.
+ *
+ * Scope and Limitations:
+ * - `scriptingJob` only dispatches `Compute.runJob(task)` -- non-`Compute`
+ *   task handles are ignored.
+ * - `construct()` leaves the worker stopped; tasks submitted before `run(self)`
+ *   are rejected because `VexThread.submit` requires `STATE_RUNNING`.
+ * - After `close(self)`, `getWorker(self)` returns `null` and `run`/`submit`
+ *   return `false`.
  *
  * Example:
  * ```vex
  * Scripting sc = Scripting();
+ * sc.run();
  * sc.stop();
+ * sc.close();
  * deconstruct(sc);
  * ```
  *
- * @field worker owned VexThread worker handle
- * @field closed idempotency guard for close()
+ * @field worker owned `VexThread` worker handle
+ * @field closed idempotency guard for `close()`
  * @see core.concurrent.VexThread
  * @see core.concurrent.Compute
  */
