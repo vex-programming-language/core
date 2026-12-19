@@ -19,14 +19,31 @@
 #package core.lang
 
 /**
- * Zero-allocation numeric membership and range-check helpers.
+ * Zero-allocation numeric membership and closed-interval range-check helpers.
  *
- * Direct calls to `Number.are(...)`, `Number.none(...)`, `Number.between(...)`,
- * and `Number.outside(...)` are lowered by the compiler into inline short-circuit
- * C23 expressions that evaluate the target value exactly once.
+ * Use `Number` to test whether an integer matches (`are`) or avoids (`none`) a small
+ * variadic set of candidate values, or whether an `i64`/`f64` value lies inside
+ * (`between`) or outside (`outside`) a closed `[lo, hi]` interval. Use `core.lang.Bool`
+ * for boolean variadic predicates and `core.lang.Range` for iterable integer ranges.
  *
- * Memory & `#hotcode`: every method in `Number` is pure, never allocates, and
- * is `#hotcode`-safe.
+ * How it works:
+ * All methods are `#hotcode`-annotated pure Vex helpers (`are`/`none` loop linearly over
+ * the variadic `i64... candidates` slice; `between`/`outside` perform two comparisons).
+ * Direct calls are also eligible for compiler lowering into inline short-circuit C23
+ * expressions that evaluate the target value once.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method performs zero
+ * allocations and is explicitly `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `are` and `none` accept `i64` only (no floating-point or unsigned 64-bit overloads);
+ *   an empty `candidates` list returns `false` for `are` and `true` for `none`.
+ * - `between` and `outside` assume `lo <= hi`; inverted bounds (`lo > hi`) always return
+ *   `false` for `between` and `true` for `outside`.
+ * - For `f64` `between`/`outside`, `NaN` fails all ordered comparisons (`between` returns
+ *   `false`, `outside` returns `false`).
+ * - Linear scan in `are`/`none`; intended for small inline candidate lists, not large sets.
  *
  * Example:
  * ```vex
@@ -42,6 +59,7 @@
  * ```
  *
  * @see core.lang.Bool
+ * @see core.lang.Range
  * @see core.lang.Math
  */
 class Number {
