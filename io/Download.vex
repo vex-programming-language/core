@@ -19,13 +19,28 @@
 #package core.io
 
 /**
- * Configurable HTTP/HTTPS file download builder wrapping the host download/HTTP shim.
+ * Configurable HTTP/HTTPS file download builder wrapping the host `curl` shim.
  *
  * Use `Download` to fetch remote assets to disk or memory with configurable timeout,
- * redirect following, silent mode, and custom `User-Agent` header.
+ * redirect following, silent mode, and custom `User-Agent` header. Use `core.io.Http`
+ * when you need raw HTTP/1.1 request headers, custom methods, or status inspection.
  *
- * Memory & `#hotcode`: performs blocking network and filesystem I/O; not `#hotcode`-safe.
- * Always call `close(self)` and `deconstruct(dl)` when finished.
+ * How it works: delegates `toFile` to class-private `#extern "shim/net_posix.h"`
+ * `net_posix_spawn_curl`. `toMemory` creates a temporary path via `net_posix_mkstemp`,
+ * downloads to it with `toFile`, reads the file into `self.data` via `stdio.h` `fopen`/
+ * `fread`, and unlinks the temporary file.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `toMemory` allocate in the active
+ * arena; performs blocking network, subprocess, and disk I/O (not `#hotcode`-safe).
+ * Always call `close(self)` before `deconstruct(dl)`.
+ *
+ * Scope and Limitations:
+ * - `#extern` bindings (`shim/net_posix.h`, `stdio.h`, `unistd.h`) are strictly
+ *   class-private.
+ * - Requires `curl` to be installed and reachable on the host `PATH`.
+ * - `httpStatus` is synthesized as `200` on curl exit code `0` and `0` on failure;
+ *   actual HTTP response codes (e.g. `404` without `--fail`) are not parsed.
+ * - `toMemory` buffers the entire payload in memory after writing a temp file on disk.
  *
  * Example:
  * ```vex
@@ -48,13 +63,13 @@
  * @see core.io.NetFacade
  */
 class Download {
-    extern "shim/net_posix.h" {
+    #extern "shim/net_posix.h" {
         i32 net_posix_spawn_curl(string url, string outputFile, u32 timeoutSec,
                                  bool followRedirects, bool silent, string userAgent);
         i64 net_posix_mkstemp(utf8[] outBuf);
     }
 
-    extern "stdio.h" {
+    #extern "stdio.h" {
         u64 fopen(string path, string mode);
         i32 fseek(u64 file, i64 offset, i32 whence);
         i64 ftell(u64 file);
@@ -62,7 +77,7 @@ class Download {
         i32 fclose(u64 file);
     }
 
-    extern "unistd.h" {
+    #extern "unistd.h" {
         i32 unlink(string path);
     }
 
@@ -221,7 +236,9 @@ class Download {
                     if (sz >= 0) {
                         u8[] buf = u8[(bytes) sz + 1];
                         bytes got = (sz > 0) ? fread(buf, 1, (bytes) sz, fp) : 0;
-                        buf[got] = (u8) 0;
+                        if (got < buf.len) {
+                            buf[got] = (u8) 0;
+                        }
                         self.data = buf;
                         self.size = got;
                         self.exitCode = 0;
