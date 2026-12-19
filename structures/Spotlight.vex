@@ -23,11 +23,29 @@
 /**
  * Fuzzy candidate ranking and inline expression calculation facade for command palettes.
  *
- * Use `Spotlight` to rank string candidates against a user search query (`rank`) or
- * evaluate quick inline math queries (`tryCalculate`) backed by `Calc`.
+ * Use `Spotlight` to score and rank string candidates against a user search query (`rank`)
+ * or evaluate inline arithmetic expressions (`tryCalculate`) via `Calc`.
  *
- * Memory & `#hotcode`: stateless utility class; `rank` writes results into caller-owned
- * output buffers.
+ * How it works:
+ * - `rank` scores each candidate across 5 ASCII case-insensitive tiers: exact match (`1000`),
+ *   prefix (`800 - delta`), `_`/`-`/camelCase boundary prefix (`600 - delta`), substring
+ *   (`400 - delta`), and fuzzy subsequence (`200 - delta`), where `delta = candidate.len - query.len`.
+ * - Matched IDs and scores are insertion-sorted in descending score order inside caller-owned
+ *   `outIds`/`outScores` slices. `tryCalculate` delegates directly to `Calc.eval`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}`.
+ * - `rank` performs zero allocations and is `#hotcode`-safe (writes into caller-owned slices).
+ * - `tryCalculate` allocates and frees a transient `Calc` parser handle via `Calc.eval` and
+ *   is NOT `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `rank` collects the first `maxCount` candidates scoring `> 0` and sorts that subset; it
+ *   does NOT retain a global top-k across matches arriving after `maxCount` is reached.
+ * - Case folding and camelCase boundary detection are ASCII-only (`A`..`Z` / `a`..`z`).
+ * - Long candidates with `clen - qlen >= 200` (or `>= 800` for prefix) can yield a non-positive
+ *   score and be treated as non-matches.
+ * - `tryCalculate` inherits all `Calc` grammar and domain limitations.
  *
  * Example:
  * ```vex
@@ -250,11 +268,12 @@ class Spotlight {
     }
 
     /**
-     * Evaluates whether a query string represents a math expression and writes
-     * the computed result into outResult[0].
+     * Evaluates whether a query string is a valid math expression and writes the result
+     * into `outResult[0]`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(query.len) time; delegates to `Calc.eval` (allocates a transient `Calc` handle;
+     * not `#hotcode`-safe). Returns `false` without crashing when `query` is null, invalid,
+     * or `outResult.len == 0`.
      *
      * @param query     candidate math expression
      * @param outResult 1-element slice receiving the computed f64 result
