@@ -23,12 +23,31 @@
  * primitives, classes, enums, slices, function pointers, and `coexist<...>`
  * tagged unions.
  *
- * Unlike `Class` (which describes heap-allocated class instances), `Type`
- * uniformly identifies any value in the language with zero heap allocation.
- * Calling `Type.of(val)` on a `coexist<...>` inspects its active variant at
- * runtime; calling `Type.is(val, T)` checks whether `val` currently holds `T`.
+ * Use `Type` to inspect or match any value's type -- especially active variants of
+ * `coexist<...>` tagged unions (`Type.of(val)`, `Type.is(val, T)`) -- or to bridge
+ * into class metadata (`Type.asClass(t)`). Use `core.lang.Class` for class/field/method
+ * `#annotation` queries and `core.lang.Object` for `size`/`align`/null checks.
  *
- * All methods on `Type` are zero-allocation compiler intrinsics (`#hotcode`-safe).
+ * How it works:
+ * Emits static read-only `Type` descriptors (`#final u64 id`, `#final string name`,
+ * `#final bytes size`, `#final bool isClass`, `#final bool isPrimitive`). All methods
+ * are `#intrinsic` hooks lowered directly by the compiler: `Type.is` checks the active
+ * tag in O(1) for `coexist<...>`, compares the boxed `Class` descriptor for `any`, and
+ * folds at compile time for statically typed expressions.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Descriptors live in static read-only memory; callers never construct or `deconstruct`
+ * a `Type`. All methods run in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Read-only type identity; does not expose struct fields, enum variants, or generic
+ *   type parameters at runtime.
+ * - `asClass(t)` returns `null` for all non-class types (primitives, enums, slices,
+ *   function pointers, `coexist<...>`).
+ * - `name(null)` returns `""`, `size(null)` returns `0`, and `isClass(null)` /
+ *   `isPrimitive(null)` return `false`.
+ * - `id` is a stable 64-bit type tag within a compiled binary, not a cross-build
+ *   wire-format identifier.
  *
  * Example:
  * ```vex
@@ -45,6 +64,7 @@
  * @field isPrimitive true when this type is a built-in primitive
  * @see core.lang.Class
  * @see core.primitive.Coexist
+ * @see core.lang.Object
  */
 class Type {
     struct {
