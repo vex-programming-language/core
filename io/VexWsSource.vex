@@ -24,10 +24,24 @@
  * Managed WebSocket stream source coupling `WebSocket` with bounded polling and lifecycle hooks.
  *
  * Use `VexWsSource` when integrating a WebSocket feed into an event/reactive loop with
- * explicit `open`, `connect`, `poll`, `send`, and `close` steps.
+ * explicit `open`, `connect`, `poll`, `send`, and `close` steps while retaining the
+ * configured URL and budgets for reconnection.
  *
- * Memory & `#hotcode`: allocates transport buffers and performs network I/O; not
- * `#hotcode`-safe. Always call `close(self)` and `deconstruct(src)` when done.
+ * How it works: owns a `WebSocket` client alongside an arena-allocated 2048-byte URL
+ * buffer (`URL_CAP = 2048`). `open` copies the URL and delegates to `connect`; `poll`
+ * clamps `budgetMs` to `u32` and returns `1` on text/binary messages or `0` otherwise.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `open`, `connect`, `poll`, and `send`
+ * allocate buffers and/or perform network I/O (not `#hotcode`-safe). `isOpen`,
+ * `getLastKind`, `getLastLength`, and `copyLastPayload` perform zero allocations
+ * (`#hotcode`-safe). Call `close(self)` before `deconstruct(src)`.
+ *
+ * Scope and Limitations:
+ * - URLs longer than 2047 bytes are rejected by `open`.
+ * - `send` transmits UTF-8 validated TEXT frames only (use `WebSocket.writeBinary`
+ *   directly for binary frames).
+ * - Single-threaded only; no internal synchronization.
+ * - `close(self)` must be called before `deconstruct(src)` to release `socket` and `url`.
  *
  * Example:
  * ```vex
@@ -66,7 +80,9 @@ class VexWsSource {
     construct() {
         self.socket = WebSocket();
         self.url = utf8[VexWsSource.URL_CAP];
-        self.url[0] = (utf8) 0;
+        if (self.url.len > 0) {
+            self.url[0] = (utf8) 0;
+        }
         self.urlLen = 0;
         self.timeoutMs = 5000;
         self.maxMessageBytes = WebSocket.MESSAGE_BYTES_DEFAULT;
@@ -114,11 +130,15 @@ class VexWsSource {
         if (self.url.len == 0) {
             self.url = utf8[VexWsSource.URL_CAP];
         }
-        for (bytes i = 0; i < url.len; i++) {
+        bytes ulen = url.len;
+        if (ulen >= self.url.len) {
+            return false;
+        }
+        for (bytes i = 0; i < ulen && i < url.len && i < self.url.len; i++) {
             self.url[i] = url[i];
         }
-        self.url[url.len] = (utf8) 0;
-        self.urlLen = url.len;
+        self.url[ulen] = (utf8) 0;
+        self.urlLen = ulen;
         self.timeoutMs = timeoutMs;
         self.maxMessageBytes = maxMessageBytes;
         self.configured = true;
@@ -128,8 +148,8 @@ class VexWsSource {
     /**
      * Connects or reconnects to the stored target URL.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Blocking network I/O and internal WebSocket allocations (not `#hotcode`-safe).
+     * Returns `false` when unconfigured or if the handshake fails.
      *
      * @param self VexWsSource instance
      * @return true if connected and handshake succeeded
@@ -147,7 +167,7 @@ class VexWsSource {
     /**
      * Polls for at most one complete message within budgetMs milliseconds.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Blocking network poll and frame reassembly (not `#hotcode`-safe).
      *
      * @param self     VexWsSource instance
      * @param budgetMs poll budget in milliseconds
@@ -168,8 +188,7 @@ class VexWsSource {
     /**
      * Sends one UTF-8 validated TEXT frame.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Blocking network write with per-frame masking allocations (not `#hotcode`-safe).
      *
      * @param self   VexWsSource instance
      * @param data   UTF-8 byte slice
