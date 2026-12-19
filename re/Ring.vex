@@ -24,12 +24,22 @@
  * Fixed-capacity FIFO ring buffer with zero post-construction allocations.
  *
  * Use `Ring<T>` in `#hotcode` loops, audio/frame pipelines, or bounded producer-consumer
- * buffers where capacity must never grow silently. Overflow and underflow return `false`
- * from `tryPush` and `tryPop` instead of crashing.
+ * buffers where capacity must never grow silently. Use `core.re.Queue<T>` when unbounded
+ * doubling growth is desired.
  *
- * Memory & `#hotcode`: allocates once in `construct(cap)`. Every other method
+ * How it works: stores elements in a fixed-length `T[cap]` arena slice indexed by
+ * wrapping `head` and `tail` cursors modulo `buf.len`. `tryPush` and `tryPop` return
+ * `false` on full/empty instead of reallocating or crashing.
+ *
+ * Memory, Ownership & `#hotcode`: allocates once in `construct(cap)`. Every other method
  * (`tryPush`, `tryPop`, `len`, `cap`, `isFull`, `isEmpty`, `clear`) runs in O(1) time
  * with zero allocations and is `#hotcode`-safe. Call `deconstruct(r)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only (`count` is non-atomic); concurrent access requires external sync.
+ * - Fixed capacity set at construction; `construct(0)` aborts via `System.crash(...)`.
+ * - `tryPop` aborts via `System.crash(...)` if the ring is non-empty and `outSlot.len < 1`.
+ * - `clear()` resets `head`, `tail`, and `count` to `0` without deconstructing `T` items.
  *
  * Example:
  * ```vex
