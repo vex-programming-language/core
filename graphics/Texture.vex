@@ -24,15 +24,28 @@
 /**
  * Statically typed bindless texture table and OS/GPU backing interface.
  *
- * `Texture` exposes the runtime-owned bindless GPU texture table without requiring
- * user code to instantiate or thread a registry object. It routes automatically to
- * Metal (IOSurface + MTLTexture) when Metal is active, or to Vulkan (host-coherent
- * VkBuffer + Vulkan bindless table) when built with `--vulkan` or on non-Apple hosts.
+ * Use `Texture` when you need direct access to the runtime-owned bindless GPU texture
+ * table or raw OS backing surfaces without instantiating a registry object. Use
+ * `core.graphics.GpuImage` for an RAII-style image wrapper.
  *
- * Slot `0` is permanently reserved for a 1x1 opaque white dummy texture. Arbitrary
- * non-power-of-two (NPOT) dimensions and orientations are supported natively via
- * explicit row strides. Replaced and unregistered GPU textures are retired through
- * a 3-frame deferred ring; call `Texture.advanceFrame()` once per frame.
+ * How it works: inspects `metal_is_available()` on each call and routes either to Metal
+ * (`IOSurface` + `MTLTexture` bindless table in `shim/metal.h`) or to Vulkan
+ * (`VkBuffer` + Vulkan bindless table or CPU fallback in `shim/vulkan.h`). Slot `0` is
+ * permanently reserved for a 1x1 opaque white dummy texture. Arbitrary non-power-of-two
+ * (NPOT) dimensions and orientations are supported via explicit row strides.
+ *
+ * Memory, Ownership & `#hotcode`: the runtime owns the global bindless table, while the
+ * caller owns any `u64` backing handle returned by `createBacking` and must release it
+ * once via `freeBacking`. Replaced and unregistered GPU textures are retired through a
+ * 3-frame deferred ring (`advanceFrame()`). Not `#hotcode`-safe (driver/backing calls).
+ *
+ * Scope and Limitations:
+ * - All `#extern "shim/metal.h"` and `#extern "shim/vulkan.h"` bindings are strictly
+ *   class-private and never exposed in public headers.
+ * - Slot `0` (`DUMMY_SLOT`) is read-only fallback; unregistering a slot resets it to
+ *   dummy white and defers GPU release for 3 `advanceFrame()` ticks.
+ * - Not thread-safe; concurrent registration, replacement, or `advanceFrame()` calls
+ *   require external synchronization.
  *
  * Example:
  * ```vex
@@ -47,7 +60,7 @@
  * @see core.graphics.GpuImage
  */
 class Texture {
-    extern "shim/metal.h" {
+    #extern "shim/metal.h" {
         bool metal_is_available();
         u64 metal_iosurface_create(u32 width, u32 height, u32 bytesPerPixel);
         u32 metal_iosurface_stride(u64 surfHandle);
@@ -65,7 +78,7 @@ class Texture {
         u32 metal_bindless_slot_count();
     }
 
-    extern "shim/vulkan.h" {
+    #extern "shim/vulkan.h" {
         bool vulkan_is_available();
         u64 vulkan_backing_create(u32 width, u32 height, u32 bytesPerPixel);
         u32 vulkan_backing_stride(u64 backingHandle);
