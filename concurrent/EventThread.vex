@@ -24,23 +24,45 @@
 /**
  * Dedicated input/event worker wrapper over `VexThread` for packetized event routing.
  *
- * Use `EventThread` to run a persistent event-processing loop and submit event packets
- * without blocking the UI or render thread.
+ * Use `EventThread` to run a persistent off-thread event-processing loop
+ * (queue capacity `1024`) and submit `Compute` jobs or event packets without
+ * blocking the UI or render thread. Use `core.concurrent.UiThread` for main/UI
+ * thread work.
  *
- * Memory & `#hotcode`: allocates OS worker thread and queue; always call `stop(self)`
- * and `deconstruct(et)` during shutdown.
+ * How it works: owns a single `VexThread` created with `typeId = 3`,
+ * `DEFAULT_QUEUE_CAPACITY = 1024`, `idleTick = true`, and `core = false`.
+ * `construct()` creates the worker in a stopped state; call `run(self)` to
+ * start the OS thread, `submit(self, packet)` to enqueue work, and `stop(self)`
+ * + `close(self)` + `deconstruct(et)` on shutdown.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` and `invoke()` allocate a
+ * `VexThread` handle and its queue; `run(self)` spawns an OS thread (not
+ * `#hotcode`-safe). `submit`, `submitTo`, `stop`, and `getWorker` perform zero
+ * allocations. Always call `close(self)` and `deconstruct(et)`.
+ *
+ * Scope and Limitations:
+ * - Default `eventJob` only dispatches `Compute.runJob(task)`; non-`Compute`
+ *   event packets are currently ignored unless handled via `Compute` jobs.
+ * - `construct()` leaves the worker stopped -- `submit` will enqueue into the
+ *   bounded ring (capacity `1024`), but packets will not run until `run(self)`
+ *   starts the thread.
+ * - After `close(self)`, `getWorker(self)` returns `null` and `run`/`submit`
+ *   return `false`.
  *
  * Example:
  * ```vex
  * EventThread et = EventThread();
+ * et.run();
  * et.stop();
+ * et.close();
  * deconstruct(et);
  * ```
  *
- * @field worker owned VexThread worker handle
- * @field closed idempotency guard for close()
+ * @field worker owned `VexThread` worker handle
+ * @field closed idempotency guard for `close()`
  * @see core.concurrent.VexThread
  * @see core.concurrent.UiThread
+ * @see core.concurrent.Compute
  */
 class EventThread {
     #final bytes DEFAULT_QUEUE_CAPACITY = 1024;
