@@ -27,9 +27,19 @@
  * when you need a fixed-capacity, non-allocating bounded queue, or `core.re.Deque<T>`
  * when you also need front insertion or back removal.
  *
- * Memory & `#hotcode`: `construct` and `enqueue` (when `count == cap`) allocate a
- * doubled arena slice. `dequeue`, `peek`, `len`, `isEmpty`, and `clear` never allocate
- * (`#hotcode`-safe). Call `deconstruct(q)` when done.
+ * How it works: stores elements in a contiguous `T[]` circular slice with wrapping `head`
+ * and `tail` indices modulo `cap`. When `enqueue` fills the slice (`count == cap`), it
+ * allocates a doubled `T[]` slice and linearizes elements from `head` to `0..count-1`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `enqueue` (when `count == cap`)
+ * allocate a doubled arena slice. `dequeue`, `peek`, `len`, `isEmpty`, and `clear`
+ * never allocate (`#hotcode`-safe). Call `deconstruct(q)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent `enqueue`/`dequeue` requires external sync.
+ * - `initialCap == 0` in `construct` defaults silently to `16`.
+ * - `dequeue` and `peek` abort via `System.crash(...)` when the queue is empty.
+ * - `clear()` resets `head`, `tail`, and `count` to `0` without deconstructing `T` items.
  *
  * Example:
  * ```vex
@@ -87,13 +97,21 @@ class Queue {
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
             T[] nextBuf = T[nextCap];
-            for (bytes i = 0; i < self.count; i++) {
-                nextBuf[i] = self.buf[(self.head + i) % self.cap];
+            if (self.cap > 0 && self.buf.len > 0) {
+                for (bytes i = 0; i < self.count && i < nextBuf.len; i++) {
+                    bytes src = (self.head + i) % self.cap;
+                    if (src < self.buf.len) {
+                        nextBuf[i] = self.buf[src];
+                    }
+                }
             }
             self.buf = nextBuf;
             self.head = 0;
             self.tail = self.count;
             self.cap = nextCap;
+        }
+        if (self.cap == 0 || self.tail >= self.buf.len) {
+            System.crash("Queue.enqueue: backing buffer out of bounds");
         }
         self.buf[self.tail] = val;
         self.tail = (self.tail + 1) % self.cap;
@@ -114,6 +132,9 @@ class Queue {
         if (self.count == 0) {
             System.crash("Queue.dequeue: empty queue");
         }
+        if (self.cap == 0 || self.head >= self.buf.len) {
+            System.crash("Queue.dequeue: backing buffer out of bounds");
+        }
         T val = self.buf[self.head];
         self.head = (self.head + 1) % self.cap;
         self.count = self.count - 1;
@@ -132,6 +153,9 @@ class Queue {
     T peek(self) {
         if (self.count == 0) {
             System.crash("Queue.peek: empty queue");
+        }
+        if (self.head >= self.buf.len) {
+            System.crash("Queue.peek: backing buffer out of bounds");
         }
         return self.buf[self.head];
     }
