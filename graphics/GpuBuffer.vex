@@ -22,15 +22,31 @@
 #import core.graphics.GpuDevice
 
 /**
- * Vex-owned GPU memory buffer backed by Metal or Vulkan shared storage.
+ * Vex-owned GPU memory buffer backed by Metal or Vulkan storage.
  *
  * Use `GpuBuffer` for vertex data, uniform payloads, and compute shader storage
- * buffers. On Apple Silicon (Metal UMA), `write` and `read` operate directly on
- * shared CPU/GPU memory.
+ * buffers bound to `GpuCompute.dispatch1D`. Use `core.primitive.Virtual`
+ * (`virtual<T>`) when you want automatic RAM <-> VRAM mirroring on plain reads
+ * and writes instead of explicit `write`/`read` calls.
  *
- * Memory & `#hotcode`: `construct` allocates GPU memory (not `#hotcode`-safe).
- * Always call `close(self)` before `deconstruct(buf)` and before closing the
- * owning `GpuDevice`.
+ * How it works: `construct(device, sizeBytes)` inspects `GpuDevice.backend(device)`
+ * and allocates a native Metal or Vulkan buffer via class-private
+ * `#extern "shim/metal.h"` / `#extern "shim/vulkan.h"` bindings. On Apple Silicon
+ * (Metal UMA), `write` and `read` copy directly into shared CPU/GPU storage.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the Vex handle and native
+ * GPU buffer (not `#hotcode`-safe). `isOpen`, `size`, and `nativeHandle` are O(1)
+ * with zero allocations (`#hotcode`-safe). Caller must call `close(self)` before
+ * `deconstruct(buf)` and BEFORE closing the owning `GpuDevice`.
+ *
+ * Scope and Limitations:
+ * - `sizeBytes == 0`, `device == null`, or a closed `device` leaves the buffer
+ *   closed (`isOpen(buf) == false`) without crashing.
+ * - `write` and `read` return `false` when closed or out of bounds; callers must
+ *   not exceed `size(buf)`.
+ * - `#extern "shim/metal.h"` and `#extern "shim/vulkan.h"` declarations are
+ *   strictly class-private to `GpuBuffer`.
+ * - Not synchronized for concurrent host `write`/`read` across threads.
  *
  * Example:
  * ```vex
@@ -46,11 +62,15 @@
  * deconstruct(dev);
  * ```
  *
+ * @field handle      opaque native Metal or Vulkan buffer handle (`0` when closed)
+ * @field byteSize    allocated buffer capacity in bytes (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
  * @see core.graphics.GpuDevice
  * @see core.graphics.GpuCompute
+ * @see core.primitive.Virtual
  */
 class GpuBuffer {
-    extern "shim/metal.h" {
+    #extern "shim/metal.h" {
         u64 metal_buffer_alloc(u64 devHandle, bytes sizeBytes);
         fn metal_buffer_free(u64 bufHandle);
         bytes metal_buffer_size(u64 bufHandle);
@@ -58,7 +78,7 @@ class GpuBuffer {
         bool metal_buffer_read(u64 bufHandle, bytes srcOffset, u8[] dst, bytes dstOffset, bytes len);
     }
 
-    extern "shim/vulkan.h" {
+    #extern "shim/vulkan.h" {
         u64 vulkan_buffer_alloc(u64 devHandle, bytes sizeBytes);
         fn vulkan_buffer_free(u64 bufHandle);
         bytes vulkan_buffer_size(u64 bufHandle);
