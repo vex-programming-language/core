@@ -22,25 +22,46 @@
 #import core.concurrent.VexThread
 
 /**
- * Dedicated UI worker wrapper over `VexThread` for marshaling UI event and layout packets.
+ * Dedicated UI worker wrapper over `VexThread` for marshaling UI event and layout
+ * packets onto a single ordered worker thread.
  *
- * Use `UiThread` to isolate UI state mutations onto a single ordered worker thread and
- * shut it down cleanly via `stop(self)`.
+ * Use `UiThread` to serialize UI state updates off the main/render threads, or
+ * use `core.concurrent.Dispatch` when you want to drain posted callbacks directly
+ * on an existing OS main thread.
  *
- * Memory & `#hotcode`: spawns an OS worker thread; not `#hotcode`-safe. Call `stop(self)`
- * and `deconstruct(ui)` on teardown.
+ * How it works: owns a single `VexThread` created with `typeId = 7`,
+ * `DEFAULT_QUEUE_CAPACITY = 1024`, `tickWhenIdle = true`, and `core = false`.
+ * `construct()` leaves the worker stopped; call `run(self)` to start the thread,
+ * `submit(self, packet)` to enqueue work, and `stop(self)` + `close(self)` +
+ * `deconstruct(ui)` on teardown.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` and `invoke()` allocate a
+ * `VexThread` handle and its 1024-slot ring; `run(self)` spawns an OS thread
+ * (not `#hotcode`-safe). `submit`, `submitTo`, `stop`, and `getWorker` perform
+ * zero allocations. Call `close(self)` and `deconstruct(ui)` on teardown.
+ *
+ * Scope and Limitations:
+ * - Default `uiJob` only executes `Compute.runJob(task)` -- non-`Compute`
+ *   packets and idle ticks (`task.ptr == null`) currently no-op.
+ * - `construct()` leaves the worker stopped; `submit` rejects tasks until
+ *   `run(self)` transitions the worker to `STATE_RUNNING`.
+ * - Because `tickWhenIdle` is `true`, the worker wakes every ~1 ms while idle.
+ * - After `close(self)`, `getWorker(self)` returns `null`.
  *
  * Example:
  * ```vex
  * UiThread ui = UiThread();
+ * ui.run();
  * ui.stop();
+ * ui.close();
  * deconstruct(ui);
  * ```
  *
- * @field worker owned VexThread worker handle
- * @field closed idempotency guard for close()
+ * @field worker owned `VexThread` worker handle
+ * @field closed idempotency guard for `close()`
  * @see core.concurrent.VexThread
  * @see core.concurrent.Dispatch
+ * @see core.concurrent.EventThread
  */
 class UiThread {
     #final bytes DEFAULT_QUEUE_CAPACITY = 1024;
