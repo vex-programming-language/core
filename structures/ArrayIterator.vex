@@ -1,0 +1,94 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+/**
+ * Contiguous-memory iteration contract for `for (T item : collection)` loops.
+ *
+ * Implement `ArrayIterator<T>` on any data structure whose elements live in one
+ * contiguous backing buffer (arrays, growable vectors, ring-buffer spans, flat
+ * arenas, or packed structs-of-arrays). Implement `LinkedIterator<T>` instead
+ * when elements are scattered across heap/arena nodes connected by handles or
+ * pointers (linked lists, trees, skip lists, or lazy generators).
+ *
+ * How it works (explicit hardware & memory-layout model):
+ * - A contiguous collection is backed by a single base pointer plus an element
+ *   count (`T[]`). When `vexc` lowers `for (T x : obj)` for an `ArrayIterator<T>`
+ *   subclass, it calls `iterator(obj)` ONCE before the loop starts and then
+ *   emits a flat counted C23 loop:
+ *   `for (bytes idx = 0u; idx < view.len; idx = idx + 1u) { T x = view.ptr[idx]; ... }`
+ * - Because there is only one base pointer and sequential stride `sizeof(T)`,
+ *   the CPU hardware prefetcher streams cache lines ahead of the loop body and
+ *   the compiler can auto-vectorize (SIMD) and eliminate per-step virtual/method
+ *   dispatch completely.
+ * - Contrast with `LinkedIterator<T>`: linked structures pay one pointer
+ *   dereference per node (poor cache locality on full scans), so they cannot
+ *   expose a `T[]` slice without copying. However, linked structures win when
+ *   you need O(1) splice/insert/remove in the middle without shifting elements
+ *   or invalidating existing node handles. Separating `ArrayIterator<T>` from
+ *   `LinkedIterator<T>` makes that memory-layout trade-off explicit in the
+ *   type signature instead of hiding it behind a generic `Iterator` interface.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Zero heap or arena allocation when `iterator(self)` returns a borrowed view
+ *   over the collection's existing storage (`#hotcode`-safe).
+ * - The returned `T[]` view borrows the collection's backing memory for the
+ *   duration of the `for` loop. Do NOT reallocate, resize, or `deconstruct(...)`
+ *   the backing collection while iterating over its view.
+ *
+ * Scope and Limitations:
+ * - Only suitable for contiguous storage; never allocate a temporary copy inside
+ *   `iterator(self)` just to fit a non-contiguous structure into `ArrayIterator<T>`
+ *   (use `LinkedIterator<T>` instead).
+ * - Does not own the returned slice; callers must not call `deconstruct(...)`
+ *   on the view returned by `iterator(self)`.
+ * - Not thread-safe against concurrent structural mutation during iteration.
+ *
+ * Example:
+ * ```vex
+ * #import core.structures.ArrayIterator
+ *
+ * class ScoreBoard : ArrayIterator<u32> {
+ *     struct {
+ *         u32[] scores
+ *     }
+ *
+ *     #hotcode
+ *     u32[] iterator(self) {
+ *         return self.scores;
+ *     }
+ * }
+ * ```
+ *
+ * @see core.structures.LinkedIterator
+ * @see core.structures.List
+ */
+abstract class ArrayIterator<T> {
+
+    /**
+     * Returns a borrowed contiguous `T[]` view over the elements to traverse.
+     *
+     * Called once before the `for (T x : obj)` loop begins. Must be O(1) and
+     * allocation-free so the lowered counted loop remains `#hotcode`-safe.
+     *
+     * @param self collection instance to view
+     * @return contiguous borrowed slice of elements in traversal order
+     */
+    abstract T[] iterator(self);
+}
