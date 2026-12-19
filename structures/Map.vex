@@ -1,0 +1,161 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+/**
+ * Generic abstract base contract (`Map<K, V>`) for key-value associative collections.
+ *
+ * Use `Map<K, V>` as the polymorphic contract type when callers need key-value lookup,
+ * insertion, membership tests, removal, and clearing without coupling to a specific
+ * backing layout. Concrete implementations such as `HashMap` and `LinkedHashMap` inherit
+ * from `Map` (`class HashMap : Map`).
+ *
+ * How it works:
+ * - Declares a stateless `abstract class` with no `struct {}`; the compiler dispatches calls
+ *   on `Map<K, V>` references through the vtable to the concrete subclass implementation.
+ * - Polymorphic construction infers type arguments from the LHS (`Map<string, i32> m = HashMap();`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `Map<K, V>` itself owns no storage and cannot be instantiated directly.
+ * - Concrete subclasses own their backing arena buffers and must implement idempotent `close(self)`
+ *   cleanup, invoked automatically by `deconstruct(map)`.
+ * - `count` and `isEmpty` must run in O(1) time with zero allocations (`#hotcode`-safe);
+ *   mutating methods (`put`) may allocate when backing capacity grows.
+ *
+ * Scope and Limitations:
+ * - Cannot be instantiated directly; construct a concrete subclass such as `HashMap` or
+ *   `LinkedHashMap`.
+ * - `K` and `V` must be concrete primitive, string, or class types (`any` is rejected).
+ * - `get` on an absent key traps via `System.crash(...)` in concrete subclasses; use `getOr`
+ *   when a missing key is an expected case.
+ * - `remove`, `clear`, and `close` do not recursively `deconstruct` stored `K` or `V` handles.
+ *
+ * Example:
+ * ```vex
+ * Map<string, i32> scores = HashMap();
+ * scores.put("vex", 100);
+ * i32 v = scores.getOr("vex", 0);
+ * scores.close();
+ * deconstruct(scores);
+ * ```
+ *
+ * @see core.structures.HashMap
+ * @see core.structures.LinkedHashMap
+ * @see core.structures.StringMap
+ * @see core.structures.IndexMap
+ */
+abstract class Map<K, V> {
+    /**
+     * Returns the number of live key-value entries currently stored in the map.
+     *
+     * Must run in O(1) time without allocating (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return live entry count (>= 0)
+     */
+    abstract bytes count(self);
+
+    /**
+     * Returns true when the map contains zero entries (`count(self) == 0`).
+     *
+     * Must run in O(1) time without allocating (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return true when empty
+     */
+    abstract bool isEmpty(self);
+
+    /**
+     * Reports whether `key` is currently present in the map.
+     *
+     * Expected O(1) time for hash-backed implementations; zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @param key  key to probe
+     * @return true when `key` is present, false otherwise
+     */
+    abstract bool containsKey(self, K key);
+
+    /**
+     * Inserts `(key, value)` into the map or overwrites the existing value for `key`.
+     *
+     * May allocate and rehash when load exceeds the subclass threshold.
+     *
+     * @param self  map instance
+     * @param key   key to insert or update
+     * @param value value to associate with `key`
+     * @return none
+     */
+    abstract fn put(self, K key, V value);
+
+    /**
+     * Returns the value associated with `key`.
+     *
+     * Precondition: `containsKey(self, key)` must be true; otherwise traps via
+     * `System.crash(...)`. Use `getOr` when absence is expected.
+     *
+     * @param self map instance
+     * @param key  key to look up
+     * @return value associated with `key`
+     */
+    abstract V get(self, K key);
+
+    /**
+     * Returns the value associated with `key`, or `fallback` when `key` is absent.
+     *
+     * Never crashes on missing keys. Zero allocations (`#hotcode`-safe).
+     *
+     * @param self     map instance
+     * @param key      key to look up
+     * @param fallback default value returned if `key` is absent
+     * @return stored value if present, otherwise `fallback`
+     */
+    abstract V getOr(self, K key, V fallback);
+
+    /**
+     * Removes `key` and its associated value from the map if present.
+     *
+     * No-op returning `false` when `key` is absent. Does not deconstruct removed `K` or `V`.
+     *
+     * @param self map instance
+     * @param key  key to remove
+     * @return true if `key` was present and removed, false otherwise
+     */
+    abstract bool remove(self, K key);
+
+    /**
+     * Removes all entries from the map while preserving allocated capacity for reuse.
+     *
+     * Does not recursively deconstruct stored `K` or `V` handles.
+     *
+     * @param self map instance
+     * @return none
+     */
+    abstract fn clear(self);
+
+    /**
+     * Releases all backing storage owned by the map idempotently.
+     *
+     * Invoked automatically by `deconstruct(map)`; safe to call explicitly beforehand.
+     *
+     * @param self map instance
+     * @return none
+     */
+    abstract fn close(self);
+}
