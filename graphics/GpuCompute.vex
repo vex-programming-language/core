@@ -25,12 +25,31 @@
 /**
  * Vex-owned GPU compute shader pipeline over Metal (MSL) or Vulkan (SPIR-V).
  *
- * Use `GpuCompute` to compile a GPU compute kernel once and dispatch 1D compute
- * workloads over `GpuBuffer` bindings.
+ * Use `GpuCompute` to compile a GPU compute kernel once (either from MSL/SPIR-V
+ * via `GpuCompute(...)`, from compiler artifacts via `fromCompiled(...)`, or
+ * directly from a `#discrete` Vex method via `fromDiscrete(...)`) and dispatch 1D
+ * compute workloads over up to three `GpuBuffer` bindings. Use
+ * `core.primitive.Parallel` (`parallel<T...>`) when you want a stack-value
+ * `#discrete` kernel that also falls back to CPU worker lanes automatically.
  *
- * Memory & `#hotcode`: `construct` compiles the native shader pipeline (not
- * `#hotcode`-safe). Always call `close(self)` before `deconstruct(pipe)` and
- * before closing the owning `GpuDevice`.
+ * How it works: `construct` compiles the Metal shader source or loads the Vulkan
+ * SPIR-V module via class-private `#extern "shim/metal.h"` / `#extern "shim/vulkan.h"`
+ * bindings. `dispatch1D` binds `buf0..buf2` and executes `threads` 1D invocations,
+ * blocking until the GPU command buffer completes.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the pipeline handle and
+ * compiles the native shader (not `#hotcode`-safe). `isOpen` is O(1) with zero
+ * allocations (`#hotcode`-safe). Caller must call `close(self)` before
+ * `deconstruct(pipe)` and BEFORE closing the owning `GpuDevice`.
+ *
+ * Scope and Limitations:
+ * - `dispatch1D` supports at most 3 `GpuBuffer` bindings (`buf0..buf2`, nullable)
+ *   over a 1D thread count (`threads > 0`) and waits synchronously for GPU completion.
+ * - For Metal, `source` is MSL source code; for Vulkan, `source` is a file path
+ *   to a compiled `.spv` SPIR-V module.
+ * - `close(self)` does NOT destroy `buf0..buf2` or the owning `GpuDevice`.
+ * - `#extern "shim/metal.h"` and `#extern "shim/vulkan.h"` declarations are
+ *   strictly class-private to `GpuCompute`.
  *
  * Example:
  * ```vex
@@ -43,17 +62,21 @@
  * deconstruct(dev);
  * ```
  *
+ * @field handle      opaque native compute pipeline handle (`0` when closed)
+ * @field devHandle   borrowed native `GpuDevice` handle (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
  * @see core.graphics.GpuDevice
  * @see core.graphics.GpuBuffer
+ * @see core.primitive.Parallel
  */
 class GpuCompute {
-    extern "shim/metal.h" {
+    #extern "shim/metal.h" {
         u64 metal_compute_pipeline_create(u64 devHandle, string mslSource, string entryName);
         fn metal_compute_pipeline_destroy(u64 pipeHandle);
         bool metal_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads);
     }
 
-    extern "shim/vulkan.h" {
+    #extern "shim/vulkan.h" {
         u64 vulkan_compute_pipeline_create(u64 devHandle, string spvPath, string entryName);
         fn vulkan_compute_pipeline_destroy(u64 pipeHandle);
         bool vulkan_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1, u64 buf2, u32 threads);
