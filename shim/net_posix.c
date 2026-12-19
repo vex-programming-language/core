@@ -56,7 +56,7 @@ fn net_posix_set_timeout(i32 fd, u32 timeoutMs) {
 }
 
 i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs) {
-    if (!host || port <= 0 || port > 65535) {
+    if (!host.ptr || host.len == 0u || port <= 0 || port > 65535) {
         return -1;
     }
     struct addrinfo hints;
@@ -68,7 +68,7 @@ i32 net_posix_tcp_connect(string host, i32 port, u32 timeoutMs) {
     snprintf(service, sizeof(service), "%d", port);
 
     struct addrinfo *resolved = nullptr;
-    if (getaddrinfo(host, service, &hints, &resolved) != 0 || !resolved) {
+    if (getaddrinfo(vex_str_cstr(vex_ctx_temp(), host), service, &hints, &resolved) != 0 || !resolved) {
         return -1;
     }
 
@@ -143,12 +143,15 @@ bool net_posix_send_str_all(i32 fd, string data, bytes len) {
     if (len == 0) {
         return true;
     }
-    if (!data) {
+    if (!data.ptr) {
         return false;
+    }
+    if (len > data.len) {
+        len = data.len;
     }
     bytes sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, data + sent, len - sent, 0);
+        ssize_t n = send(fd, data.ptr + sent, len - sent, 0);
         if (n <= 0) {
             return false;
         }
@@ -253,13 +256,13 @@ fn net_posix_random_bytes(VexSlice_u8 dst, bytes len) {
 
 i32 net_posix_spawn_curl(string url, string outputFile, u32 timeoutSec,
                          bool followRedirects, bool silent, string userAgent) {
-    if (!url || !outputFile) {
+    if (!url.ptr || !outputFile.ptr) {
         return -1;
     }
     utf8 timeoutStr[16];
     snprintf(timeoutStr, sizeof(timeoutStr), "%u", timeoutSec);
 
-    string argv[16];
+    const char *argv[16];
     i32 argc = 0;
     argv[argc++] = "curl";
     argv[argc++] = "-f";
@@ -271,13 +274,13 @@ i32 net_posix_spawn_curl(string url, string outputFile, u32 timeoutSec,
     }
     argv[argc++] = "--max-time";
     argv[argc++] = timeoutStr;
-    if (userAgent && userAgent[0] != '\0') {
+    if (userAgent.ptr && userAgent.len > 0u) {
         argv[argc++] = "-A";
-        argv[argc++] = userAgent;
+        argv[argc++] = vex_str_cstr(vex_ctx_temp(), userAgent);
     }
     argv[argc++] = "-o";
-    argv[argc++] = outputFile;
-    argv[argc++] = url;
+    argv[argc++] = vex_str_cstr(vex_ctx_temp(), outputFile);
+    argv[argc++] = vex_str_cstr(vex_ctx_temp(), url);
     argv[argc] = nullptr;
 
     pid_t pid = 0;
@@ -311,16 +314,17 @@ i64 net_posix_mkstemp(VexSlice_utf8 outBuf) {
 
 bool net_posix_parse_f64(string src, bytes startOffset,
                          VexSlice_f64 valOut, VexSlice_bytes endOut) {
-    if (!src || !valOut.ptr || valOut.len == 0 || !endOut.ptr || endOut.len == 0) {
+    if (!src.ptr || startOffset > src.len || !valOut.ptr || valOut.len == 0 || !endOut.ptr || endOut.len == 0) {
         return false;
     }
+    const char *cs = vex_str_cstr(vex_ctx_temp(), src);
     char *end = nullptr;
-    f64 val = strtod(src + startOffset, &end);
-    if (!end || end == src + startOffset) {
+    f64 val = strtod(cs + startOffset, &end);
+    if (!end || end == cs + startOffset) {
         return false;
     }
     valOut.ptr[0] = val;
-    endOut.ptr[0] = (bytes) (end - src);
+    endOut.ptr[0] = (bytes) (end - cs);
     return true;
 }
 
