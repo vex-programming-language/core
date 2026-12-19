@@ -25,11 +25,28 @@
  * Keyboard state tracker, modifier queries, and per-window `KeyHandler` listener hub.
  *
  * Use `Key` to track pressed keys, dispatch key down/up/repeat/char events, and attach
- * global or window-scoped `KeyHandler` listeners.
+ * global or window-scoped `KeyHandler` listeners, discrete click/hold watchers, or live
+ * raw-HID watchers.
  *
- * Memory & `#hotcode`: `construct` and listener registration allocate backing slices;
- * key-state queries and dispatch perform zero arena allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(k)` when done.
+ * How it works: maintains 512-slot per-key timing/tap/live arrays, a 1024-entry packed
+ * 64-bit event ring (`queuePacked`/`queueWindowIds`), global and window-scoped
+ * `KeyHandler` listener lists, discrete gesture watchers (`addEvent`/`pollEventHolds`),
+ * and high-precision live watchers (`addLiveEvent`/`emitLiveEvent`) with 40ms raw-HID
+ * deduplication.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `addListener`, `attachWindow`,
+ * `addEvent`, and `addLiveEvent` allocate backing slices in the active arena (not
+ * `#hotcode`-safe). Key-state queries, `pushEvent*`, and `dispatchEvents` perform zero
+ * arena allocations (`#hotcode`-safe). Always call `close(self)` before `deconstruct(k)`.
+ *
+ * Scope and Limitations:
+ * - Fixed `KEY_COUNT = 512` and `QUEUE_CAPACITY = 1024`; key codes outside `0..511` are
+ *   ignored (except `KEY_ANY = -1` in `addEvent`) and events beyond queue capacity are
+ *   dropped silently.
+ * - Single-threaded only; concurrent `pushEvent*` and `dispatchEvents` requires external
+ *   synchronization.
+ * - `close(self)` frees internal watcher slot objects (`Key(true)`) and backing slices,
+ *   but does NOT deconstruct caller-owned `KeyHandler` instances.
  *
  * Example:
  * ```vex
@@ -60,7 +77,7 @@
  * @field eventHoldThresholdNs hold duration threshold for KEY_EVENT_HOLD
  * @field eventHeldCount       number of discrete-watched keys currently held
  * @field eventWatchKeys       keyCode per discrete-event watcher (KEY_ANY = -1)
- * @field eventWatchCbs        callback per discrete-event watcher
+ * @field eventWatchSlots      watcher slot wrappers for discrete-event callbacks
  * @field eventWatchCount      number of active discrete-event watchers
  * @field eventWatchCap        allocated discrete-event watcher capacity
  * @field eventSlotDown        per-key active press flag for discrete events
@@ -71,9 +88,11 @@
  * @field eventSlotPressTimes  per-key active press timestamp
  * @field rawHidActive         true when raw kernel HID input is active
  * @field liveWatchKeys        keyCode per live-event watcher
- * @field liveWatchCbs         callback per live-event watcher
+ * @field liveWatchSlots       watcher slot wrappers for live-event callbacks
  * @field liveWatchCount       number of active live-event watchers
  * @field liveWatchCap         allocated live-event watcher capacity
+ * @field slotEventCb          discrete watcher callback when constructed as a slot
+ * @field slotLiveCb           live watcher callback when constructed as a slot
  * @field liveDown             per-key live pressed state
  * @field liveFromRawHid       per-key live raw-HID flag
  * @field livePressCounts      per-key monotonic physical press counter
@@ -602,12 +621,13 @@ class Key {
                 if (nextCount < 0) {
                     return false;
                 }
-                bytes last = (bytes) nextCount;
+                bytes lastIdx = (bytes) nextCount;
                 self.listenerCount = nextCount;
-                if (last < lListeners.len) {
-                    lListeners[ib] = lListeners[last];
-                    lListeners[last] = null;
+                if (lastIdx >= lListeners.len) {
+                    return true;
                 }
+                lListeners[ib] = lListeners[lastIdx];
+                lListeners[lastIdx] = null;
                 return true;
             }
         }
@@ -694,13 +714,14 @@ class Key {
                 if (nextCount < 0) {
                     return false;
                 }
-                bytes last = (bytes) nextCount;
+                bytes lastIdx = (bytes) nextCount;
                 self.winListenerCount = nextCount;
-                if (last < lIds.len && last < lHandlers.len) {
-                    lIds[ib] = lIds[last];
-                    lHandlers[ib] = lHandlers[last];
-                    lHandlers[last] = null;
+                if (lastIdx >= lIds.len || lastIdx >= lHandlers.len) {
+                    return true;
                 }
+                lIds[ib] = lIds[lastIdx];
+                lHandlers[ib] = lHandlers[lastIdx];
+                lHandlers[lastIdx] = null;
                 return true;
             }
         }
@@ -732,13 +753,14 @@ class Key {
                 if (nextCount < 0) {
                     break;
                 }
-                bytes last = (bytes) nextCount;
+                bytes lastIdx = (bytes) nextCount;
                 self.winListenerCount = nextCount;
-                if (last < lIds.len && last < lHandlers.len) {
-                    lIds[ib] = lIds[last];
-                    lHandlers[ib] = lHandlers[last];
-                    lHandlers[last] = null;
+                if (lastIdx >= lIds.len || lastIdx >= lHandlers.len) {
+                    break;
                 }
+                lIds[ib] = lIds[lastIdx];
+                lHandlers[ib] = lHandlers[lastIdx];
+                lHandlers[lastIdx] = null;
             } else {
                 i = i + 1;
             }
@@ -1748,13 +1770,15 @@ class Key {
                 if (nextCount < 0) {
                     return false;
                 }
-                bytes last = (bytes) nextCount;
+                bytes lastIdx = (bytes) nextCount;
                 self.eventWatchCount = nextCount;
-                if (last < lWatchKeys.len && last < lWatchSlots.len) {
-                    lWatchKeys[ib] = lWatchKeys[last];
-                    lWatchSlots[ib] = lWatchSlots[last];
-                    lWatchSlots[last] = null;
+                if (lastIdx >= lWatchKeys.len || lastIdx >= lWatchSlots.len) {
+                    deconstruct(entry);
+                    return true;
                 }
+                lWatchKeys[ib] = lWatchKeys[lastIdx];
+                lWatchSlots[ib] = lWatchSlots[lastIdx];
+                lWatchSlots[lastIdx] = null;
                 deconstruct(entry);
                 return true;
             }
@@ -1997,13 +2021,15 @@ class Key {
                 if (nextCount < 0) {
                     return false;
                 }
-                bytes last = (bytes) nextCount;
+                bytes lastIdx = (bytes) nextCount;
                 self.liveWatchCount = nextCount;
-                if (last < lWatchKeys.len && last < lWatchSlots.len) {
-                    lWatchKeys[ib] = lWatchKeys[last];
-                    lWatchSlots[ib] = lWatchSlots[last];
-                    lWatchSlots[last] = null;
+                if (lastIdx >= lWatchKeys.len || lastIdx >= lWatchSlots.len) {
+                    deconstruct(entry);
+                    return true;
                 }
+                lWatchKeys[ib] = lWatchKeys[lastIdx];
+                lWatchSlots[ib] = lWatchSlots[lastIdx];
+                lWatchSlots[lastIdx] = null;
                 deconstruct(entry);
                 return true;
             }
@@ -2124,7 +2150,7 @@ class Key {
             case Key.KEY_RIGHT_SUPER: { return "Right Command"; }
             case Key.KEY_MENU: { return "Menu"; }
             case Key.KEY_FN: { return "Fn"; }
-            default: { return ""; }
+            else: { return ""; }
         }
     }
 }
