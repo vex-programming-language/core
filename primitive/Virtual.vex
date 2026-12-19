@@ -21,15 +21,39 @@
 /**
  * GPU/VRAM-resident primitive wrapper that bridges transparently between VRAM and CPU RAM.
  *
- * Initializing a `virtual<T>` allocates a GPU buffer directly in VRAM (with automatic CPU
- * fallback if no GPU is present) and uploads the initial value. Reading `v` bridges
- * VRAM -> RAM automatically via its intrinsic `call(self)` hook when GPU-dirty; writing
- * `v = ...` uploads RAM -> VRAM immediately; `deconstruct(v)` releases the GPU buffer.
- * Supports scalars, vectors/matrices, immutable `string`, and `array<T>` buffers.
+ * Use `virtual<T>` when a scalar, vector/matrix, `string`, or `array<T>` should
+ * live in GPU VRAM and synchronize on demand with CPU code using ordinary read
+ * and write syntax (`v = next;`, `T hostVal = v;`). Use `core.graphics.GpuBuffer`
+ * for explicit low-level command-buffer uploads and staging control, and
+ * `core.primitive.Array` (`array<T>`) for host-RAM-only buffers.
  *
- * Memory & `#hotcode`: owns a live GPU buffer (`gpuBuf != 0`); always release with
- * `deconstruct(v)`. Metadata queries (`isGpuResident`, `isDirty`, `nativeHandle`,
- * `byteSize`, `markDirty`) are `#hotcode`-safe.
+ * How it works: initialization calls `vex_virtual_alloc` to allocate a native
+ * GPU buffer (`gpuBuf`, falling back to CPU-backed storage when no GPU is
+ * available) and uploads the initial value. Writes (`v = ...`) upload RAM -> VRAM
+ * via `vex_virtual_upload` (or reallocate `gpuBuf` when reassigning a `string`
+ * or `array<T>`) and clear `dirtyOnGpu = false`. Reads (`T x = v;`) check
+ * `gpuBuf != 0 && dirtyOnGpu` and pull VRAM -> RAM via `vex_virtual_readback`
+ * before returning `value`. The `#extern "shim/metal.h"` declaration is strictly
+ * private to `Virtual`.
+ *
+ * Memory, Ownership & `#hotcode`: initialization and `string`/`array<T>`
+ * reassignment allocate GPU/arena memory (not `#hotcode`-safe; reading a dirty
+ * `virtual<string>` also allocates a NUL-terminated buffer in the active arena).
+ * Metadata queries (`isGpuResident`, `isDirty`, `markDirty`, `nativeHandle`,
+ * `byteSize`) are O(1) with zero allocations (`#hotcode`-safe). Always release
+ * the GPU buffer once with `deconstruct(v)`.
+ *
+ * Scope and Limitations:
+ * - Supported payload categories: scalars, vectors/matrices, immutable `string`,
+ *   and `array<T>`; arbitrary heap class handles with nested pointers are not
+ *   marshaled into VRAM.
+ * - GPU kernel writes do NOT automatically flip `dirtyOnGpu` -- after a GPU
+ *   compute shader mutates `nativeHandle(v)`, call `Virtual.markDirty(v)` so
+ *   the next host read triggers VRAM -> RAM readback.
+ * - Reassigning `virtual<array<T>>` or `virtual<string>` frees the previous GPU
+ *   buffer and allocates a new one sized to the new payload.
+ * - Not thread-safe for concurrent host writes or simultaneous GPU readback.
+ * - `#extern "shim/metal.h"` is strictly class-private to `Virtual`.
  *
  * Example:
  * ```vex
@@ -39,17 +63,18 @@
  * ```
  *
  * @field value      host-side mirrored payload (synced on VRAM -> RAM readback)
- * @field gpuBuf     opaque native GPU buffer handle (0 when unallocated/released)
- * @field device     opaque native GPU device handle (0 when CPU fallback or released)
+ * @field gpuBuf     opaque native GPU buffer handle (`0` when unallocated/released)
+ * @field device     opaque native GPU device handle (`0` when CPU fallback or released)
  * @field byteOffset byte offset within `gpuBuf` for sub-views
  * @field byteLen    byte length of the GPU-resident region
  * @field dirtyOnGpu true when GPU memory is newer than `value`
  * @see core.primitive.Array
  * @see core.primitive.Parallel
+ * @see core.graphics.GpuBuffer
  */
 class Virtual<T> {
 
-    extern "shim/metal.h" {
+    #extern "shim/metal.h" {
         bool metal_is_available();
     }
 
@@ -68,12 +93,12 @@ class Virtual<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this virtual value is backed by a live GPU buffer.
+     * Reports whether this virtual value is currently backed by a live GPU buffer (`self.gpuBuf != 0`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self virtual instance
-     * @return true when a GPU buffer handle is bound
+     * @return true when a GPU buffer handle is bound, or false when unallocated/released
      */
     #hotcode
     bool isGpuResident(self) {
@@ -81,12 +106,12 @@ class Virtual<T> {
     }
 
     /**
-     * Reports whether the GPU copy is newer than the CPU-mirrored payload.
+     * Reports whether the GPU copy is marked newer than the CPU-mirrored payload (`self.dirtyOnGpu`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self virtual instance
-     * @return true when readback is pending
+     * @return true when VRAM -> RAM readback will run on the next host read
      */
     #hotcode
     bool isDirty(self) {
@@ -94,9 +119,11 @@ class Virtual<T> {
     }
 
     /**
-     * Marks the GPU copy as newer than the CPU mirror so the next read triggers VRAM -> RAM readback.
+     * Marks the GPU copy as newer than the CPU mirror (`self.dirtyOnGpu = true`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Call this after a GPU compute dispatch writes into `nativeHandle(self)` so
+     * the next host read synchronizes VRAM -> RAM. O(1) time, zero allocations
+     * (`#hotcode`-safe).
      *
      * @param self virtual instance
      */
@@ -106,12 +133,12 @@ class Virtual<T> {
     }
 
     /**
-     * Returns the opaque native GPU buffer handle (or 0 if unallocated/released).
+     * Returns the opaque native GPU buffer handle (`self.gpuBuf`), or `0` if unallocated/released.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self virtual instance
-     * @return native buffer handle
+     * @return native buffer handle (`0` when unbound)
      */
     #hotcode
     u64 nativeHandle(self) {
@@ -119,7 +146,7 @@ class Virtual<T> {
     }
 
     /**
-     * Returns the allocated GPU buffer byte length (or 0 if unallocated/released).
+     * Returns the allocated GPU buffer byte length (`self.byteLen`), or `0` if unallocated/released.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
