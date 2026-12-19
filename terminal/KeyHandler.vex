@@ -24,9 +24,20 @@
  * Use `KeyHandler` to register keyboard callbacks and attach them to a `Key` hub via
  * `Key.addListener` or `Key.attachWindow`.
  *
- * Memory & `#hotcode`: `construct` allocates the handle; all setter and `dispatch*`
- * methods run in O(1) time with zero allocations (`#hotcode`-safe if callbacks are).
- * Release with `deconstruct(kh)`.
+ * How it works: stores four nullable function-pointer fields (`onKeyDown`, `onKeyUp`,
+ * `onKeyRepeat`, `onCharTyped`) and invokes the matching callback in O(1) when non-null.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe); all setter and `dispatch*` methods run in O(1) time with zero
+ * allocations (`#hotcode`-safe provided registered callbacks are `#hotcode`-safe). Release
+ * with `deconstruct(kh)`.
+ *
+ * Scope and Limitations:
+ * - Single callback per event slot; calling `setOnKeyDown` etc. overwrites any prior
+ *   callback on that slot (`null` clears it).
+ * - Dispatches synchronously on the caller's thread.
+ * - Single-threaded configuration; mutating callbacks concurrently with dispatch requires
+ *   external synchronization.
  *
  * Example:
  * ```vex
