@@ -23,8 +23,18 @@
  *
  * Use `Focus` to record and query which window currently owns keyboard and input focus.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. `set`, `id`, and `isFocused`
- * run in O(1) time with zero allocations (`#hotcode`-safe). Release with `deconstruct(f)`.
+ * How it works: holds a single `atomic<u32> focusId` initialized to `Focus.BROADCAST`
+ * (`0`). Updates and reads compile to atomic load/store operations.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe). `set`, `id`, and `isFocused` run in O(1) time with zero
+ * allocations (`#hotcode`-safe). Release with `deconstruct(f)`.
+ *
+ * Scope and Limitations:
+ * - `0` (`BROADCAST`) represents no specific focused window.
+ * - Pure state tracker; does not emit focus-change callbacks or query OS window focus.
+ * - Atomic visibility applies to `focusId` only; compound check-then-act sequences are
+ *   not transactional.
  *
  * Example:
  * ```vex
@@ -42,7 +52,7 @@ class Focus {
     #final u32 BROADCAST = 0;
 
     struct {
-        atomic u32 focusId
+        atomic<u32> focusId
     }
 
     /**
@@ -52,7 +62,7 @@ class Focus {
      * with `deconstruct(...)`.
      */
     construct() {
-        self.focusId = (atomic) Focus.BROADCAST;
+        self.focusId = Focus.BROADCAST;
     }
 
     /**
@@ -64,7 +74,7 @@ class Focus {
      * @param windowId focused OS window ID, or Focus.BROADCAST for none
      */
     fn set(self, u32 windowId) {
-        self.focusId = (atomic) windowId;
+        self.focusId = windowId;
     }
 
     /**
