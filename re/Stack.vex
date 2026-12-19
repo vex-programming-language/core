@@ -23,12 +23,22 @@
 /**
  * Growable LIFO stack backed by a doubling arena slice.
  *
- * Use `Stack<T>` for last-in, first-out traversal, parser state, or undo stacks.
- * Initial capacity is 16 elements and doubles whenever `push` fills the buffer.
+ * Use `Stack<T>` for last-in, first-out traversal, parser state, or undo stacks. Use
+ * `core.re.Deque<T>` if you also need front push/pop.
  *
- * Memory & `#hotcode`: `construct` and `push` (when `count == cap`) allocate an arena
- * slice. `pop`, `peek`, `len`, `isEmpty`, and `clear` never allocate (`#hotcode`-safe).
- * Call `deconstruct(s)` when done.
+ * How it works: stores elements in a contiguous `T[]` slice initialized to 16 slots.
+ * When `push` fills the slice (`count == cap`), it allocates a doubled `T[]` slice and
+ * copies `0..count-1` forward.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `push` (when `count == cap`) allocate
+ * an arena slice. `pop`, `peek`, `len`, `isEmpty`, and `clear` never allocate
+ * (`#hotcode`-safe). Call `deconstruct(s)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent `push`/`pop` requires external synchronization.
+ * - Initial capacity is fixed at 16 elements (no `construct(initialCap)` overload).
+ * - `pop` and `peek` abort via `System.crash(...)` when the stack is empty.
+ * - `clear()` resets `count = 0` without deconstructing stored `T` elements.
  *
  * Example:
  * ```vex
@@ -77,14 +87,18 @@ class Stack {
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
             T[] nextData = T[nextCap];
-            for (bytes i = 0; i < self.count; i++) {
+            for (bytes i = 0; i < self.count && i < self.data.len && i < nextData.len; i++) {
                 nextData[i] = self.data[i];
             }
             self.data = nextData;
             self.cap = nextCap;
         }
-        self.data[self.count] = val;
-        self.count = self.count + 1;
+        bytes idx = self.count;
+        if (idx >= self.data.len) {
+            System.crash("Stack.push: backing slice out of bounds");
+        }
+        self.data[idx] = val;
+        self.count = idx + 1;
     }
 
     /**
@@ -101,8 +115,12 @@ class Stack {
         if (self.count == 0) {
             System.crash("Stack.pop: empty stack");
         }
-        self.count = self.count - 1;
-        return self.data[self.count];
+        bytes idx = self.count - 1;
+        self.count = idx;
+        if (idx >= self.data.len) {
+            System.crash("Stack.pop: backing slice out of bounds");
+        }
+        return self.data[idx];
     }
 
     /**
@@ -118,7 +136,11 @@ class Stack {
         if (self.count == 0) {
             System.crash("Stack.peek: empty stack");
         }
-        return self.data[self.count - 1];
+        bytes idx = self.count - 1;
+        if (idx >= self.data.len) {
+            System.crash("Stack.peek: backing slice out of bounds");
+        }
+        return self.data[idx];
     }
 
     /**
