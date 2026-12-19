@@ -22,14 +22,34 @@
 #import core.structures.Random
 
 /**
- * Thread-safe reactive probabilistic value combining `ReactiveEngine` with weighted sampling.
+ * Reactive probabilistic `u64` value combining `ReactiveEngine` with per-read Bernoulli sampling.
  *
- * Use `ReactiveProbable` when both the candidate `u64` value and its probability
- * `chance` (`[0.0, 1.0]`) may change dynamically and notify watchers.
+ * Use `ReactiveProbable` when both a candidate `u64` value and its return probability
+ * `chance` (`[0.0, 1.0]`) may change over time and notify watchers via `drain(self)`.
  *
- * Memory & `#hotcode`: `construct` allocates the backing `ReactiveEngine`. `set`, `get`,
- * `getChance`, and `drain` perform zero arena allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(rp)` when done.
+ * How it works:
+ * - Pairs a `ReactiveEngine` (storing the held `u64` value) with `f32 chance` and an owned
+ *   `Random` stream seeded from OS entropy on construction.
+ * - `set(value, chance)` updates `self.chance` and stores `value` into `self.engine` (marking
+ *   it dirty). `get()` loads the held word (firing `onGet` observers unconditionally), rolls
+ *   `Random.nextDouble(self.rng)`, and returns the held value if `roll < (f64) self.chance`
+ *   or `0` on a miss.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `ReactiveProbable` handle, its `ReactiveEngine`, and its `Random`
+ *   instance in the active arena (not `#hotcode`-safe).
+ * - `set`, `get`, `getChance`, `drain`, `watch*`, `unwatch*`, `isDirty`, and `observerCount`
+ *   perform zero allocations (`#hotcode`-safe if observers are `#hotcode`-safe).
+ * - Call `close(self)` before `deconstruct(rp)` to clear observers.
+ *
+ * Scope and Limitations:
+ * - `self.chance` and `self.rng` are non-atomic; concurrent `set` or `get` from multiple
+ *   threads can race on `rng` state or `chance`.
+ * - `chance` is not clamped: values `<= 0.0` always return `0`, and values `>= 1.0` always
+ *   return the held value.
+ * - A miss returns `0`, which is indistinguishable from a legitimate held value of `0`.
+ * - Updating `chance` without changing `value` fires `onSet` on drain, not `onChanged`.
+ * - `onGet` observers fire on every `get()` call regardless of whether the roll hits or misses.
  *
  * Example:
  * ```vex
@@ -42,7 +62,7 @@
  * @field engine underlying atomic reactive word engine
  * @field chance probability in [0.0, 1.0] of returning the held value on get()
  * @field rng    PRNG used for probabilistic sampling on get()
- * @see core.lang.Probable
+ * @see core.primitive.Probable
  * @see core.structures.ReactiveEngine
  */
 class ReactiveProbable {
