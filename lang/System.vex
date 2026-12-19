@@ -22,9 +22,35 @@
 /**
  * Host operating-system process boundary for vex lang.
  *
- * `System` provides process termination (`exit`, `crash`), host platform and CPU
- * queries (`osName`, `arch`, `cpuCount`, `pageSize`, `pid`), environment variable
- * lookup (`env`), and wall/monotonic clocks (`currentTimeMillis`, `nanoTime`).
+ * Use `System` for process termination (`exit`, `crash`), host platform and hardware
+ * queries (`osName`, `arch`, `cpuCount`, `pageSize`, `pid`, `lineSeparator`),
+ * environment variable lookup (`env`), and wall/monotonic clocks (`currentTimeMillis`,
+ * `nanoTime`). Use `core.lang.Console` for terminal I/O and `core.lang.Nanotime` or
+ * `core.lang.DateTime` for frame delta tracking and UTC calendar decomposition.
+ *
+ * How it works:
+ * All members are `#intrinsic` hooks lowered directly by the compiler to C/POSIX/Win32
+ * runtime calls and compile-time platform constants (`osName`, `arch`, `lineSeparator`).
+ * `System.crash(...)` is recognized by the compiler's control-flow analyzer as a
+ * diverging exit (noreturn).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). All methods perform zero
+ * Vex arena allocations. `osName`, `arch`, and `lineSeparator` return static string
+ * literals; `env(name)` returns a borrowed process-environment string (never pass it
+ * to `deconstruct(...)`). Avoid syscalls (`cpuCount`, `pageSize`, `pid`, `env`, clock
+ * queries) in tight `#hotcode` inner loops.
+ *
+ * Scope and Limitations:
+ * - `System.crash(...)` flushes `stderr` and aborts immediately (`SIGABRT`) -- it
+ *   cannot be caught or recovered. `System.exit(code)` terminates the process without
+ *   running Vex destructors.
+ * - `env(name)` is read-only and returns `""` both when a variable is unset and when
+ *   it is set to an empty string; there is no `setEnv`.
+ * - `currentTimeMillis()` reads the host wall clock (subject to NTP jumps); use
+ *   `nanoTime()` for monotonic elapsed measurements.
+ * - `nanoTime()` has an unspecified zero origin; only differences `t1 - t0` within the
+ *   same process are meaningful.
  *
  * Example:
  * ```vex
@@ -36,6 +62,7 @@
  * ```
  *
  * @see core.lang.Console
+ * @see core.lang.Nanotime
  */
 class System {
     /**
