@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.lang
+
+
+/**
+ * Immutable runtime descriptor for a single reflectable struct field on a class.
+ *
+ * Use `Field` together with `Class.fields(cls)` to inspect a class's public and
+ * internal fields at runtime -- name, `Type` tag, byte offset, `#final` status,
+ * and typed single-level value reads via `Field.get<T>(obj, f)` without boxing
+ * through `any`.
+ *
+ * How it works:
+ * Every class declaring a `struct {}` emits static read-only `Field` entries
+ * referencing each reflectable field's name, compile-time `Type` descriptor,
+ * `offsetof` byte offset, and `#final` flag. `Field.get<T>(obj, f)` verifies
+ * handle liveness, struct byte bounds, and exact `Type.equals(Field.type(f), T)`
+ * before reading `sizeof(T)` bytes into a `maybe<T>` (`Maybe<T>`) result.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Descriptors live in static read-only memory; callers never construct or
+ * `deconstruct` a `Field`. All methods perform zero heap allocations and are
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Single-level read-only reflection: `Field.get<T>` reads one field at a time
+ *   and returns an empty `maybe<T>` on type mismatch, null descriptor, dead
+ *   handle, or out-of-bounds offset.
+ * - Private, slice, fixed-array, atomic, function-pointer, and generic fields
+ *   are excluded from `Class.fields(cls)`.
+ * - `Field.get<T>` requires a concrete non-`any`, non-`void`, non-`fn` type
+ *   argument `T`.
+ *
+ * Example:
+ * ```vex
+ * Field[] fields = Class.fields(Class.of(self));
+ * for (bytes i = 0; i < fields.len; i++) {
+ *     maybe<i32> v = Field.get<i32>(self, fields[i]);
+ *     if (Maybe.isPresent(v)) {
+ *         Console.print(Field.name(fields[i]), "=", Maybe.orElse(v, 0));
+ *     }
+ * }
+ * ```
+ *
+ * @field name    exact case-sensitive field name
+ * @field type    compile-time `Type` descriptor of the field
+ * @field offset  byte offset of the field within the owning struct
+ * @field isFinal true when the field was declared `#final`
+ * @see core.lang.Class
+ * @see core.lang.Type
+ * @see core.primitive.Maybe
+ */
+class Field {
+    struct {
+        #final string name,
+        #final Type type,
+        #final bytes offset,
+        #final bool isFinal
+    }
+
+    /**
+     * Returns the exact case-sensitive field name recorded in `f`, or `""`
+     * when `f` is null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param f runtime Field descriptor (may be null)
+     * @return case-sensitive field name string, or "" when f is null
+     */
+    #intrinsic
+    string name(Field f);
+
+    /**
+     * Returns the runtime `Type` descriptor of field `f`, or `null` when `f`
+     * is null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param f runtime Field descriptor (may be null)
+     * @return immutable runtime `Type` descriptor, or null when f is null
+     */
+    #intrinsic
+    Type type(Field f);
+
+    /**
+     * Returns the byte offset of field `f` inside its owning struct, or `0`
+     * when `f` is null.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param f runtime Field descriptor (may be null)
+     * @return byte offset from the start of the struct payload
+     */
+    #intrinsic
+    bytes offset(Field f);
+
+    /**
+     * Returns true when field `f` was declared `#final`, or `false` when `f`
+     * is null or mutable.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param f runtime Field descriptor (may be null)
+     * @return true when f is `#final`
+     */
+    #intrinsic
+    bool isFinal(Field f);
+
+    /**
+     * Reads the value of field `f` from `obj` as concrete type `T`, returning
+     * a present `maybe<T>` on an exact type match or an empty `maybe<T>` on
+     * type mismatch, dead handle, null descriptor, or bounds mismatch.
+     *
+     * Zero heap allocations (`#hotcode`-safe).
+     *
+     * @param obj class handle, value-class instance, or boxed `any`
+     * @param f   runtime Field descriptor from `Class.fields(...)`
+     * @return present `maybe<T>` when `Field.type(f)` matches `T`, else empty
+     */
+    #intrinsic
+    any get(any obj, Field f);
+}
