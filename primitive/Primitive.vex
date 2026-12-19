@@ -21,21 +21,44 @@
 /**
  * Authoritative compiler-reflected registry of every built-in value primitive in vexlang.
  *
- * `vexc` reflects `#primitive` declarations directly from this file into the Overseer,
- * Doctor, semantic checker, and C23 emitter. Everything in `core.primitive` is loaded
- * automatically into every compilation unit without an explicit `#import`. Use the
- * sibling classes in `core.primitive` (`Atomic`, `Final`, `Maybe`, `Probable`,
- * `Future`, `Sync`, `Reactive`, `Lazy`, `Parallel`, `Annotation`) for generic
- * primitive wrappers and compiler annotations.
+ * Use these built-in scalar, vector, matrix, color, bit-container, and core
+ * language types (`bool`, `i8..i128`, `u8..u128`, `b16`/`f16`/`f32`/`f64`,
+ * `bytes`, `utf8`, `enum`, `string`, `any`, `fn`, `vec*`, `mat*`, `rgba8`,
+ * `color`, `bit8..bit64`, plus `true`, `false`, `null`, and `deconstruct(any)`)
+ * directly in any `.vex` file without `#import`. Use sibling `core.primitive.*`
+ * classes (`Atomic`, `Final`, `Maybe`, `Coexist`, `Probable`, `Future`, `Sync`,
+ * `Reactive`, `Lazy`, `Mail`, `Secure`, `Transient`, `Virtual`, `Array`,
+ * `Parallel`) for generic primitive wrappers.
  *
- * Memory & `#hotcode`: Zero runtime state and zero allocations (`#hotcode`-safe).
- * Never instantiated or deconstructed.
+ * How it works: `vexc` reflects `#primitive` declarations directly from this
+ * file into the Overseer, Doctor, semantic checker, and C23 emitter. Every type
+ * in `core.primitive` is preloaded into every compilation unit automatically.
+ * Nested namespaces `F16`, `F32`, and `F64` expose UB-free IEEE-754 bit-casts
+ * (`toBits`/`fromBits`) lowered directly to `memcpy` register moves.
+ *
+ * Memory, Ownership & `#hotcode`: zero runtime state and zero allocations
+ * (`#hotcode`-safe). Value primitives live on the stack and never require
+ * `deconstruct(...)`; `deconstruct(any)` releases owned class handles and slices.
+ *
+ * Scope and Limitations:
+ * - Never instantiated or deconstructed as a class (`Primitive` is a registry
+ *   namespace only).
+ * - `string` is an immutable NUL-terminated UTF-8 view (`const char*`), never
+ *   implicitly interchangeable with `utf8[]`; convert via `UTF8.fromString(...)`
+ *   and `UTF8.toString(...)`.
+ * - `bit8..bit64` are non-arithmetic raw bit containers; arithmetic operators
+ *   require numeric, vector, or matrix types.
+ * - `i128` and `u128` use native `__int128` on 64-bit targets that provide it
+ *   and fall back to `{ lo, hi }` pairs otherwise.
+ * - `deconstruct(any)` must be called at most once per owned handle or slice
+ *   (double-free or use-after-free traps in debug/sanitizer builds).
  *
  * Example:
  * ```vex
  * u32 count = 32;
  * i128 huge = 1000000;
  * bool ok = true;
+ * u32 bits = F32.toBits(1.0f);
  * ```
  *
  * @see core.primitive.Annotation
@@ -46,9 +69,19 @@
  */
 class Primitive {
     /**
-     * Boolean truth value (`true` or `false`), 1 byte.
+     * Boolean truth value (`true` or `false`), 1 byte (`0 == false`, `>= 1 == true`, normalized on write).
      */
     #primitive bool
+
+    /**
+     * Canonical boolean truth constant (`1`).
+     */
+    #primitive #final bool true = 1;
+
+    /**
+     * Canonical boolean falsehood constant (`0`).
+     */
+    #primitive #final bool false = 0;
 
     /**
      * Single UTF-8 code unit (1 byte).
@@ -132,6 +165,16 @@ class Primitive {
     #primitive f64
 
     /**
+     * Signed 64-bit Q32.32 fixed-point scalar (`[i32 int][u32 frac]`).
+     */
+    #primitive fix64
+
+    /**
+     * Signed 128-bit Q64.64 fixed-point scalar (`[i64 int][u64 frac]`).
+     */
+    #primitive fix128
+
+    /**
      * Pointer-sized unsigned byte count and memory length (`size_t`).
      */
     #primitive bytes
@@ -147,14 +190,42 @@ class Primitive {
     #primitive string
 
     /**
+     * Compile-time bounded UTF-8 stack string type constructor (`varutf8(N)`).
+     *
+     * @param capacity maximum UTF-8 byte capacity (`1..65535`)
+     * @return concrete compile-time bounded UTF-8 value type
+     */
+    #primitive #intrinsic Class varutf8(u32 capacity);
+
+    /**
+     * Compile-time bounded UTF-16 stack string type constructor (`varutf16(N)`).
+     *
+     * @param capacity maximum UTF-16 code-unit capacity (`1..65535`)
+     * @return concrete compile-time bounded UTF-16 value type
+     */
+    #primitive #intrinsic Class varutf16(u32 capacity);
+
+    /**
      * Type-erased runtime value carrier (`VexAny`) with class metadata tag.
      */
     #primitive any
 
     /**
+     * Canonical null reference constant (`0`).
+     */
+    #primitive #final any null = 0;
+
+    /**
      * Void return marker and function-type declarator (`fn(T)`).
      */
     #primitive fn
+
+    /**
+     * Releases a heap-allocated class handle or slice and invalidates its generation slot.
+     *
+     * @param target class handle or slice to deconstruct
+     */
+    #primitive #final #intrinsic fn deconstruct(any target);
 
     /**
      * 2-lane 32-bit floating-point SIMD vector (`f32 x 2`).
@@ -217,6 +288,21 @@ class Primitive {
     #primitive vec4u
 
     /**
+     * 2-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 2`).
+     */
+    #primitive vec2q
+
+    /**
+     * 3-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 3`).
+     */
+    #primitive vec3q
+
+    /**
+     * 4-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 4`).
+     */
+    #primitive vec4q
+
+    /**
      * 4-byte packed unsigned RGBA pixel (`0xRRGGBBAA`, 8 bits per channel).
      */
     #primitive rgba8
@@ -225,6 +311,21 @@ class Primitive {
      * 16-byte linear RGBA color (`f32` r, g, b, a channels in `0.0..1.0`).
      */
     #primitive color
+
+    /**
+     * Raw 1-bit non-arithmetic bit-lane container (`0..1`, stored in 1 byte).
+     */
+    #primitive bit1
+
+    /**
+     * Raw 2-bit non-arithmetic bit-lane container (`0..3`, stored in 1 byte).
+     */
+    #primitive bit2
+
+    /**
+     * Raw 4-bit non-arithmetic bit-lane container (`0..15`, stored in 1 byte).
+     */
+    #primitive bit4
 
     /**
      * Raw 8-bit non-arithmetic bit container for exact 1-byte bit reinterpretation.
