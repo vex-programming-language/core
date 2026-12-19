@@ -22,13 +22,32 @@
 /**
  * 3D coordinate-frame basis definitions and vector conversion across all 12 right/left-handed frames.
  *
- * Use `CoordFrame` to convert 3D vectors (`transferVec3f`, `transferVec3d`) between
- * engine coordinate conventions (for example Y-up right-handed OpenGL/glTF to Z-up
- * right-handed Blender/CAD or Y-up left-handed DirectX).
+ * Use `CoordFrame` to convert 3D vectors (`transferVec3f`, `transferVec3d`) between engine
+ * coordinate conventions (such as Y-up right-handed OpenGL/glTF, Z-up right-handed Blender/CAD,
+ * and Y-up left-handed DirectX).
  *
- * Memory & `#hotcode`: `getBasis`, `transferVec3f`, and `transferVec3d` allocate their
- * returned handle/slice in the active arena (caller must `deconstruct`). `getAxisIndex`,
- * `getAxisSign`, `isValid`, and `name` perform zero allocations (`#hotcode`-safe).
+ * How it works:
+ * - Each of the 12 `Frame` enum variants maps `(X, Y, Z)` to a permutation of canonical
+ *   spatial axes `(0 = horizontal, 1 = vertical, 2 = depth)` with `+1`/`-1` sign multipliers.
+ * - `transferVec3f` and `transferVec3d` project the input vector into canonical space using
+ *   `from`'s basis and then re-project into `to`'s basis.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `getBasis`, `getAxisIndex`, `getAxisSign`, `transferVec3f`, and `transferVec3d` allocate
+ *   `CoordFrame` basis handles and/or 3-element slices in the active arena and are NOT
+ *   `#hotcode`-safe.
+ * - Only `isValid` and `name` perform zero allocations (`#hotcode`-safe).
+ * - When `from != to && v.len >= 3`, `transferVec3f`/`transferVec3d` allocate and return a
+ *   new 3-element slice owned by the caller; when `from == to` or `v.len < 3`, they return
+ *   the input slice `v` directly without allocating (do not double-`deconstruct`).
+ *
+ * Scope and Limitations:
+ * - Unknown `Frame` values fail closed to `Frame.yUpLeft` in `getBasis` and `"UNKNOWN"` in `name`.
+ * - `getAxisIndex`, `getAxisSign`, and `transferVec3*` allocate temporary `CoordFrame` handles
+ *   in the active arena without calling `deconstruct` on them, so avoid calling them inside
+ *   long-running loops without an arena reset.
+ * - Converts 3D position/direction vectors only; matrix handedness and winding flips are not
+ *   computed here.
  *
  * Example:
  * ```vex
@@ -95,9 +114,10 @@ class CoordFrame {
 
     /**
      * Queries the basis descriptor for a given coordinate frame. Out-of-range
-     * frames fail closed to Frame.yUpLeft.
+     * frames fail closed to `Frame.yUpLeft`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a `CoordFrame` handle and its `axis`/`sign` slices in the active arena
+     * (not `#hotcode`-safe).
      *
      * @param frame target coordinate frame
      * @return CoordFrame basis descriptor
@@ -116,15 +136,15 @@ class CoordFrame {
             case Frame.zDownRight: { return CoordFrame(0, 2, 1,  1,  1, -1); }
             case Frame.xDownLeft:  { return CoordFrame(1, 2, 0, -1,  1,  1); }
             case Frame.xDownRight: { return CoordFrame(1, 0, 2, -1,  1,  1); }
-            default:               { return CoordFrame(0, 1, 2,  1,  1,  1); }
+            else:               { return CoordFrame(0, 1, 2,  1,  1,  1); }
         }
     }
 
     /**
      * Retrieves the canonical spatial axis index (0=horizontal, 1=vertical,
-     * 2=depth) for the given XYZ component in frame.
+     * 2=depth) for the given XYZ component in `frame`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Calls `getBasis` internally, which allocates in the active arena (not `#hotcode`-safe).
      *
      * @param frame    coordinate frame
      * @param xyzIndex component index (0=X, 1=Y, 2=Z)
@@ -140,9 +160,9 @@ class CoordFrame {
 
     /**
      * Retrieves the sign multiplier (+1.0 or -1.0) for the given XYZ component
-     * in frame.
+     * in `frame`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Calls `getBasis` internally, which allocates in the active arena (not `#hotcode`-safe).
      *
      * @param frame    coordinate frame
      * @param xyzIndex component index (0=X, 1=Y, 2=Z)
@@ -190,7 +210,7 @@ class CoordFrame {
             case Frame.zDownRight: { return "Z_DOWN_RIGHT"; }
             case Frame.xDownLeft:  { return "X_DOWN_LEFT"; }
             case Frame.xDownRight: { return "X_DOWN_RIGHT"; }
-            default:               { return "UNKNOWN"; }
+            else:               { return "UNKNOWN"; }
         }
     }
 
