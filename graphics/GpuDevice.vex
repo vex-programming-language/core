@@ -21,15 +21,32 @@
 #import core.graphics.GraphicsBackend
 
 /**
- * Vex-owned GPU device handle bridging Metal (`shim/metal.h`) and Vulkan (`shim/vulkan.h`).
+ * Vex-owned GPU device handle bridging Apple Metal (`shim/metal.h`) and Vulkan
+ * (`shim/vulkan.h`).
  *
- * Use `GpuDevice()` to auto-select the best native GPU backend (Metal on Apple hosts,
- * Vulkan where available) or `GpuDevice(GraphicsBackend.METAL)` to target a specific API.
- * Pass the device to `GpuBuffer`, `GpuImage`, and `GpuCompute` constructors.
+ * Use `GpuDevice()` to auto-select the best native GPU backend (Metal first, then
+ * Vulkan) or `GpuDevice(GraphicsBackend.METAL)` / `GpuDevice(GraphicsBackend.VULKAN)`
+ * to request a specific backend. Pass the open device to `GpuBuffer`, `GpuImage`,
+ * and `GpuCompute`.
  *
- * Memory & `#hotcode`: `construct` allocates the device handle and native command queue
- * (not `#hotcode`-safe). Call `close(self)` before `deconstruct(device)` after releasing
- * all child buffers, images, and pipelines.
+ * How it works: probes `metal_is_available()` and `vulkan_is_available()` through
+ * class-private `#extern` shims, creates the native device/command queue, and
+ * records `handle` and `backendKind`. If neither backend is available or creation
+ * fails, the device remains safely closed (`isOpen(dev) == false`, `backend == NONE`).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the Vex handle and native
+ * GPU device/queue (not `#hotcode`-safe). `isOpen`, `backend`, and `nativeHandle`
+ * are O(1) with zero allocations (`#hotcode`-safe). Caller must close and
+ * `deconstruct` all child `GpuBuffer`, `GpuImage`, and `GpuCompute` objects BEFORE
+ * calling `close(self)` and `deconstruct(dev)`.
+ *
+ * Scope and Limitations:
+ * - Only `GraphicsBackend.METAL` and `GraphicsBackend.VULKAN` are implemented;
+ *   `DIRECTX12` and software fallbacks are not handled by `GpuDevice`.
+ * - Methods on a closed device fail safe (`name` returns `"none"`, `maxBufferBytes`
+ *   returns `0`, `waitIdle` and `hasUnifiedMemory` return `false`).
+ * - `#extern "shim/metal.h"` and `#extern "shim/vulkan.h"` declarations are
+ *   strictly class-private to `GpuDevice`.
  *
  * Example:
  * ```vex
@@ -39,12 +56,15 @@
  * deconstruct(dev);
  * ```
  *
+ * @field handle      opaque native Metal or Vulkan device handle (`0` when closed)
+ * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
  * @see core.graphics.GpuBuffer
  * @see core.graphics.GpuImage
  * @see core.graphics.GpuCompute
+ * @see core.graphics.GraphicsBackend
  */
 class GpuDevice {
-    extern "shim/metal.h" {
+    #extern "shim/metal.h" {
         bool metal_is_available();
         u64 metal_device_create();
         fn metal_device_destroy(u64 devHandle);
@@ -54,7 +74,7 @@ class GpuDevice {
         bool metal_device_wait_idle(u64 devHandle);
     }
 
-    extern "shim/vulkan.h" {
+    #extern "shim/vulkan.h" {
         bool vulkan_is_available();
         u64 vulkan_device_create();
         fn vulkan_device_destroy(u64 devHandle);
