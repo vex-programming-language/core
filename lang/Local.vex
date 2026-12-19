@@ -20,14 +20,33 @@
 
 
 /**
- * Per-thread `u64` slot table indexed by `u32 threadId` with automatic capacity growth.
+ * Per-thread `u64` slot table indexed by a small dense `u32 threadId` with automatic
+ * doubling capacity growth.
  *
- * Use `Local` to store thread-local values keyed by a small dense thread ID without
- * cross-thread contention. Out-of-bounds reads return `0`; writes grow `slots` as needed.
+ * Use `Local` to store per-worker `u64` slots keyed by a dense 0-based worker index
+ * (for example `0..workerCount - 1`). Use `core.lang.Global` for a single shared atomic
+ * `u64` across threads, or `core.structures.SparseSet` when keys are sparse or large.
  *
- * Memory & `#hotcode`: `construct` and `set` (when `threadId >= slotCap`) allocate in
- * the active arena. `get` and in-bounds `set` perform zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(loc)`.
+ * How it works:
+ * Stores a contiguous `u64[] slots` slice and `bytes slotCap`. `get(self, threadId)`
+ * returns `slots[threadId]` or `0` if out of bounds. `set(self, threadId, value)` grows
+ * `slots` by doubling (starting from 8) whenever `threadId >= slotCap`, copying existing
+ * entries and zero-initializing newly added slots.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the handle and an empty `u64[0]` slice; `set` allocates a new
+ * `u64[]` slice in the active arena whenever `threadId >= slotCap` (previous slices
+ * remain arena-owned until arena reset). `get` and in-bounds `set` perform zero
+ * allocations (`#hotcode`-safe). Release the handle with `deconstruct(loc)`.
+ *
+ * Scope and Limitations:
+ * - Direct dense indexing by `threadId`: passing a large or sparse OS thread ID (such as
+ *   a 32-bit TID) allocates a contiguous `u64[]` table of size `>= threadId + 1`.
+ * - NOT thread-safe during `grow`: concurrent `set` calls that trigger reallocation race
+ *   on `self.slots` and `self.slotCap`. Pre-size slots before spawning workers or
+ *   synchronize growth externally.
+ * - Unassigned slots cannot be distinguished from slots explicitly set to `0`.
+ * - No `close()` or `clear()` method; capacity never shrinks.
  *
  * Example:
  * ```vex
