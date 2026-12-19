@@ -24,16 +24,33 @@
  *
  * Use `coexist<T...>` for crash-free, exhaustive error and multi-type returns
  * (such as `coexist<File, IoError>`) without heap allocation or exception
- * unwinding. Duplicate arm types are rejected at compile time with
- * `[COEXIST-DUP]`. Unpack values exhaustively with `switch (val) { case T x: { ... } }`
- * or inspect the active variant with `Type.is(val, T)` / `Coexist.is(val, T)`.
+ * unwinding. Use `core.primitive.Maybe` (`maybe<T>`) when you only need simple
+ * presence/absence with no error payload.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: `vexc` lowers `coexist<T0, T1, ...>` to a stack struct holding
+ * a `u8 tag` discriminant and a C union over the concrete arm types. Duplicate
+ * arm types are rejected at compile time with `[COEXIST-DUP]`. Unpack values
+ * exhaustively with `switch (val) { case T x: { ... } }` (with zero fallthrough)
+ * or query the active arm via `Coexist.is(val, T)` / `Coexist.typeOf(val)`.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation (`#hotcode`-safe). Size equals the largest arm plus the `u8 tag`
+ * and alignment padding. Does not automatically call `deconstruct(...)` on an
+ * active owned handle arm.
+ *
+ * Scope and Limitations:
+ * - Arm types must be pairwise distinct (`[COEXIST-DUP]` on duplicates, including
+ *   aliases that canonicalize to the same primitive type).
+ * - Maximum 255 arms (`u8 tag` discriminant).
+ * - If an active arm holds an owned class handle (such as `File`), the caller
+ *   must unpack it and call `close`/`deconstruct` -- dropping the `coexist`
+ *   does not auto-free the inner handle.
+ * - Not thread-safe for concurrent mutation across threads; wrap in `sync<...>`
+ *   or pass by value via `mail<...>`.
  *
  * Example:
  * ```vex
- * coexist<u32, IoError> res = 42;
+ * coexist<u32, IoError> res = (u32) 42;
  * switch (res) {
  *     case u32 n: {
  *         Console.print(n);
@@ -44,9 +61,10 @@
  * }
  * ```
  *
- * @field tag zero-based index of the currently active variant
+ * @field tag zero-based discriminant index of the currently active arm
  * @see core.lang.Type
  * @see core.io.IoError
+ * @see core.primitive.Maybe
  */
 class Coexist<T...> {
 
@@ -55,13 +73,14 @@ class Coexist<T...> {
     }
 
     /**
-     * Reports whether the active variant in `val` matches the given type.
+     * Reports whether the active variant in `val` matches the compile-time type `ty`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Compares `val.tag` against the arm index of `ty`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param val coexist value to inspect
-     * @param ty  target type name
-     * @return true when the active variant matches ty
+     * @param ty  target type name to test against
+     * @return true when the active variant matches `ty`, or false otherwise
      */
     #intrinsic
     bool is(any val, Type ty);
@@ -69,10 +88,11 @@ class Coexist<T...> {
     /**
      * Returns the runtime `Type` descriptor of the currently active variant in `val`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Maps `val.tag` to its static `VexType` descriptor pointer. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param val coexist value to inspect
-     * @return runtime Type descriptor of the active variant
+     * @return runtime `Type` descriptor of the active variant
      */
     #intrinsic
     Type typeOf(any val);
