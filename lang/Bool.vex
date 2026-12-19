@@ -19,25 +19,34 @@
 #package core.lang
 
 /**
- * Utility library for variadic short-circuit boolean logic.
+ * Stateless utility class for variadic short-circuit boolean logic (`or`, `and`, `none`, `xor`).
  *
- * Direct calls to `Bool.or(...)`, `Bool.and(...)`, `Bool.none(...)`, and
- * `Bool.xor(a, b)` are lowered by the compiler into zero-allocation
- * short-circuit branches so later arguments are never evaluated once the
- * outcome is decided.
+ * Use `Bool` when combining multiple boolean conditions in a readable call-style form without
+ * sacrificing short-circuit evaluation.
  *
- * Memory & `#hotcode`: every method in `Bool` is pure, never allocates, and
- * is `#hotcode`-safe.
+ * How it works:
+ * - Direct calls to `Bool.or(...)`, `Bool.and(...)`, `Bool.none(...)`, and `Bool.xor(a, b)`
+ *   are lowered by the compiler into short-circuit branch expressions so trailing arguments
+ *   are not evaluated once the result is determined.
+ * - Zero-argument edge cases follow mathematical identity: `Bool.or()` returns `false`,
+ *   `Bool.and()` returns `true`, and `Bool.none()` returns `true`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}` and zero allocations.
+ * - Every method is marked `#hotcode` and is pure and thread-safe.
+ *
+ * Scope and Limitations:
+ * - Compile-time short-circuit lowering applies to direct static calls (`Bool.or(...)`, etc.);
+ *   calling through a function pointer or pre-evaluated slice evaluates all arguments eagerly.
+ * - `Bool.xor(a, b)` always evaluates both operands.
  *
  * Example:
  * ```vex
- * if (Bool.or(isReady, isCached, fallbackAvailable())) {
- *     runFastPath();
- * }
- * if (Bool.and(ptr != null, len > 0, isValid(ptr))) {
- *     consume(ptr);
- * }
+ * bool ready = Bool.or(false, true, false);
+ * bool ok = Bool.and(ready, Bool.xor(true, false));
  * ```
+ *
+ * @see core.primitive.Boolean
  */
 class Bool {
     /**
