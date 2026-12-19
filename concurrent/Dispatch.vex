@@ -21,14 +21,36 @@
 #import core.re.SpinLock
 
 /**
- * Thread-safe callback dispatch queue for marshaling `fn(any)` work items across threads.
+ * Thread-safe callback dispatch mailbox for marshaling `fn(any)` work items
+ * across threads onto a consumer thread.
  *
- * Use `Dispatch` to `post` callbacks from worker threads and `drain` them safely on a
- * target thread (such as a UI or render thread).
+ * Use `Dispatch` to `post(self, callback, userdata)` from producer/worker threads
+ * and `drain(self)` on a single consumer thread (such as a UI or render thread).
+ * Use `core.primitive.Mail` (`mail<T>`) for wait-free SPSC latest-snapshot
+ * passing without callbacks.
  *
- * Memory & `#hotcode`: `construct` allocates the internal queue and lock. `post`,
- * `drain`, `pending`, and `getDrainedCount` perform zero arena allocations once
- * initialized. Call `close(self)` and `deconstruct(d)` when done.
+ * How it works: maintains two double-buffered slot arrays (`itemSlots` and
+ * `batchSlots`) guarded by `SpinLock lock` and serialized against re-entrant
+ * drains by `SpinLock drainGate` + `atomic<bool> draining`. `post` acquires
+ * `lock` non-blocking (`tryLock(lock, 0)`), grows `itemSlots` if `count == cap`,
+ * and appends a `Dispatch(callback, userdata)` slot. `drain` swaps `itemSlots`
+ * with `batchSlots` under `lock`, unlocks immediately, and invokes + deconstructs
+ * each slot outside the lock.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` allocates two `SpinLock`s and
+ * empty slot arrays; `post` allocates a `Dispatch` slot object and doubles
+ * `itemSlots` when `count == cap` (therefore `post` is NOT `#hotcode`-safe).
+ * `pending()` and `getDrainedCount()` are O(1) atomic reads (`#hotcode`-safe).
+ * Call `close(self)` and `deconstruct(d)` when done.
+ *
+ * Scope and Limitations:
+ * - Non-blocking `tryLock(..., 0)`: both `post` and `drain` fail immediately
+ *   and return `false` under lock contention instead of spinning/blocking.
+ * - `drain` rejects nested or concurrent drains (`draining == true`), returning
+ *   `false` if a callback tries to re-enter `drain`.
+ * - `userdata` is borrowed (`any`); `Dispatch` never calls `deconstruct` on it.
+ * - `post` allocates a `Dispatch` slot handle per posted item (and frees it
+ *   during `drain` or `close`).
  *
  * Example:
  * ```vex
@@ -39,13 +61,13 @@
  * deconstruct(d);
  * ```
  *
- * @field lock         spinlock guarding pending buffer mutations and snapshots
- * @field drainGate    spinlock serializing atomic draining check-and-set
+ * @field lock         spinlock guarding pending buffer mutations and swaps
+ * @field drainGate    spinlock serializing atomic `draining` check-and-set
  * @field itemSlots    pending job slot array
  * @field count        number of pending items
- * @field cap          capacity of pending slot array
+ * @field cap          capacity of `itemSlots`
  * @field batchSlots   reusable consumer snapshot slot array
- * @field batchCap     capacity of batch slot array
+ * @field batchCap     capacity of `batchSlots`
  * @field draining     atomic flag preventing concurrent or nested drains
  * @field pendingCount atomic pending item count snapshot
  * @field drainedCount atomic total delivered item count
@@ -53,6 +75,7 @@
  * @field slotCtx      opaque userdata stored on a slot entry
  * @see core.concurrent.VexThread
  * @see core.concurrent.UiThread
+ * @see core.primitive.Mail
  */
 class Dispatch {
     struct {
@@ -63,9 +86,9 @@ class Dispatch {
         bytes cap,
         Dispatch[] batchSlots,
         bytes batchCap,
-        atomic bool draining,
-        atomic bytes pendingCount,
-        atomic u64 drainedCount,
+        atomic<bool> draining,
+        atomic<bytes> pendingCount,
+        atomic<u64> drainedCount,
         fn(any) slotFn,
         any slotCtx
     }
@@ -84,9 +107,9 @@ class Dispatch {
         self.cap = 0;
         self.batchSlots = Dispatch[0];
         self.batchCap = 0;
-        self.draining = (atomic) false;
-        self.pendingCount = (atomic) ((bytes) 0);
-        self.drainedCount = (atomic) ((u64) 0);
+        self.draining = false;
+        self.pendingCount = ((bytes) 0);
+        self.drainedCount = ((u64) 0);
         self.slotFn = null;
         self.slotCtx = (any) 0;
     }
@@ -106,9 +129,9 @@ class Dispatch {
         self.cap = 0;
         self.batchSlots = Dispatch[0];
         self.batchCap = 0;
-        self.draining = (atomic) false;
-        self.pendingCount = (atomic) ((bytes) 0);
-        self.drainedCount = (atomic) ((u64) 0);
+        self.draining = false;
+        self.pendingCount = ((bytes) 0);
+        self.drainedCount = ((u64) 0);
         self.slotFn = callback;
         self.slotCtx = userdata;
     }
@@ -165,7 +188,7 @@ class Dispatch {
         }
         slots[idx] = Dispatch(callback, userdata);
         self.count = idx + 1;
-        self.pendingCount = (atomic) self.count;
+        self.pendingCount = self.count;
         SpinLock.unlock(self.lock);
         return true;
     }
@@ -187,11 +210,11 @@ class Dispatch {
             SpinLock.unlock(self.drainGate);
             return false;
         }
-        self.draining = (atomic) true;
+        self.draining = true;
         SpinLock.unlock(self.drainGate);
 
         if (!SpinLock.tryLock(self.lock, (u64) 0)) {
-            self.draining = (atomic) false;
+            self.draining = false;
             return false;
         }
         bytes n = self.count;
@@ -206,7 +229,7 @@ class Dispatch {
             self.batchCap = snapCap;
 
             self.count = 0;
-            self.pendingCount = (atomic) ((bytes) 0);
+            self.pendingCount = ((bytes) 0);
         }
         SpinLock.unlock(self.lock);
 
@@ -218,10 +241,10 @@ class Dispatch {
             Dispatch slot = batch[i];
             Dispatch.invokeSlot(slot);
             deconstruct(slot);
-            self.drainedCount = (atomic) ((u64) self.drainedCount + (u64) 1);
+            self.drainedCount = ((u64) self.drainedCount + (u64) 1);
         }
 
-        self.draining = (atomic) false;
+        self.draining = false;
         return true;
     }
 
@@ -274,6 +297,6 @@ class Dispatch {
         self.count = 0;
         self.cap = 0;
         self.batchCap = 0;
-        self.pendingCount = (atomic) ((bytes) 0);
+        self.pendingCount = ((bytes) 0);
     }
 }
