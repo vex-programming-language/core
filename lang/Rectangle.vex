@@ -19,16 +19,36 @@
 #package core.lang
 
 /**
- * Mutable 2D axis-aligned floating-point rectangle (`x, y, width, height`) for layout and hit-testing.
+ * Mutable 2D axis-aligned floating-point rectangle (`f32 x, y, width, height`) for
+ * UI layout, scissor regions, and hit-testing.
  *
- * Use `Rectangle` for UI bounds, scissor regions, and 2D AABB tests. All geometric
- * transforms (`translate`, `inflate`, `inset`, `intersection`, `merge`) write into a
- * caller-provided `dest` rectangle to avoid temporary allocations in `#hotcode` layout
- * passes.
+ * Use `Rectangle` for 2D screen-space bounds and AABB tests where zero-allocation
+ * out-parameter transforms (`copy`, `translate`, `inflate`, `inset`, `intersection`,
+ * `merge`) avoid temporary handle churn in hot layout passes. Use `core.lang.Point`
+ * for 2D integer pixel points and `core.structures.Bvh` for spatial acceleration over
+ * many boxes.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. Every getter, setter, transform,
- * and containment/intersection test performs zero allocations (`#hotcode`-safe). Release
- * with `deconstruct(r)`.
+ * How it works:
+ * Stores four `f32` fields (`x`, `y`, `width`, `height`) in a Y-down coordinate frame
+ * (`left = x`, `top = y`, `right = x + width`, `bottom = y + height`). All geometric
+ * transforms write directly into a caller-provided `Rectangle dest` (aliasing `dest`
+ * with `self` or `b` is safe).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
+ * release with `deconstruct(r)`. Every getter, setter, transform, and predicate runs
+ * in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - `containsPoint` and `containsRect` are inclusive of all four edges, whereas
+ *   `intersects` requires strictly positive overlap (edge-touching rectangles return
+ *   `false` for `intersects` and produce `(0, 0, 0, 0)` from `intersection`).
+ * - `merge` computes the min/max hull unconditionally without ignoring empty (`0,0,0,0`)
+ *   rectangles.
+ * - `inset` clamps resulting `width` and `height` to `>= 0.0f`, whereas `inflate` with
+ *   negative `dx`/`dy` can leave negative dimensions.
+ * - Callers must pass non-null `Rectangle` handles for `b`, `inner`, and `dest`; not
+ *   thread-safe.
  *
  * Example:
  * ```vex
