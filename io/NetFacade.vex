@@ -26,15 +26,28 @@
  *
  * Use `NetFacade` when you want a single-call network fetch into a caller buffer or
  * `Json` document without manually configuring `Http`. Use `core.io.Http` directly for
- * custom headers, methods, or streaming control.
+ * custom headers, methods, TLS/HTTPS (`setScheme("https")`), or streaming control.
  *
- * Memory & `#hotcode`: performs blocking network I/O and allocates transient `Http`
- * request state internally; not `#hotcode`-safe.
+ * How it works: each static method constructs a transient `Http` instance, configures
+ * method/host/port/path (and `Content-Type: application/json` for `postJson`), runs
+ * `Http.perform` synchronously, extracts the status code or parses JSON, and then
+ * calls `Http.close` and `deconstruct(http)`.
+ *
+ * Memory, Ownership & `#hotcode`: performs blocking network I/O and allocates/frees
+ * transient `Http` request state (plus a 16384-byte response buffer in `getJson`);
+ * not `#hotcode`-safe. `get` and `postJson` write into caller-owned `bodyOut`/`respBody`.
+ *
+ * Scope and Limitations:
+ * - Uses `Http`'s default `"http"` scheme (plain HTTP); callers needing HTTPS/TLS must
+ *   configure `core.io.Http` directly.
+ * - `getJson` caps the response body at 16383 bytes and only parses JSON when HTTP
+ *   status is `200` and `bodyLen < 16384`.
+ * - Blocking synchronous socket I/O; not thread-safe or `#hotcode`-safe.
  *
  * Example:
  * ```vex
  * Json doc = Json();
- * bool ok = NetFacade.getJson("example.com", 443, "/api/status", doc);
+ * bool ok = NetFacade.getJson("example.com", 80, "/api/status", doc);
  * doc.close();
  * deconstruct(doc);
  * ```
@@ -45,9 +58,10 @@
  */
 class NetFacade {
     /**
-     * Performs an HTTP GET request to host:port/path into bodyOut[0..cap).
+     * Performs a synchronous HTTP GET request to host:port/path into bodyOut[0..cap).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Blocking network I/O; allocates and frees a transient `Http` instance internally
+     * (not `#hotcode`-safe).
      *
      * @param host    target hostname
      * @param port    target TCP port (0 uses default 80)
@@ -107,10 +121,10 @@ class NetFacade {
     }
 
     /**
-     * Performs an HTTP POST with Content-Type: application/json into respBody[0..cap).
+     * Performs a synchronous HTTP POST with Content-Type: application/json into respBody[0..cap).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
-     * miss, or error instead of crashing.
+     * Blocking network I/O; allocates and frees a transient `Http` instance internally
+     * (not `#hotcode`-safe). Returns `-1` on null body or transport failure.
      *
      * @param host     target hostname
      * @param port     target TCP port (0 uses default 80)
