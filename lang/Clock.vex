@@ -24,13 +24,31 @@
  * Thread-safe monotonic simulation clock with pause, time scaling, and seqlock reads.
  *
  * Use `Clock` for game loops, animations, and simulations that need pause/resume or
- * slow-motion/fast-forward `timeScale` without losing lock-free read latency. Writers
- * serialize via `SpinLock` and bump an `atomic u64` sequence counter; readers retry
- * until two consecutive even sequence reads match.
+ * slow-motion/fast-forward `timeScale` with lock-free concurrent readers. Use `Nanotime`
+ * for raw unscaled monotonic timestamps or `DateTime` for UTC calendar dates.
  *
- * Memory & `#hotcode`: `construct` allocates the clock and its internal `SpinLock`.
- * All tick, query, pause, scale, and reset methods perform zero arena allocations
- * (`#hotcode`-safe). Call `close(self)` and `deconstruct(clock)` when done.
+ * How it works:
+ * - Captures monotonic nanoseconds (`vex_time_mono_nanos`) and a wall-clock anchor
+ *   (`vex_time_wall_millis`) via class-private `#extern "shim/time_os.h"`.
+ * - Writers (`stepNanos`, `setTimeScale`, `setPaused`, `reset`) serialize via `SpinLock`
+ *   and bracket mutations with odd/even increments of `atomic<u64> seq`.
+ * - Readers (`timeScale`, `isPaused`, `virtualTimeMillis`, `virtualNanos`, `virtualSeconds`,
+ *   `baseRealMillis`) retry a seqlock loop (yielding via `vex_time_yield`) until two even
+ *   `seq` readings match.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `Clock` handle and its internal `SpinLock` in the active arena
+ *   (not `#hotcode`-safe).
+ * - All post-construction tick, query, pause, scale, and reset methods perform zero arena
+ *   allocations (`#hotcode`-safe). Call `close(self)` before `deconstruct(clk)`.
+ *
+ * Scope and Limitations:
+ * - `#extern "shim/time_os.h"` is strictly class-private.
+ * - Writer methods use non-blocking `SpinLock.tryLock(self.writeLock, 0)`: if another writer
+ *   holds `writeLock`, `stepNanos` returns `0` and `setTimeScale`/`setPaused`/`reset` return
+ *   without applying the update.
+ * - `setTimeScale` rejects negative or non-finite (`NaN`/`Inf`) scales without mutating state.
+ * - Accumulated `virtualTimeNanos` saturates at `U64_MAX` (`0xFFFFFFFFFFFFFFFF`).
  *
  * Example:
  * ```vex
@@ -53,7 +71,7 @@
  * @see core.lang.DateTime
  */
 class Clock {
-    extern "shim/time_os.h" {
+    #extern "shim/time_os.h" {
         u64 vex_time_mono_nanos();
         u64 vex_time_wall_millis();
         fn vex_time_yield();
@@ -62,7 +80,7 @@ class Clock {
     #final u64 U64_MAX = 0xFFFFFFFFFFFFFFFF;
 
     struct {
-        atomic u64 seq,
+        atomic<u64> seq,
         SpinLock writeLock,
         f64 timeScale,
         u64 baseRealMillis,
@@ -78,7 +96,7 @@ class Clock {
      * active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
      */
     construct() {
-        self.seq = (atomic) ((u64) 0);
+        self.seq = ((u64) 0);
         self.writeLock = SpinLock();
         self.timeScale = 1.0;
         self.baseRealMillis = vex_time_wall_millis();
