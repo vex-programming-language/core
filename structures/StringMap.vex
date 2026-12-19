@@ -1,0 +1,798 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+#import core.lang.Object
+#import core.lang.String
+#import core.lang.System
+#import core.re.Hash
+
+/**
+ * String-keyed open-addressing hash map (`StringMap<V>`) with direct FNV-1a + SplitMix64
+ * hashing and string-specific prefix query helpers.
+ *
+ * Use `StringMap<V>` for path tables, configuration maps, header maps, and symbol-to-value
+ * dictionaries where keys are always `string`. Use `core.structures.LinkedHashMap<string, V>`
+ * when insertion order must be preserved, or `core.structures.HashMap<K, V>` for arbitrary
+ * key types.
+ *
+ * How it works:
+ * - Stores parallel `keys` (`string[]`), `vals` (`V[]`), `states` (`0` = empty, `1` =
+ *   occupied, `2` = tombstone), and `hashes` (`u64[]`) slices in a power-of-two table.
+ * - Hashes keys directly via `Hash.mix64(Hash.stringFnv1a(key))` and compares keys with
+ *   `Object.equals` (UTF-8 byte equality), avoiding generic key dispatch.
+ * - Rehashes automatically at 70% combined load and frees all previous slices on `rehash`
+ *   and `close`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct`, `put`, `putIfAbsent`, `reserve`, `rehash`, `shrinkToFit`, `keys`,
+ *   `values`, and `keysWithPrefix` allocate in the active arena (not `#hotcode`-safe).
+ * - `count`, `len`, `isEmpty`, `capacity`, `tombstoneCount`, `loadFactor`, `containsKey`,
+ *   `containsValue`, `get`, `getOr`, `replace`, `remove`, `countWithPrefix`,
+ *   `removeWithPrefix`, and `clear` perform zero allocations (`#hotcode`-safe).
+ * - Call `close(map)` then `deconstruct(map)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent mutation requires external synchronization.
+ * - `get(self, key)` traps via `System.crash("StringMap.get: key not found")` when absent;
+ *   use `getOr(self, key, fallback)` when absence is expected.
+ * - `keys`, `values`, and `keysWithPrefix` allocate fresh slices that the caller must
+ *   `deconstruct(...)`.
+ * - `remove`, `removeWithPrefix`, `clear`, and `close` do not recursively `deconstruct`
+ *   stored `V` handles.
+ *
+ * Example:
+ * ```vex
+ * StringMap<i32> paths = StringMap();
+ * paths.put("src/main.vex", 42);
+ * paths.put("src/util.vex", 17);
+ * bytes srcCount = paths.countWithPrefix("src/");
+ * paths.close();
+ * deconstruct(paths);
+ * ```
+ *
+ * @field keys       string key storage slice
+ * @field vals       value storage slice
+ * @field states     slot state slice (`0` = empty, `1` = occupied, `2` = tombstone)
+ * @field hashes     mixed 64-bit hashes per slot
+ * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
+ * @field count      number of currently occupied entries
+ * @field tombstones number of tombstone slots currently in the table
+ * @see core.structures.HashMap
+ * @see core.structures.LinkedHashMap
+ * @see core.structures.IndexMap
+ */
+class StringMap {
+    struct<V> {
+        string[] keys,
+        V[] vals,
+        u8[] states,
+        u64[] hashes,
+        bytes cap,
+        bytes count,
+        bytes tombstones
+    }
+
+    /**
+     * Rounds `requested` up to a power of two at least 16.
+     *
+     * @param self      collection instance
+     * @param requested minimum requested slot capacity
+     * @return power-of-two capacity >= 16
+     */
+    private bytes nextPow2(self, bytes requested) {
+        bytes c = 16;
+        while (c < requested && c < 4611686018427387904) {
+            c = c * 2;
+        }
+        return c;
+    }
+
+
+    /**
+     * Constructs an empty `StringMap<V>` with default initial capacity 16.
+     *
+     * Allocates 4 backing slices in the active arena (not `#hotcode`-safe).
+     */
+    construct() {
+        construct(16);
+    }
+
+    /**
+     * Constructs an empty `StringMap<V>` with power-of-two capacity `>= max(16, initialCap)`.
+     *
+     * Allocates 4 backing slices in the active arena (not `#hotcode`-safe).
+     *
+     * @param initialCap requested minimum capacity (rounded up to a power of two, >= 16)
+     */
+    construct(bytes initialCap) {
+        bytes c = self.nextPow2(initialCap);
+        self.keys = string[c];
+        self.vals = V[c];
+        self.states = u8[c];
+        self.hashes = u64[c];
+        self.cap = c;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Rebuilds the hash table at `newCap` slots, discarding tombstones and freeing old slices.
+     *
+     * Complexity: O(oldCap + newCap) time and space.
+     *
+     * @param self   map instance
+     * @param newCap target capacity
+     */
+    fn rehash(self, bytes newCap) {
+        bytes target = self.nextPow2(newCap);
+        while (target <= self.count && target < 4611686018427387904) {
+            target = target * 2;
+        }
+        string[] oldKeys = self.keys;
+        V[] oldVals = self.vals;
+        u8[] oldStates = self.states;
+        u64[] oldHashes = self.hashes;
+        bytes oldCap = self.cap;
+
+        string[] newKeys = string[target];
+        V[] newVals = V[target];
+        u8[] newStates = u8[target];
+        u64[] newHashes = u64[target];
+        self.keys = newKeys;
+        self.vals = newVals;
+        self.states = newStates;
+        self.hashes = newHashes;
+        self.cap = target;
+        self.count = 0;
+        self.tombstones = 0;
+
+        bytes mask = target - 1;
+        for (bytes i = 0; i < oldCap && i < oldStates.len && i < oldHashes.len && i < oldKeys.len && i < oldVals.len; i++) {
+            if (oldStates[i] == 1) {
+                u64 h = oldHashes[i];
+                bytes idx = (bytes) (h & (u64) mask);
+                while (idx < newStates.len && newStates[idx] == 1) {
+                    idx = (idx + 1) & mask;
+                }
+                if (idx < newKeys.len && idx < newVals.len && idx < newStates.len && idx < newHashes.len) {
+                    newKeys[idx] = oldKeys[i];
+                    newVals[idx] = oldVals[i];
+                    newStates[idx] = 1;
+                    newHashes[idx] = h;
+                    self.count = self.count + 1;
+                }
+            }
+        }
+
+        if (oldKeys.len > 0) {
+            deconstruct(oldKeys);
+        }
+        if (oldVals.len > 0) {
+            deconstruct(oldVals);
+        }
+        if (oldStates.len > 0) {
+            deconstruct(oldStates);
+        }
+        if (oldHashes.len > 0) {
+            deconstruct(oldHashes);
+        }
+    }
+
+    /**
+     * Ensures the table can hold at least `additional` more entries without rehashing.
+     *
+     * @param self       map instance
+     * @param additional number of additional entries planned for insertion
+     */
+    fn reserve(self, bytes additional) {
+        bytes needed = self.count + additional;
+        bytes minCap = (needed * 10) / 7 + 2;
+        if (minCap > self.cap) {
+            self.rehash(minCap);
+        }
+    }
+
+    /**
+     * Shrinks the backing table to the smallest power-of-two capacity (`>= 16`) keeping
+     * load below 70%, discarding tombstones.
+     *
+     * @param self map instance
+     */
+    fn shrinkToFit(self) {
+        bytes minCap = (self.count * 10) / 7 + 2;
+        bytes target = self.nextPow2(minCap);
+        if (target < self.cap || self.tombstones > 0) {
+            self.rehash(target);
+        }
+    }
+
+    /**
+     * Ensures load threshold headroom before inserting a new entry.
+     *
+     * @param self map instance
+     */
+    private fn ensureCapacity(self) {
+        if (self.cap < 16) {
+            self.rehash(16);
+            return;
+        }
+        if ((self.count + self.tombstones + 1) * 10 >= self.cap * 7) {
+            bytes nextCap = self.cap;
+            if ((self.count + 1) * 2 >= self.cap) {
+                nextCap = self.cap * 2;
+            }
+            self.rehash(nextCap);
+        }
+    }
+
+    /**
+     * Returns the number of live entries in the map.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return live entry count (>= 0)
+     */
+    bytes count(self) {
+        return self.count;
+    }
+
+    /**
+     * Alias for `count(self)`: returns the number of live entries in the map.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return live entry count (>= 0)
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the map contains zero live entries.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return true when empty
+     */
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Returns the allocated power-of-two slot capacity.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return allocated slot capacity (0 when closed)
+     */
+    bytes capacity(self) {
+        return self.cap;
+    }
+
+    /**
+     * Returns the number of tombstone slots currently in the table.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return tombstone count
+     */
+    bytes tombstoneCount(self) {
+        return self.tombstones;
+    }
+
+    /**
+     * Returns the current live load factor (`count / capacity`), or `0.0` when closed.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @return ratio in [0.0, 1.0]
+     */
+    f64 loadFactor(self) {
+        if (self.cap == 0) {
+            return 0.0;
+        }
+        return (f64) self.count / (f64) self.cap;
+    }
+
+    /**
+     * Inserts `(key, value)` or overwrites the existing value for `key`.
+     *
+     * Complexity: O(1) amortized.
+     *
+     * @param self  map instance
+     * @param key   string key
+     * @param value value to associate with `key`
+     */
+    fn put(self, string key, V value) {
+        self.ensureCapacity();
+        string[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
+            return;
+        }
+
+        u64 h = Hash.mix64(Hash.stringFnv1a(key));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+        bytes firstTomb = c;
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                return;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                bytes target = idx;
+                if (firstTomb < c && firstTomb < sts.len && firstTomb < ks.len && firstTomb < vs.len && firstTomb < hs.len) {
+                    target = firstTomb;
+                    if (self.tombstones > 0) {
+                        self.tombstones = self.tombstones - 1;
+                    }
+                }
+                if (target < sts.len && target < ks.len && target < vs.len && target < hs.len) {
+                    ks[target] = key;
+                    vs[target] = value;
+                    sts[target] = 1;
+                    hs[target] = h;
+                    self.count = self.count + 1;
+                }
+                return;
+            }
+            if (st == 1) {
+                if (hs[idx] == h && Object.equals(ks[idx], key)) {
+                    vs[idx] = value;
+                    return;
+                }
+            } else {
+                if (firstTomb == c) {
+                    firstTomb = idx;
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    /**
+     * Inserts `(key, value)` only if `key` is not already present.
+     *
+     * @param self  map instance
+     * @param key   string key
+     * @param value value to insert if absent
+     * @return true if inserted, false if already present
+     */
+    bool putIfAbsent(self, string key, V value) {
+        if (self.containsKey(key)) {
+            return false;
+        }
+        self.put(key, value);
+        return true;
+    }
+
+    /**
+     * Replaces the value associated with `key` only if `key` is already present.
+     *
+     * O(1) expected time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  map instance
+     * @param key   existing string key
+     * @param value replacement value
+     * @return true if present and updated, false otherwise
+     */
+    bool replace(self, string key, V value) {
+        string[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
+            return false;
+        }
+        u64 h = Hash.mix64(Hash.stringFnv1a(key));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], key)) {
+                vs[idx] = value;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Reports whether `key` is present in the map.
+     *
+     * O(1) expected time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @param key  string key to probe
+     * @return true when present, false otherwise
+     */
+    bool containsKey(self, string key) {
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
+        u64 h = Hash.mix64(Hash.stringFnv1a(key));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], key)) {
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Reports whether any live entry holds a value equal to `value` via `Object.equals`.
+     *
+     * O(cap) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self  map instance
+     * @param value value to search for
+     * @return true if found, false otherwise
+     */
+    bool containsValue(self, V value) {
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < vs.len; i++) {
+            if (sts[i] == 1 && Object.equals(vs[i], value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the value associated with `key`, trapping via `System.crash` if absent.
+     *
+     * @param self map instance
+     * @param key  string key to look up
+     * @return stored value for `key`
+     */
+    V get(self, string key) {
+        string[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c >= 1 && sts.len >= c && ks.len >= c && vs.len >= c && hs.len >= c) {
+            u64 h = Hash.mix64(Hash.stringFnv1a(key));
+            bytes mask = c - 1;
+            bytes idx = (bytes) (h & (u64) mask);
+            for (bytes probe = 0; probe < c; probe++) {
+                if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                    break;
+                }
+                u8 st = sts[idx];
+                if (st == 0) {
+                    break;
+                }
+                if (st == 1 && hs[idx] == h && Object.equals(ks[idx], key)) {
+                    return vs[idx];
+                }
+                idx = (idx + 1) & mask;
+            }
+        }
+        System.crash("StringMap.get: key not found");
+    }
+
+    /**
+     * Returns the value associated with `key`, or `fallback` when absent.
+     *
+     * O(1) expected time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self     map instance
+     * @param key      string key to look up
+     * @param fallback default value returned if `key` is absent
+     * @return stored value if found, otherwise `fallback`
+     */
+    V getOr(self, string key, V fallback) {
+        string[] ks = self.keys;
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
+            return fallback;
+        }
+        u64 h = Hash.mix64(Hash.stringFnv1a(key));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= vs.len || idx >= hs.len) {
+                return fallback;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return fallback;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], key)) {
+                return vs[idx];
+            }
+            idx = (idx + 1) & mask;
+        }
+        return fallback;
+    }
+
+    /**
+     * Removes `key` from the map and marks its slot as a tombstone.
+     *
+     * O(1) expected time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     * @param key  string key to remove
+     * @return true if present and removed, false otherwise
+     */
+    bool remove(self, string key) {
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
+        u64 h = Hash.mix64(Hash.stringFnv1a(key));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], key)) {
+                sts[idx] = 2;
+                if (self.count > 0) {
+                    self.count = self.count - 1;
+                }
+                self.tombstones = self.tombstones + 1;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Counts live entries whose keys start with `prefix`.
+     *
+     * O(cap) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   map instance
+     * @param prefix required key prefix
+     * @return number of matching live entries
+     */
+    bytes countWithPrefix(self, string prefix) {
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes found = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1 && String.startsWith(ks[i], prefix)) {
+                found = found + 1;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Returns a newly allocated slice of all live keys that start with `prefix`.
+     *
+     * Caller owns the returned slice and must release it with `deconstruct(...)`.
+     *
+     * @param self   map instance
+     * @param prefix required key prefix
+     * @return newly allocated slice of matching keys
+     */
+    string[] keysWithPrefix(self, string prefix) {
+        bytes matched = self.countWithPrefix(prefix);
+        string[] out = string[matched];
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes w = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
+            if (sts[i] == 1 && String.startsWith(ks[i], prefix)) {
+                out[w] = ks[i];
+                w = w + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Removes all live entries whose keys start with `prefix` and returns how many were removed.
+     *
+     * O(cap) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   map instance
+     * @param prefix key prefix to purge
+     * @return number of entries removed
+     */
+    bytes removeWithPrefix(self, string prefix) {
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes removed = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1 && String.startsWith(ks[i], prefix)) {
+                sts[i] = 2;
+                if (self.count > 0) {
+                    self.count = self.count - 1;
+                }
+                self.tombstones = self.tombstones + 1;
+                removed = removed + 1;
+            }
+        }
+        return removed;
+    }
+
+    /**
+     * Copies all live keys into a newly allocated `string[]` slice of length `count(self)`.
+     *
+     * Caller owns the returned slice and must release it with `deconstruct(...)`.
+     *
+     * @param self map instance
+     * @return newly allocated slice of live keys
+     */
+    string[] keys(self) {
+        bytes n = self.count;
+        string[] out = string[n];
+        string[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes w = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
+            if (sts[i] == 1) {
+                out[w] = ks[i];
+                w = w + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Copies all live values into a newly allocated `V[]` slice of length `count(self)`.
+     *
+     * Caller owns the returned slice and must release it with `deconstruct(...)`.
+     *
+     * @param self map instance
+     * @return newly allocated slice of live values
+     */
+    V[] values(self) {
+        bytes n = self.count;
+        V[] out = V[n];
+        V[] vs = self.vals;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes w = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < vs.len && w < out.len; i++) {
+            if (sts[i] == 1) {
+                out[w] = vs[i];
+                w = w + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Copies all entries from `other` into `self`, overwriting existing keys on collision.
+     *
+     * @param self  destination map instance
+     * @param other source map instance
+     */
+    fn putAll(self, StringMap<V> other) {
+        if (Object.isNull(other) || other.count == 0) {
+            return;
+        }
+        self.reserve(other.count);
+        string[] ks = other.keys;
+        V[] vs = other.vals;
+        u8[] sts = other.states;
+        bytes c = other.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len && i < vs.len; i++) {
+            if (sts[i] == 1) {
+                self.put(ks[i], vs[i]);
+            }
+        }
+    }
+
+    /**
+     * Marks all slots empty (`0`) and zeroes `count` and `tombstones` without freeing capacity.
+     *
+     * Complexity: O(cap) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self map instance
+     */
+    fn clear(self) {
+        u8[] sts = self.states;
+        for (bytes i = 0; i < sts.len; i++) {
+            sts[i] = 0;
+        }
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Releases all backing slices back to the active arena idempotently.
+     *
+     * Invoked automatically by `deconstruct(map)`; safe to call explicitly beforehand.
+     *
+     * @param self map instance
+     */
+    fn close(self) {
+        if (self.keys.len > 0) {
+            deconstruct(self.keys);
+            self.keys = {};
+        }
+        if (self.vals.len > 0) {
+            deconstruct(self.vals);
+            self.vals = {};
+        }
+        if (self.states.len > 0) {
+            deconstruct(self.states);
+            self.states = {};
+        }
+        if (self.hashes.len > 0) {
+            deconstruct(self.hashes);
+            self.hashes = {};
+        }
+        self.cap = 0;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+}
