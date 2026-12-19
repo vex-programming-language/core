@@ -21,19 +21,38 @@
 #import core.structures.ReactiveEngine
 
 /**
- * Thread-safe reactive object handle wrapper backed by `ReactiveEngine`.
+ * Reactive object handle wrapper backed by `ReactiveEngine` with versioned change tracking.
  *
- * Use `ReactiveObject` to observe reference/handle replacements across threads with
- * watcher callbacks and `drain(self)` delivery.
+ * Use `ReactiveObject` to observe handle/reference replacements and null transitions with
+ * coalescing `drain(self)` delivery and up to 4 observers per channel.
  *
- * Memory & `#hotcode`: `construct` allocates the backing `ReactiveEngine`. `get`, `set`,
- * and `drain` perform zero arena allocations (`#hotcode`-safe). Call `close(self)` and
- * `deconstruct(ro)` when done.
+ * How it works:
+ * - Pairs an owned `ReactiveEngine` with `any object` and a monotonic `u64 version` counter.
+ * - `set(obj)` stores `0` into the engine when `obj.ptr == null` (triggering `onNullptr` on
+ *   drain), or increments `version` when `obj.ptr` differs from the current handle and stores
+ *   `version` into `self.engine`.
+ * - `get()` calls `ReactiveEngine.load` (firing `onGet` observers) and returns `(any) 0` when
+ *   the engine word is `0`, otherwise `self.object`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `ReactiveObject` handle and its backing `ReactiveEngine` in the
+ *   active arena (not `#hotcode`-safe).
+ * - `set`, `get`, `drain`, `watch*`, `unwatch*`, `isDirty`, and `observerCount` perform zero
+ *   allocations (`#hotcode`-safe if observers are `#hotcode`-safe).
+ * - Call `close(self)` before `deconstruct(ro)` to clear observers and drop the object reference.
+ *
+ * Scope and Limitations:
+ * - `watchSet`, `watchChanged`, and `watchGet` callbacks receive the monotonic `version` word
+ *   (or `0` for null), not the raw `any` pointer; call `get()` to retrieve the handle.
+ * - `self.object` and `self.version` are non-atomic fields; concurrent `set` from multiple
+ *   writers or unsynchronized `set`/`get` across threads can race on `self.object`.
+ * - Inherits `ReactiveEngine`'s 4-observer-per-channel cap and coalescing drain semantics.
+ * - Does not own or `deconstruct` the pointed-to object when replaced or closed.
  *
  * Example:
  * ```vex
  * ReactiveObject ro = ReactiveObject();
- * ro.set(null);
+ * ro.set((any) 0);
  * ro.close();
  * deconstruct(ro);
  * ```
