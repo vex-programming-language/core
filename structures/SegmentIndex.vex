@@ -21,44 +21,67 @@
 #import core.re.Hash
 
 /**
- * Hierarchical slash-delimited path segment index mapping names to `any` payloads.
+ * Inverted posting index for dot-delimited (`a.b.c`) names mapped to `any` payloads.
  *
- * Use `SegmentIndex` to register, resolve, and iterate segmented paths (such as routes,
- * resource URIs, or tree paths) in a flat arena-backed table.
+ * Use `SegmentIndex` to register short dotted identifiers (such as package names, symbol
+ * paths, or hierarchical tags) and run ranked exact, suffix, and substring-segment queries.
  *
- * Memory & `#hotcode`: `construct` and `add` allocate in the active arena. `segmentCount`,
- * `segment`, and lookup queries perform zero allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(idx)` when done.
+ * How it works:
+ * - Splits each `.`-delimited name (ASCII byte 46) into segments, folds ASCII uppercase to
+ *   lowercase, and stores entries in flat parallel slices (`entryNames`, `entryNameLens`,
+ *   `entryPayloads`, `entrySegCounts`, doubling from 16).
+ * - Indexes every `(entry, segmentPosition)` pair in an open-addressed FNV-1a + `Hash.mix64`
+ *   segment table (initial capacity 32, rehashing at 70% load) pointing into an intrusive
+ *   posting pool (doubling from 32).
+ * - `query` intersects materialized posting lists starting from the rarest query segment and
+ *   ranks matches by tier (`0 = exact`, `1 = suffix`, `2 = contains`), start position, length,
+ *   and lexicographical order.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates 14 backing slices; `add` allocates a transient `folded[24]` slice and
+ *   may grow entries, postings, or rehash segments; `query` allocates and frees transient
+ *   materialization buffers on every call (none of these are `#hotcode`-safe).
+ * - `segmentCount`, `segment`, `clear`, `count`, and `isEmpty` perform zero allocations
+ *   (`#hotcode`-safe). Call `close(self)` before `deconstruct(idx)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Delimiter is `.` (ASCII 46), NOT `/`. Empty names, leading/trailing dots, consecutive dots
+ *   (`a..b`), or total names longer than 23 bytes (`SEGMENT_NAME_MAX = 23`) are rejected
+ *   (`add` returns `SEGMENT_ENTRY_NONE = 0xFFFFFFFF`).
+ * - Queries are capped at 12 segments (`SEGMENT_QUERY_SEGMENTS_MAX = 12`).
+ * - Case folding is ASCII-only (`A`..`Z` -> `a`..`z`).
+ * - Entries cannot be individually removed; use `clear(self)` to reset the index.
+ * - Single-threaded; no internal locking.
  *
  * Example:
  * ```vex
  * SegmentIndex idx = SegmentIndex();
- * u32 id = idx.add("core/lang/Array", null);
+ * u32 id = idx.add("core.lang.Array", (any) 0);
  * idx.close();
  * deconstruct(idx);
  * ```
  *
- * @field active        runtime-active flag
- * @field entryCount    number of indexed entries
- * @field entryCapacity allocated entry capacity
- * @field entryNames    flat entry name buffer (24 bytes per entry)
- * @field entryNameLens folded name lengths per entry
- * @field entryPayloads caller payload per entry
+ * @field active         runtime-active flag
+ * @field entryCount     number of indexed entries
+ * @field entryCapacity  allocated entry capacity
+ * @field entryNames     flat entry name buffer (24 bytes per entry)
+ * @field entryNameLens  folded name lengths per entry
+ * @field entryPayloads  caller payload per entry
  * @field entrySegCounts segment count per entry
- * @field segCap        power-of-two segment hash table capacity
- * @field segCount      number of distinct indexed segments
- * @field segKeys       flat segment key buffer (24 bytes per slot)
- * @field segKeyLens    segment key lengths per slot
- * @field segHashes     mixed 64-bit hashes per slot
- * @field segStates     slot state array (0 = empty, 1 = occupied)
- * @field segHead       head posting index per segment (-1 if none)
- * @field segTail       tail posting index per segment (-1 if none)
- * @field segPostCount  posting count per segment
- * @field postCount     total postings allocated
- * @field postCapacity  allocated posting pool capacity
- * @field postEntry     entry id per posting
- * @field postPosition  segment position per posting
- * @field postNext      next posting index in segment list (-1 if end)
+ * @field segCap         power-of-two segment hash table capacity
+ * @field segCount       number of distinct indexed segments
+ * @field segKeys        flat segment key buffer (24 bytes per slot)
+ * @field segKeyLens     segment key lengths per slot
+ * @field segHashes      mixed 64-bit hashes per slot
+ * @field segStates      slot state array (0 = empty, 1 = occupied)
+ * @field segHead        head posting index per segment (-1 if none)
+ * @field segTail        tail posting index per segment (-1 if none)
+ * @field segPostCount   posting count per segment
+ * @field postCount      total postings allocated
+ * @field postCapacity   allocated posting pool capacity
+ * @field postEntry      entry id per posting
+ * @field postPosition   segment position per posting
+ * @field postNext       next posting index in segment list (-1 if end)
  * @see core.structures.TreeSit
  */
 class SegmentIndex {
