@@ -19,15 +19,38 @@
 #package core.lang
 
 /**
- * Single- (`*f`, `f32`) and double-precision (`*d`, `f64`) fast-approximation math
- * helpers trading strict IEEE-754 libm accuracy for branchless throughput.
+ * Fast-approximation math helpers (`f16`, `f32`, `f64`) trading strict IEEE-754
+ * libm accuracy for branchless software throughput.
  *
- * Unsuffixed methods (`sin`, `cos`, `abs`, etc.) operate on `f64` by default.
- * Use `*f` for explicit `f32` or `*d` for explicit `f64`. Prefer `core.lang.Math`
- * (`Math.fsin`, `Math.fsinf`, `Math.fsind`, etc.) as the unified entry point.
+ * Use `FastMath` (or `Math.f*` wrappers) when approximate trig, inverse square root,
+ * log, exp, or pow are acceptable and calling host libm is too slow. Use
+ * `core.lang.StrictMath` for full IEEE-754 precision and `core.lang.Math` for
+ * `#discrete` GPU-compatible math.
  *
- * Memory & `#discrete`: host-CPU software approximation utility class (not `#discrete` and
- * not `#intrinsic`); performs zero allocations. For GPU `#discrete` kernels, use `Math`.
+ * How it works:
+ * Pure Vex polynomial and IEEE-754 bit-manipulation implementations: `invSqrtf`/`invSqrtd`
+ * use magic-constant seeds (`0x5f3759df` / `0x5fe6eb50c7b537a9`) plus 1 or 2 Newton-Raphson
+ * steps; `sinf`/`sind` reduce angles via `StrictMath.nearbyint*` into `[-PI/2, PI/2]` and
+ * evaluate 5th-order (`f32`) or 11th-order (`f64`) odd polynomials; `atanf`/`atand` use a
+ * 7th-order minimax polynomial; `log*`/`exp*`/`pow*` decompose exponents via `F32`/`F64`
+ * bit-casts; `f16` overloads widen to `f32` and narrow back.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method runs in O(1)
+ * time with zero allocations (`#hotcode`-safe), but is NOT marked `#discrete` (host CPU
+ * only).
+ *
+ * Scope and Limitations:
+ * - Approximate results only; NOT IEEE-754 correctly rounded and NOT `#discrete`-callable
+ *   from GPU kernels.
+ * - Domain guards clamp invalid inputs to `0.0` instead of `NaN`/`Inf`: `invSqrt*`,
+ *   `sqrt*`, and `log*` return `0.0` for `x <= 0`; `inv*` returns `0.0` for `x == 0`;
+ *   `tan*` returns `0.0` when `|cos(x)| < 1e-6f` (`f32`) or `< 1e-9d` (`f64`); `pow*`
+ *   returns `0.0` for `base <= 0` (negative bases with integer exponents are unsupported).
+ * - Angle wrapping returns `0.0` for huge magnitudes (`|x / 2PI| >= 2^22` for `f32`,
+ *   `>= 2^51` for `f64`).
+ * - `roundf`/`roundd` use the `2^23`/`2^52` bias trick and only behave accurately for
+ *   `|x| < 2^23` (`f32`) or `|x| < 2^52` (`f64`).
  *
  * Example:
  * ```vex
@@ -156,7 +179,7 @@ class FastMath {
     }
 
     /**
-     * Computes single-precision sine using a division-free 9th-order odd polynomial
+     * Computes single-precision sine using a division-free 5th-order odd polynomial
      * after O(1) range reduction into [-PI/2, PI/2].
      *
      * O(1) time, zero divisions, zero allocations (`#hotcode`-safe).
