@@ -21,12 +21,23 @@
 #import core.lang.Console
 
 /**
- * Stateless console UI logging bridge forwarding formatted messages to `Console`.
+ * Stateless console UI logging bridge forwarding escaped lines to stdout.
  *
- * Use `ConsoleUi` for lightweight terminal/UI log output (`log`, `logString`).
+ * Use `ConsoleUi` for lightweight terminal/UI log output (`log`, `logString`). Use
+ * `core.lang.Console` for general formatted output and error reporting.
  *
- * Memory & `#hotcode`: stateless utility class performing synchronous console I/O;
- * not `#hotcode`-safe.
+ * How it works: scans `message` byte-by-byte and writes printable ASCII/UTF-8 bytes
+ * directly via class-private `#extern "stdio.h"` `putchar`, escaping control bytes
+ * (`< 32` or `127`) as `\xHH` and appending `\n`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class with zero arena allocations;
+ * performs synchronous OS stdout I/O, so it is not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `#extern "stdio.h"` (`putchar`) is strictly class-private.
+ * - Rejects `null` messages via `Console.throw(...)` and reports `putchar` failures
+ *   via `Console.throw(...)` without rolling back any partial line already written.
+ * - Unbuffered per-character `putchar` loop; not intended for high-throughput logging.
  *
  * Example:
  * ```vex
@@ -37,7 +48,7 @@
  * @see core.terminal.Terminal
  */
 class ConsoleUi {
-    extern "stdio.h" {
+    #extern "stdio.h" {
         i32 putchar(i32 c);
     }
 
@@ -74,6 +85,8 @@ class ConsoleUi {
                 ok = false;
             }
             if (!ok) {
+
+
                 break;
             }
         }
