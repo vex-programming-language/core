@@ -19,14 +19,29 @@
 #package core.lang
 
 /**
- * Immutable half-open/closed integer interval (`#final i64 min, max`) with membership and length queries.
+ * Immutable half-open integer interval `[min, max)` (`#final i64 min, max`) with
+ * membership and length queries.
  *
- * Use `Range` to represent bounded integer spans without mutability hazards. Empty
- * ranges (`min > max`) report `isEmpty() == true` and `length() == 0`.
+ * Use `Range` to pass bounded integer spans safely without mutability hazards. Use
+ * `core.lang.Number.between` for zero-allocation closed-interval `[lo, hi]` checks
+ * without allocating a handle.
  *
- * Memory & `#hotcode`: `construct` and `Range.of` allocate the handle. `contains`,
- * `length`, and `isEmpty` run in O(1) time with zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(r)`.
+ * How it works:
+ * Stores `#final i64 min` (inclusive) and `#final i64 max` (exclusive). `contains`
+ * tests `value >= min && value < max`; ranges with `min >= max` are empty
+ * (`isEmpty() == true`, `length() == 0`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Both `construct` and `Range.of` allocate a `Range` handle in the active arena
+ * (not `#hotcode`-safe); release with `deconstruct(r)`. `contains`, `length`, and
+ * `isEmpty` run in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Strictly half-open `[min, max)` (so `contains(max)` is `false` and `min == max`
+ *   is empty).
+ * - `length()` computes `max - min` in signed `i64` before casting to `u64`; spans
+ *   whose difference exceeds `i64.MAX` overflow signed subtraction.
+ * - Read-only query object; does not provide iteration, intersection, or clamping.
  *
  * Example:
  * ```vex
@@ -37,6 +52,7 @@
  *
  * @field min inclusive lower bound
  * @field max exclusive upper bound
+ * @see core.lang.Number
  * @see core.lang.Rectangle
  */
 class Range {
@@ -60,9 +76,10 @@ class Range {
     }
 
     /**
-     * Factory helper constructing a Range [min, max).
+     * Factory helper constructing a half-open Range [min, max).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a new `Range` handle in the active arena (not `#hotcode`-safe).
+     * Release the returned handle with `deconstruct(...)`.
      *
      * @param min inclusive lower bound
      * @param max exclusive upper bound
