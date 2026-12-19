@@ -20,19 +20,40 @@
 
 
 /**
- * Arena-backed syntax/DOM tree with byte-range indexing and preorder/postorder walkers.
+ * Arena-backed syntax/DOM tree with inclusive byte-span indexing and preorder/postorder walkers.
  *
- * Use `TreeSit` to store hierarchical node spans (`startByte .. endByte`), walk trees
- * with visitor callbacks, and locate the deepest node covering a byte offset
- * (`findByByte`).
+ * Use `TreeSit` to store hierarchical AST or DOM nodes with byte/row/column spans, traverse
+ * them with visitor callbacks (`walkPreorder`, `walkPostorder`), and locate the deepest node
+ * covering a byte offset (`findByByte`).
  *
- * Memory & `#hotcode`: `construct` and `addNode` (on growth) allocate arena slices.
- * `walkPreorder`, `walkPostorder`, and `findByByte` perform zero allocations
- * (`#hotcode`-safe). Call `close(self)` and `deconstruct(ts)` when done.
+ * How it works:
+ * - Stores all node attributes in 15 parallel SoA slices (initial capacity clamped to `>= 16`,
+ *   doubling via `growNodes`) linked via `nodeParent`, `nodeFirstChild`, `nodeNextSibling`,
+ *   and `nodePrevSibling` indices (`-1` for none).
+ * - `findByByte` descends from `root`, stepping into `nodeFirstChild` whenever a node's
+ *   inclusive `[spanStartByte, spanEndByte]` contains `byteOffset` and otherwise advancing
+ *   to `nodeNextSibling`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates 15 SoA slices; `addNode` may double all 15 slices via `growNodes`
+ *   (not `#hotcode`-safe).
+ * - `walkPreorder`, `walkPostorder`, `findByByte`, `countKind`, `getNodeCount`, `getRoot`,
+ *   `setPayload`, and `getPayload` perform zero allocations (`#hotcode`-safe if visitor
+ *   callbacks are `#hotcode`-safe).
+ * - Call `close(self)` before `deconstruct(ts)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - `nodeSymbolName` stores borrowed `string` references without copying; callers must keep
+ *   referenced strings alive for the lifetime of the tree.
+ * - `addNode` appends children by walking the parent's sibling chain in O(children) time.
+ * - `findByByte` assumes parent spans enclose child spans and checks inclusive bounds
+ *   (`byteOffset >= startByte && byteOffset <= endByte`).
+ * - Nodes cannot be removed or reparented individually; single-threaded with no internal locks.
  *
  * Example:
  * ```vex
  * TreeSit ts = TreeSit(32);
+ * i32 root = ts.addNode(-1, (u16) 1, "root", 0, 10, 0, 0, 0, 10);
  * ts.close();
  * deconstruct(ts);
  * ```
@@ -282,21 +303,22 @@ class TreeSit {
     }
 
     /**
-     * Appends a node to the tree and links it under parentIdx.
+     * Appends a node to the tree and links it at the tail of `parentIdx`'s children.
      *
-     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
+     * O(children) sibling walk; may double all 15 node slices via `growNodes` in the active
+     * arena (not `#hotcode`-safe). Sets `root` when `parentIdx < 0` and no root exists yet.
      *
      * @param self       TreeSit instance
      * @param parentIdx  parent node index, or -1 for root
      * @param kind       grammar kind tag
      * @param symbolName borrowed symbol name
-     * @param startByte  span start byte offset
-     * @param endByte    span end byte offset
+     * @param startByte  span inclusive start byte offset
+     * @param endByte    span inclusive end byte offset
      * @param startRow   span start row
      * @param startCol   span start column
      * @param endRow     span end row
      * @param endCol     span end column
-     * @return index of the newly added node
+     * @return index of the newly added node, or -1 on allocation/bounds failure
      */
     i32 addNode(
         self,
@@ -411,10 +433,10 @@ class TreeSit {
     }
 
     /**
-     * Walks the tree in pre-order starting from root.
+     * Walks the tree recursively in pre-order starting from `root`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(nodeCount) time, zero allocations (`#hotcode`-safe if `visitor` is `#hotcode`-safe).
+     * Stops early and returns `false` if `visitor` returns `false`, `visitor == null`, or empty.
      *
      * @param self     TreeSit instance
      * @param visitor  callback taking (tree, nodeIdx, depth, userData)
@@ -461,10 +483,10 @@ class TreeSit {
     }
 
     /**
-     * Walks the tree in post-order starting from root.
+     * Walks the tree recursively in post-order starting from `root`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(nodeCount) time, zero allocations (`#hotcode`-safe if `visitor` is `#hotcode`-safe).
+     * Stops early and returns `false` if `visitor` returns `false`, `visitor == null`, or empty.
      *
      * @param self     TreeSit instance
      * @param visitor  callback taking (tree, nodeIdx, depth, userData)
