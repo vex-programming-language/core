@@ -21,16 +21,31 @@
 #import core.lang.Math
 
 /**
- * Mutable 2D integer point (`i32 x, y`) with in-place out-parameter vector arithmetic.
+ * Mutable 2D integer point (`i32 x, y`) with zero-allocation out-parameter arithmetic.
  *
- * Use `Point` for pixel coordinates, grid positions, and UI hit-testing where integer
- * precision is required and zero-allocation out-parameter ops (`add`, `sub`, `scale`,
- * `negate`, `min`, `max`) avoid temporary object churn. Use `vec2f` / `core.lang.Vec`
- * for floating-point SIMD geometry.
+ * Use `Point` for pixel coordinates, grid positions, and UI hit-testing where exact
+ * integer coordinates are required and out-parameter ops (`add`, `sub`, `scale`,
+ * `negate`, `min`, `max`, `copy`) avoid temporary handle allocations. Use `vec2f` /
+ * `core.lang.Vec` for floating-point SIMD geometry and `core.lang.Rectangle` for 2D
+ * integer bounding boxes.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. Every arithmetic, distance,
- * and equality method performs zero allocations and is `#hotcode`-safe. Release with
- * `deconstruct(p)`.
+ * How it works:
+ * Stores two `i32` fields (`x`, `y`) using a Y-down screen-space convention. Arithmetic
+ * methods write results directly into a caller-supplied `Point dest` handle (aliasing
+ * `dest` with `self` or `b` is safe). `distanceSquared` and `manhattanDistance` widen
+ * differences to `i64` to prevent `i32` overflow; `distance` delegates to `Math.sqrt`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
+ * release with `deconstruct(p)`. Every getter, setter, arithmetic, distance, and
+ * equality method runs in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Signed 32-bit coordinates only; `add`, `sub`, `scale`, and `negate` do NOT check
+ *   for `i32` overflow.
+ * - Callers must pass a non-null `Point` for `b` and `dest` (no null guard).
+ * - Not thread-safe; synchronize external mutations across threads.
+ * - Host-CPU class (not `#discrete`).
  *
  * Example:
  * ```vex
