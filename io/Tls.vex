@@ -25,14 +25,30 @@
  * `readable`, `setBudget`). Use `core.io.Http` or `core.io.WebSocket` for higher-level
  * protocols.
  *
- * Memory & `#hotcode`: wraps an OS/TLS connection handle and performs blocking network
- * I/O; not `#hotcode`-safe. Always close and `deconstruct(tls)` when done.
+ * How it works: holds an opaque `u64` native session handle returned by class-private
+ * `#extern "shim/tls_apple.h"` bindings (`tls_apple_connect`, `tls_apple_send`,
+ * `tls_apple_recv`, `tls_apple_readable`, `tls_apple_close`, budget helpers).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the `Tls` wrapper; `connect`,
+ * `send`, `recv`, `readable`, and `close` perform blocking OS/TLS calls (not
+ * `#hotcode`-safe). Only `isOpen` is pure `#hotcode`-safe. Always call `close(self)`
+ * before `deconstruct(tls)` to release the native TLS session.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; no internal locking around the native session handle.
+ * - `connect` closes any previously open handle first and rejects `host == null` or
+ *   ports outside `1..65535`.
+ * - `setBudget` is a no-op when `handle == 0`; call it after `connect` (or pass the
+ *   budget through `WebSocket`/`Http`).
+ * - `#extern "shim/tls_apple.h"` declarations are strictly class-private.
  *
  * Example:
  * ```vex
  * Tls tls = Tls();
- * tls.setBudget(5000);
- * bool ok = tls.connect("example.com", 443);
+ * if (tls.connect("example.com", 443)) {
+ *     tls.setBudget(5000);
+ * }
+ * tls.close();
  * deconstruct(tls);
  * ```
  *
@@ -42,7 +58,7 @@
  * @see core.io.WebSocket
  */
 class Tls {
-    extern "shim/tls_apple.h" {
+    #extern "shim/tls_apple.h" {
         u64 tls_apple_connect(string host, i32 port);
         bool tls_apple_send(u64 connHandle, u8[] buf, bytes offset, bytes len);
         i64 tls_apple_recv(u64 connHandle, u8[] buf, bytes offset, bytes cap);
@@ -78,13 +94,13 @@ class Tls {
     /**
      * Opens a TLS connection to host:port and completes the handshake.
      *
-     * Binds directly to host native `tls_apple_connect`. O(1) time, zero allocations
-     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
-     * are not met.
+     * Blocking network/TLS syscall via `tls_apple_connect` (not `#hotcode`-safe).
+     * Closes any existing handle first; returns `false` on invalid host/port or
+     * handshake failure.
      *
      * @param self Tls instance
      * @param host target hostname
-     * @param port target TCP port
+     * @param port target TCP port (1..65535)
      * @return true if the TLS handshake succeeded
      */
     bool connect(self, string host, i32 port) {
@@ -104,9 +120,7 @@ class Tls {
     /**
      * Sends len bytes from buf[offset..offset+len) over the TLS connection.
      *
-     * Binds directly to host native `tls_apple_send`. O(1) time, zero allocations
-     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
-     * are not met.
+     * Blocking network/TLS syscall via `tls_apple_send` (not `#hotcode`-safe).
      *
      * @param self   Tls instance
      * @param buf    source byte slice
@@ -124,9 +138,8 @@ class Tls {
     /**
      * Receives up to cap bytes into buf[offset..offset+cap) over the TLS connection.
      *
-     * Binds directly to host native `tls_apple_recv`. O(1) time, zero allocations
-     * (`#hotcode`-safe). Returns `-1` on invalid index, miss, or error instead of
-     * crashing.
+     * Blocking network/TLS syscall via `tls_apple_recv` (not `#hotcode`-safe).
+     * Returns `-1` when closed or on error/EOF.
      *
      * @param self   Tls instance
      * @param buf    destination byte slice
@@ -144,9 +157,7 @@ class Tls {
     /**
      * Checks whether at least one byte is readable within budgetMs without consuming it.
      *
-     * Binds directly to host native `tls_apple_readable`. O(1) time, zero allocations
-     * (`#hotcode`-safe). Returns `false` without crashing when preconditions or bounds
-     * are not met.
+     * Blocking readiness poll via `tls_apple_readable` (not `#hotcode`-safe).
      *
      * @param self     Tls instance
      * @param budgetMs readiness wait budget in milliseconds
