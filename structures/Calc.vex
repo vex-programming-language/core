@@ -21,18 +21,37 @@
 #import core.lang.Math
 
 /**
- * Recursive-descent arithmetic expression evaluator supporting parentheses and precedence.
+ * Recursive-descent arithmetic expression evaluator supporting parentheses, constants, and math functions.
  *
- * Use `Calc` to evaluate user-typed numeric formulas (for example in `Spotlight` quick
- * calculations or property inspector inputs) into `f64` or `f32` without crashing on
- * syntax errors.
+ * Use `Calc` to evaluate user-typed numeric formulas (such as `Spotlight` quick calculations or
+ * property inspector inputs) into `f64` or `f32` without crashing on malformed input.
  *
- * Memory & `#hotcode`: `eval`, `evalFloat`, and `evalWithFallback` allocate a transient
- * parser handle internally; not `#hotcode`-safe.
+ * How it works:
+ * - Parses ASCII expressions in a single left-to-right pass over `expr` using standard operator
+ *   precedence: additive (`+`, `-`), multiplicative (`*`, `/`, `%` via class-private `fmod`),
+ *   right-associative exponentiation (`^`), unary `+`/`-`, and parenthesized sub-expressions.
+ * - Recognizes decimal and scientific-notation literals, constants (`pi`, `e`, `tau`), and 21
+ *   case-insensitive `Math` functions (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
+ *   `rad`, `deg`, `sqrt`, `invsqrt`, `abs`, `round`, `floor`, `ceil`, `min`, `max`, `clamp`,
+ *   `pow`, `exp`, `log`) taking up to 3 comma-separated arguments.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `eval` allocates and deconstructs a transient `Calc` parser handle in the active arena;
+ *   `evalFloat` and `evalWithFallback` also allocate and deconstruct a 1-element `f64[1]` buffer.
+ * - None of the public entry points or `construct` are `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `#extern "math.h"` (`fmod`) is strictly class-private and not exposed to callers.
+ * - Division or remainder by `0.0` latches `hasError` and returns `false` from `eval`/`evalFloat`.
+ * - Out-of-domain arguments to `sqrt` (`< 0`), `invsqrt` (`<= 0`), and `log` (`<= 0`) clamp to
+ *   `0.0` rather than setting `hasError`.
+ * - No recursion-depth limit is enforced; deeply nested parentheses or unary chains can overflow
+ *   the call stack.
+ * - Identifiers and whitespace checks are ASCII-only; variables and assignments are not supported.
  *
  * Example:
  * ```vex
- * f64 res = Calc.evalWithFallback("(2 + 3) * 4", 0.0);
+ * f64 res = Calc.evalWithFallback("(2 + 3) * 4 + sqrt(16)", 0.0);
  * ```
  *
  * @field expr     input expression string
@@ -40,9 +59,10 @@
  * @field len      total byte length of expr
  * @field hasError syntax or domain error latch
  * @see core.structures.Spotlight
+ * @see core.lang.Math
  */
 class Calc {
-    extern "math.h" {
+    #extern "math.h" {
         f64 fmod(f64 x, f64 y);
     }
 
@@ -465,13 +485,13 @@ class Calc {
     }
 
     /**
-     * Evaluates a mathematical expression string into outValue[0].
+     * Evaluates a mathematical expression string into `outValue[0]`.
      *
-     * Leaves outValue unchanged when expr is null, empty, or contains a
-     * syntax or domain error.
+     * Leaves `outValue` unchanged when `expr` is null, empty, has trailing unparsed tokens,
+     * or encounters a syntax error or division/remainder by zero.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Runs in O(expr.len) time. Allocates and deconstructs a transient `Calc` handle in the
+     * active arena; not `#hotcode`-safe. Returns `false` without crashing on invalid input.
      *
      * @param expr     expression string
      * @param outValue 1-element slice receiving the computed f64 result
