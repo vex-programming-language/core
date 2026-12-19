@@ -20,37 +20,61 @@
 
 #import core.structures.ReactiveEngine
 #import core.concurrent.VexThread
-#import core.re.HashMap
+#import core.structures.HashMap
 #import core.re.Ring
 #import core.re.SpinLock
 
 /**
- * Dedicated reactive-engine worker that wakes and drains `ReactiveEngine` boxes on change.
+ * Coalescing reactive-engine delivery coordinator that drains `ReactiveEngine`
+ * boxes on a worker `VexThread`.
  *
- * Use `ReactiveThread` to offload reactive graph propagation off the main thread by
- * registering boxes via `wakeOn(self, worker, box)`.
+ * Use `ReactiveThread` to offload reactive dependency propagation off the UI or
+ * render thread via `wake(self, box)` or `wakeOn(self, worker, box)`. Multiple
+ * `wake` calls for the same `ReactiveEngine` are coalesced while it is still
+ * waiting in the queue so redundant drain passes are skipped.
  *
- * Memory & `#hotcode`: spawns OS worker threads; always call `shutdown(self)` and
- * `deconstruct(rt)` on teardown.
+ * How it works: maintains a `SpinLock`-guarded `Ring<ReactiveEngine>`
+ * (`DEFAULT_QUEUE_CAPACITY = 2048`) paired with a `HashMap<u64, u8>` keyed by
+ * `thread_os_ptr_key(box)`. `wakeOn` inserts the box once if not already present
+ * and submits `self` to `worker`. On each pass, `reactiveJob` pops one box,
+ * removes its queued marker, unlocks, and calls `ReactiveEngine.drain(box)`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` allocates the `HashMap`,
+ * `Ring`, `SpinLock`, and 1-slot `popSlot`; `core(self)` lazily spawns the
+ * shared `VexThread` (not `#hotcode`-safe). `wakeOn` may grow `queued` on new
+ * keys; `pending`, `isQueued`, and `release` allocate nothing. Always call
+ * `close(self)` and `deconstruct(rt)` on teardown.
+ *
+ * Scope and Limitations:
+ * - Bounded FIFO capacity (`2048` pending boxes): if the ring is full or
+ *   `self.lock` is contended (`tryLock(..., 0)`), `wakeOn` returns `false`
+ *   without blocking.
+ * - `VexThread.submit(worker, self)` wakes the worker once per `wakeOn` that
+ *   succeeded; if the queue on `VexThread` is full, `wakeOn` rolls back the
+ *   `queued` map entry (though the box remains in `pendingRing` until popped).
+ * - `ReactiveThread` borrows `ReactiveEngine` pointers -- do not `deconstruct`
+ *   a `ReactiveEngine` while it may still be queued on `ReactiveThread`.
+ * - `#extern "shim/thread_os.h"` is strictly class-private to `ReactiveThread`.
  *
  * Example:
  * ```vex
  * ReactiveThread rt = ReactiveThread();
  * rt.shutdown();
+ * rt.close();
  * deconstruct(rt);
  * ```
  *
- * @field coreWorker  lazily started default delivery VexThread
- * @field lock        spinlock guarding queued and pendingRing
- * @field queued      set of currently queued ReactiveEngine pointer keys
- * @field pendingRing bounded FIFO ring of queued ReactiveEngine handles
- * @field popSlot     single-element scratch slice for Ring.tryPop
- * @field closed      idempotency guard for close()
+ * @field coreWorker  lazily started shared delivery `VexThread`
+ * @field lock        spinlock guarding `queued` and `pendingRing`
+ * @field queued      set of currently queued `ReactiveEngine` pointer keys
+ * @field pendingRing bounded FIFO ring of queued `ReactiveEngine` handles
+ * @field popSlot     single-element scratch slice for `Ring.tryPop`
+ * @field closed      idempotency guard for `close()`
  * @see core.structures.ReactiveEngine
  * @see core.concurrent.VexThread
  */
 class ReactiveThread {
-    extern "shim/thread_os.h" {
+    #extern "shim/thread_os.h" {
         u64 thread_os_ptr_key(any obj);
     }
 
@@ -204,7 +228,7 @@ class ReactiveThread {
         if (!SpinLock.tryLock(self.lock, (u64) 0)) {
             return false;
         }
-        if (HashMap.contains<u64, u8>(self.queued, key)) {
+        if (HashMap.containsKey<u64, u8>(self.queued, key)) {
             SpinLock.unlock(self.lock);
             return true;
         }
@@ -277,7 +301,7 @@ class ReactiveThread {
         if (!SpinLock.tryLock(self.lock, (u64) 0)) {
             return false;
         }
-        bool q = HashMap.contains<u64, u8>(self.queued, key);
+        bool q = HashMap.containsKey<u64, u8>(self.queued, key);
         SpinLock.unlock(self.lock);
         return q;
     }
