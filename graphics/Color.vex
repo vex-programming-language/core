@@ -25,7 +25,26 @@
  * built-in `color` (16-byte linear RGBA) and `rgba8` (4-byte packed `0xRRGGBBAA`)
  * primitives.
  *
- * Every conversion method is `#hotcode` with zero heap or arena allocations.
+ * Use `Color` for named color constants, channel clamping (`clamp01`), packing
+ * between `color` and `rgba8`, converting from HSV / CMYK / OKLCH, linear
+ * interpolation (`lerp`), and Rec. 709 `luminance`.
+ *
+ * How it works: exposes `#final color` palette constants initialized from
+ * `0xRRGGBBAA` hex literals alongside stateless `#hotcode` pure functions.
+ * `fromHSV`, `fromCMYK`, `fromOKLCH`, and `lerp` clamp output channels into
+ * `[0.0f, 1.0f]` via `Color.clamp01`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class -- zero runtime
+ * allocations (`#hotcode`-safe across every method). Never instantiated or
+ * deconstructed.
+ *
+ * Scope and Limitations:
+ * - `rgba`, `rgb`, `fromHSV`, `fromCMYK`, `fromOKLCH`, and `lerp` clamp all
+ *   output channels to `[0.0f, 1.0f]` -- out-of-gamut HDR or wide-gamut OKLCH
+ *   colors are clipped to sRGB `[0, 1]`.
+ * - `rgba8` and `fromRgba8` convert directly via cast between 16-byte `color`
+ *   and 4-byte `0xRRGGBBAA` `rgba8`.
+ * - `luminance(c)` assumes linear RGB channels (`0.2126*r + 0.7152*g + 0.0722*b`).
  *
  * Example:
  * ```vex
