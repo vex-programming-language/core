@@ -21,20 +21,32 @@
 /**
  * Host OS filesystem directory handle and static folder operations.
  *
- * `Directory` cannot be constructed directly -- obtain a handle through
- * `Directory.open(path)` or `Directory.create(path)`. Use `Directory` for
- * checking directory existence, creating nested folders, listing entries,
- * and removing empty directories.
+ * Use `Directory` for checking directory existence, creating nested folders, listing
+ * entries, and removing empty directories. Use `core.io.File` for file I/O.
  *
- * Memory & Lifecycle: release handles with `deconstruct(dir)`. Entry slices
- * returned by `list` / `listEntries` are allocated in the active arena. All
- * methods perform synchronous OS syscalls and are not `#hotcode`-safe.
+ * How it works: wraps a filesystem `path` and creation-time `valid` flag around
+ * class-private `#extern "vex_os_shim.h"` OS directory syscalls (`vex_os_dir_*`).
+ * `Directory` cannot be constructed directly -- obtain a handle through
+ * `Directory.open(path)` or `Directory.create(path)`.
+ *
+ * Memory, Ownership & `#hotcode`: `open` and `create` allocate a `Directory` handle in
+ * the active arena; `list` and `listEntries` allocate a `string[]` slice of entry names
+ * (caller must `deconstruct` both the slice and the `Directory` handle). All methods
+ * perform synchronous OS syscalls and are not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `#extern "vex_os_shim.h"` bindings are strictly class-private.
+ * - `remove(path)` only removes empty directories; recursive directory deletion is not
+ *   provided.
+ * - `list` / `listEntries` omit `.` and `..` in unspecified OS directory order.
+ * - Synchronous blocking OS syscalls; not `#hotcode`-safe.
  *
  * Example:
  * ```vex
  * Directory dir = Directory.create("/tmp/vex_demo/sub");
  * if (Directory.isValid(dir)) {
  *     string[] items = Directory.list(dir);
+ *     deconstruct(items);
  * }
  * deconstruct(dir);
  * ```
@@ -45,12 +57,14 @@
  * @see core.io.VexHome
  */
 class Directory {
-    extern "vex_os_shim.h" {
+    #extern "vex_os_shim.h" {
         bool vex_os_dir_exists(string path);
         bool vex_os_dir_create(string path);
         bool vex_os_dir_create_all(string path);
         bool vex_os_dir_remove(string path);
         string[] vex_os_dir_list(string path);
+        string vex_os_dir_cwd();
+        string vex_os_local_hms();
     }
 
     struct {
@@ -171,5 +185,23 @@ class Directory {
      */
     string[] listEntries(string path) {
         return vex_os_dir_list(path);
+    }
+
+    /**
+     * Returns the process current working directory path.
+     *
+     * @return absolute current working directory path
+     */
+    string cwd() {
+        return vex_os_dir_cwd();
+    }
+
+    /**
+     * Returns the host local wall-clock time formatted as `HH:MM:SS`.
+     *
+     * @return local `HH:MM:SS` timestamp string
+     */
+    string localHms() {
+        return vex_os_local_hms();
     }
 }
