@@ -26,9 +26,23 @@
  * Use `RegexProgram` as the executable bytecode representation consumed by `RegexVm`.
  * Most callers should use `core.io.Regex` instead of building bytecode manually.
  *
- * Memory & `#hotcode`: `construct` and `build` allocate instruction slices; instruction
- * accessors (`count`, `opAt`, `byteAt`, etc.) run in O(1) time with zero allocations
- * (`#hotcode`-safe). Call `close(self)` and `deconstruct(prog)` when done.
+ * How it works: lowers a `NodeList` AST into flat Thompson-NFA bytecode across 4
+ * parallel slices (`ops`, `litBytes`, `a`, `b`) using opcodes `OP_CHAR`, `OP_ANY`,
+ * `OP_CLASS`, `OP_SPLIT`, `OP_JUMP`, `OP_SAVE`, `OP_BOL`, `OP_EOL`, and `OP_MATCH`,
+ * wrapped in group-0 `OP_SAVE` slots and a trailing `OP_MATCH`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` starts with zero-length slices; `build`
+ * allocates and doubles instruction slices from `SEED_CAPACITY = 64` (not
+ * `#hotcode`-safe). Instruction accessors (`count`, `opAt`, `byteAt`, `aAt`, `bAt`)
+ * run in O(1) time with zero allocations (`#hotcode`-safe). Call `close(self)` before
+ * `deconstruct(prog)`.
+ *
+ * Scope and Limitations:
+ * - Fixed `MAX_PROGRAM = 32768` instruction ceiling (`build` returns `false` if
+ *   exceeded).
+ * - `*At` getters return `0` on out-of-range indices.
+ * - Single-threaded only; no internal locking.
+ * - `close(self)` must be called before `deconstruct(prog)` to free instruction slices.
  *
  * Example:
  * ```vex
@@ -415,8 +429,9 @@ class RegexProgram {
     /**
      * Emits the full Thompson program wrapped with group-0 SAVE and MATCH.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Recursively lowers the AST and allocates/grows instruction slices up to
+     * `MAX_PROGRAM = 32768` (not `#hotcode`-safe). Returns `false` if the ceiling is
+     * exceeded or an AST node is invalid.
      *
      * @param self  RegexProgram instance
      * @param nodes parsed AST NodeList
