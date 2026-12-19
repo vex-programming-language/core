@@ -21,11 +21,23 @@
 /**
  * Backend-agnostic GPU pixel format enum and strict 0xRRGGBBAA color packing helpers.
  *
- * Use `PixelFormat` when allocating `GpuImage` backings and packing/unpacking
- * 32-bit `0xRRGGBBAA` clear colors across Metal and Vulkan shims.
+ * Use `PixelFormat` when allocating `GpuImage` or `Texture` backings and packing or
+ * unpacking 32-bit `0xRRGGBBAA` clear colors across Metal and Vulkan shims.
  *
- * Memory & `#hotcode`: pure stateless utility class with zero allocations; every
- * method is O(1) and `#hotcode`-safe.
+ * How it works: defines 12 compiler-hashed `enum` variants mapped to stable `0..11` C
+ * shim ordinals via `ordinal()`, alongside pure bitwise pack/unpack helpers for `0xRRGGBBAA`
+ * channels (`R` in bits 24..31, `G` in 16..23, `B` in 8..15, `A` in 0..7).
+ *
+ * Memory, Ownership & `#hotcode`: pure stateless utility class with zero allocations;
+ * every method is O(1) and `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `ordinal` and `bytesPerPixel` are exhaustive over the 12 declared `PixelFormat`
+ *   variants with no fallback branch.
+ * - `NV12` is planar 4:2:0 YUV (12 bits/pixel average); `bytesPerPixel(PixelFormat.NV12)`
+ *   returns `2` as a conservative byte-per-pixel upper approximation for flat buffers.
+ * - `packRgba` and channel extractors assume `0xRRGGBBAA` layout; BGRA or little-endian
+ *   byte-order swizzling is not performed here.
  *
  * Example:
  * ```vex
@@ -34,6 +46,7 @@
  * ```
  *
  * @see core.graphics.GpuImage
+ * @see core.graphics.Texture
  */
 class PixelFormat {
     enum RGBA8_UNORM;
