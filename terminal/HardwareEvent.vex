@@ -29,8 +29,19 @@
  * Use `HardwareEvent` factory methods (`makePiano`, `makeTurntable`, `makeGesture`,
  * `makeGamepad`) to pass timestamped peripheral input through a uniform event pipeline.
  *
- * Memory & `#hotcode`: `construct` and `make*` allocate the event handle in the active
- * arena (caller must `deconstruct`).
+ * How it works: pairs a `type` discriminator (`TYPE_NONE`..`TYPE_GAMEPAD`), `deviceId`,
+ * and `timestampUs` with nullable typed payload slots (`piano`, `turntable`, `gesture`,
+ * `gamepad`) populated by the corresponding `make*` factory.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `make*` factories allocate a new
+ * `HardwareEvent` instance in the active arena (not `#hotcode`-safe). Caller must
+ * call `deconstruct(ev)` when done.
+ *
+ * Scope and Limitations:
+ * - Borrows payload references; `deconstruct(ev)` frees only the `HardwareEvent`
+ *   envelope and does NOT deconstruct the attached `PianoKey`, `Turntable`, `Gesture`,
+ *   or `Gamepad` instance.
+ * - Single-threaded only; not synchronized for cross-thread mutation.
  *
  * Example:
  * ```vex
