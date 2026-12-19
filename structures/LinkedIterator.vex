@@ -1,0 +1,100 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+/**
+ * Pointer- and cursor-based iteration contract for `for (T item : cursor)` loops.
+ *
+ * Implement `LinkedIterator<T>` on linked lists, trees, graphs, free-lists,
+ * intrusive node chains, or stateful streaming cursors whose elements are NOT
+ * stored contiguously in memory. Implement `ArrayIterator<T>` instead when
+ * elements live in a single contiguous buffer so `for (T x : obj)` lowers to a
+ * flat counted slice loop.
+ *
+ * How it works (explicit hardware & memory-layout model):
+ * - A linked structure stores each element inside its own node connected by a
+ *   handle or pointer to the next node. Because nodes are not adjacent in RAM,
+ *   the structure cannot hand out a single `T[]` base pointer without copying.
+ * - When `vexc` lowers `for (T x : cursor)` for a `LinkedIterator<T>` subclass,
+ *   it emits a zero-allocation `while (true)` loop that calls `next(cursor)` on
+ *   each step, breaks when `next.present == false`, and binds `T x = next.value`.
+ * - Why linked structures exist alongside arrays: an array wins on sequential
+ *   scans (one pointer, hardware prefetching, SIMD), whereas a linked structure
+ *   wins on O(1) splice, mid-sequence insert/delete, stable node handles that
+ *   never invalidate on growth, and lazy on-demand traversal with zero upfront
+ *   buffer allocation. Keeping `LinkedIterator<T>` separate from `ArrayIterator<T>`
+ *   makes pointer-chasing cost visible at the call site and type boundary.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Returns `maybe<T>` by value on the stack (`{ T value; bool present; }`):
+ *   zero heap or arena allocation per step (`#hotcode`-safe).
+ * - Cursor state (such as `currentNode`) is mutated in place inside `self`.
+ *   Once exhausted (`present == false`), subsequent `next(self)` calls should
+ *   continue returning `null` (empty `maybe<T>`) unless the implementation
+ *   explicitly provides a reset method.
+ *
+ * Scope and Limitations:
+ * - Single-pass cursor by default; advancing the cursor consumes its position.
+ * - Traversing nodes across scattered memory incurs cache misses compared to
+ *   `ArrayIterator<T>` -- prefer `ArrayIterator<T>` for hot linear scans.
+ * - Not thread-safe; do not mutate the underlying linked links concurrently
+ *   while stepping the cursor.
+ *
+ * Example:
+ * ```vex
+ * #import core.structures.LinkedIterator
+ *
+ * class CountCursor : LinkedIterator<u32> {
+ *     struct {
+ *         u32 current
+ *         u32 limit
+ *     }
+ *
+ *     #hotcode
+ *     maybe<u32> next(self) {
+ *         if (self.current >= self.limit) {
+ *             maybe<u32> empty = null;
+ *             return empty;
+ *         }
+ *         u32 v = self.current;
+ *         self.current = self.current + (u32) 1;
+ *         maybe<u32> out = v;
+ *         return out;
+ *     }
+ * }
+ * ```
+ *
+ * @see core.structures.ArrayIterator
+ * @see core.primitive.Maybe
+ * @see core.structures.List
+ */
+abstract class LinkedIterator<T> {
+
+    /**
+     * Advances the cursor by one step and returns the next element, or `null`
+     * (empty `maybe<T>`) when no elements remain.
+     *
+     * Called once per iteration of `for (T x : cursor)`. Returns a stack-only
+     * `maybe<T>` value with zero heap allocation (`#hotcode`-safe).
+     *
+     * @param self cursor instance to advance
+     * @return present `maybe<T>` holding the next element, or `null` when done
+     */
+    abstract maybe<T> next(self);
+}
