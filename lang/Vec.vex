@@ -21,14 +21,33 @@
 #import core.lang.Math
 
 /**
- * Overloaded 2D/3D/4D vector math utilities operating on native `vec*f` and `vec*d` SIMD primitives.
+ * Overloaded 2D/3D/4D vector math utilities over native `vec*f` and `vec*d` SIMD
+ * value primitives.
  *
- * Use `Vec` for dot/cross products, Euclidean length and squared length, safe
+ * Use `Vec` for dot and cross products, Euclidean length and squared length, safe
  * normalization (returning the zero vector when `length <= 1e-6`), linear interpolation,
- * distance, component-wise min/max/clamp, and surface reflection.
+ * distance, component-wise `min`/`max`/`clamp`, and surface reflection. Use
+ * `core.lang.Mat` for 2x2/3x3/4x4 matrix transforms and `core.lang.CoordFrame` for
+ * coordinate-system basis conversions.
  *
- * Memory & `#hotcode`: stateless utility class; every method operates by value with
- * zero allocations and is `#hotcode`-safe.
+ * How it works:
+ * Pure Vex value-type helpers operating directly on `.x`, `.y`, `.z`, `.w` lanes and
+ * delegating square roots to `Math.sqrt`. `normalize` guards against near-zero vectors
+ * (`len <= 0.000_001`) by returning the zero vector rather than `NaN`/`Inf`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method operates by
+ * value in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Host-CPU helpers (not annotated `#discrete`).
+ * - Asymmetric overload coverage across dimensions and precisions: `dot` supports
+ *   `vec2f`/`vec3f`/`vec4f` and `vec2d`/`vec3d`/`vec4d`; `cross` supports `vec3f`/`vec3d`;
+ *   `length` supports `vec2f`/`vec3f`/`vec4f`/`vec3d`; `lengthSquared`/`normalize`/`lerp`
+ *   support `vec2f`/`vec3f`/`vec4f`; `distance` supports `vec2f`/`vec3f`; and `min`/`max`/
+ *   `clamp`/`reflect` support `vec3f` only.
+ * - `reflect(v, n)` assumes `n` is already unit-length and does not re-normalize it.
+ * - `clamp(v, lo, hi)` assumes `lo <= hi` per component.
  *
  * Example:
  * ```vex
