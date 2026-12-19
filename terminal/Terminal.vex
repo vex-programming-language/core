@@ -25,9 +25,18 @@
  *
  * Use `Terminal` to track terminal grid size and clear the active terminal viewport.
  *
- * Memory & `#hotcode`: `construct` allocates the handle; `resize` runs in O(1) time
- * with zero allocations (`#hotcode`-safe); `clear` writes ANSI escape output to stdout.
- * Release with `deconstruct(term)`.
+ * How it works: stores `cols`, `rows`, and `rawMode` in a flat struct and emits the
+ * ANSI escape sequence `\x1b[2J\x1b[H` via `Console.printf` in `clear()`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe); `resize` runs in O(1) time with zero allocations
+ * (`#hotcode`-safe); `clear` writes to stdout (not `#hotcode`-safe). Release with
+ * `deconstruct(term)`.
+ *
+ * Scope and Limitations:
+ * - Pure dimension container + ANSI clear helper; does not query `TIOCGWINSZ` / `ioctl`
+ *   or configure OS `termios` raw mode (`rawMode` is a state flag only).
+ * - Assumes an ANSI/VT100-compatible terminal emulator for `clear()`.
  *
  * Example:
  * ```vex
