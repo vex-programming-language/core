@@ -26,9 +26,27 @@
  * Populate bounds via `setPrimitive`, invoke `build(self)` once, and run repeated
  * `intersectRay` queries.
  *
- * Memory & `#hotcode`: `construct` and `build` allocate node and primitive index slices
- * in the active arena. `intersectAabb`, `setPrimitive`, and `intersectRay` perform zero
- * allocations (`#hotcode`-safe). Call `close(self)` and `deconstruct(bvh)` when done.
+ * How it works: stores node bounds and primitive AABBs/centroids in Structure-of-Arrays
+ * (SoA) arena slices (`nodeCapacity = 2 * primitiveCount + 1`). `build` partitions
+ * `primIndices` recursively along the longest centroid-bounds axis midpoint down to
+ * leaves of at most 2 primitives (or degenerate centroid extent `<= 1e-6`).
+ * `intersectRay` traverses the tree iteratively using slab ray-AABB tests.
+ *
+ * Memory, Ownership & `#hotcode`: `construct(primitiveCount)` pre-allocates all 23 SoA
+ * slices; `setPrimitive`, `intersectAabb`, `build`, `getNodeCount`, and
+ * `getPrimitiveCount` perform zero allocations (`#hotcode`-safe). `intersectRay`
+ * allocates and deconstructs a transient 64-entry traversal stack (`i32[64]`) and
+ * 1-element `f32[1]` scratch (not `#hotcode`-safe). Call `close(self)` before
+ * `deconstruct(bvh)`.
+ *
+ * Scope and Limitations:
+ * - Single-threaded build; concurrent `intersectRay` is safe only when read-only after
+ *   `build` completes.
+ * - Fixed 64-entry traversal stack in `intersectRay`; degenerate trees deeper than 64
+ *   levels may drop pushed children.
+ * - `intersectRay` writes a fixed placeholder normal `(0.0, 0.0, 1.0)` when `outNormal`
+ *   has length `>= 3` rather than computing per-face hit normals.
+ * - `primitiveCount == 0` or `> BVH_MAX_PRIMS` constructs an empty BVH (`nodeCapacity == 0`).
  *
  * Example:
  * ```vex
