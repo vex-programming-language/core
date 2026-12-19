@@ -24,14 +24,24 @@
  * Mutable growable UTF-8 text buffer for assembling strings without O(n^2) copies.
  *
  * Use `StringBuilder` whenever concatenating multiple strings, characters, or integers
- * in a loop. Backing storage doubles automatically on overflow. Convert the finished
- * contents via `toString(self)` or `toUtf8(self)`.
+ * in a loop. Use `core.re.ByteBuffer` instead for little-endian binary wire encoding.
  *
- * Memory & `#hotcode`: `construct`, `append*` (when growing; `appendU64`/`appendI64`
- * also use a temporary 24-byte scratch slice that they deconstruct), `toString`, and
- * `toUtf8` allocate in the active arena. `clear` and `len` never allocate (`#hotcode`-safe).
- * Caller owns the `utf8[]` returned by `toUtf8` and must `deconstruct` both the
- * returned slice and the `StringBuilder` when done.
+ * How it works: accumulates UTF-8 bytes in a contiguous `utf8[]` arena slice and tracks
+ * `count` and `cap`. On overflow, `ensureCap` doubles capacity until `needed` fits and
+ * copies existing bytes forward. `appendI64`/`appendU64` format base-10 digits into a
+ * 24-byte scratch slice and deconstruct it before returning.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `append*` (when growing; `appendU64` and
+ * `appendI64` also allocate/deconstruct a temporary 24-byte scratch slice), `toString`,
+ * and `toUtf8` allocate in the active arena. `clear` and `len` never allocate
+ * (`#hotcode`-safe). Caller owns the `utf8[]` returned by `toUtf8` and must
+ * `deconstruct` both the returned slice and the `StringBuilder` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent appends require external synchronization.
+ * - `toString()` and `toUtf8()` always allocate a fresh copy of length `count`.
+ * - `clear()` resets `count = 0` without zeroing `buf` bytes.
+ * - Floating-point formatting (`appendF64`, etc.) is not built in.
  *
  * Example:
  * ```vex
