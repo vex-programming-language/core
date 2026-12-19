@@ -21,15 +21,37 @@
 #import core.lang.Class
 
 /**
- * Universal type-layout, identity, hashing, and null-safety intrinsics.
+ * Universal type-layout, identity, hashing, null-safety, and raw-address intrinsics.
  *
- * Vex does not expose C's `sizeof` or `alignof` operators as keywords; use
- * `Object.size(T)` and `Object.align(T)` instead. Class handles also cannot be
- * compared with `==` (compile-time `[EQ]` error); use `Object.equals(a, b)` or
- * `Object.isSame(a, b)` for handle identity checks.
+ * Use `Object` for compile-time layout queries (`size`, `align`), handle identity
+ * comparison (`equals`, `isSame`), deterministic 64-bit hashing (`hash`), variadic
+ * null checks (`isNull`, `anyNull`, `allNull`, `allLive`), fail-fast null assertions
+ * (`requireNotNull`), runtime type queries (`typeOf`, `typeName`), and raw pointer
+ * inspection (`address`). Use `core.lang.Class` for annotation inspection and
+ * `core.lang.Type` for compile-time type-tag queries.
  *
- * All methods on `Object` are zero-allocation compiler intrinsics and are safe
- * to call inside `#hotcode` functions.
+ * How it works:
+ * All methods are `#intrinsic` hooks lowered directly by the compiler. `size` and
+ * `align` fold to compile-time constants (replacing C's `sizeof`/`alignof`); `equals`
+ * and `isSame` compare class handles by `(ptr, id)` generation identity (since `==`
+ * on class handles is rejected with `[EQ]`); `hash` hashes handle identity, string
+ * UTF-8 bytes, or raw primitive bits; `anyNull`/`allNull`/`allLive` expand to inline
+ * short-circuit checks.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method performs
+ * zero allocations and is `#hotcode`-safe (on the non-null path for `requireNotNull`).
+ *
+ * Scope and Limitations:
+ * - `Object.equals(a, b)` checks handle identity for class handles, NOT deep field
+ *   equality; implement a class-specific `equals` method when structural equality is
+ *   needed.
+ * - `Object.size(Foo)` returns the byte size of `Foo`'s underlying `struct {}` payload,
+ *   not the 16-byte handle wrapper.
+ * - `Object.requireNotNull` prints a source-tagged `NULL_FAULT` to `stderr` and aborts
+ *   immediately (`SIGABRT`) -- it cannot be caught.
+ * - `Object.address` returns a raw `u64` pointer address for diagnostics or FFI only;
+ *   it does not grant pointer arithmetic or bypass generational handle safety.
  *
  * Example:
  * ```vex
@@ -39,6 +61,7 @@
  * ```
  *
  * @see core.lang.Class
+ * @see core.lang.Type
  */
 class Object {
     /**
