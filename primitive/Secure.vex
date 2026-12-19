@@ -21,16 +21,39 @@
 /**
  * Memory-isolated, guard-paged primitive wrapper for boundary-sensitive data.
  *
- * `secure<T>` allocates `T` in its own dedicated page-aligned virtual memory region
- * bracketed by `PROT_NONE` leading and trailing guard pages, isolated from the normal
- * process heap and arena pools. Designed for browser sandboxing (origin/tab state,
- * untrusted decoders) and fault containment. On `Secure.wipe(x)` or `deconstruct(x)`,
- * the payload is wiped with an un-optimizable byte zeroing pass before unmapping.
+ * Use `secure<T>` to isolate sensitive or untrusted state (such as per-origin
+ * browser data, decoder state, or keys that remain live for a session) away from
+ * the normal process heap and arena pools. Use `core.primitive.Transient`
+ * (`transient<T>`) when the secret must also be `mlock`-pinned out of swap and
+ * burnable at any moment.
  *
- * Memory & `#hotcode`: initialization maps an isolated guard-paged region (`box != 0`,
- * not `#hotcode`-safe). Reads (`T v = s;`), writes (`s = next;`), constant-time
- * `equals`, `wipe`, and metadata queries (`isOpen`, `isIsolated`, `slotSize`) perform
- * zero allocations (`#hotcode`-safe). Release with `deconstruct(s)`.
+ * How it works: on first write/initialization, `vex_secure_alloc` maps a
+ * dedicated page-aligned virtual memory region bracketed by `PROT_NONE` leading
+ * and trailing guard pages. Reads (`T v = s;`) copy out via `vex_secure_read`
+ * (yielding `{0}` if `box == 0`); writes (`s = next;`) copy in via
+ * `vex_secure_write` and wipe the temporary stack staging copy with
+ * `vex_secure_wipe_mem`. `Secure.wipe(s)` and `deconstruct(s)` scrub the
+ * isolated payload with an un-optimizable byte-zeroing pass.
+ *
+ * Memory, Ownership & `#hotcode`: initialization performs an OS virtual memory
+ * mapping (at least 3 OS pages including guard pages -- not `#hotcode`-safe).
+ * Subsequent reads, writes, `wipe`, constant-time `equals`, and metadata queries
+ * perform zero heap allocations (`#hotcode`-safe). Caller must release the
+ * mapping once with `deconstruct(s)`.
+ *
+ * Scope and Limitations:
+ * - Page-granularity memory cost: each `secure<T>` reserves dedicated OS pages
+ *   plus leading/trailing `PROT_NONE` guard pages; do not wrap thousands of
+ *   tiny per-item fields individually.
+ * - Does NOT `mlock` pages out of OS swap (use `transient<T>` when swap
+ *   exclusion is required).
+ * - Only isolates the flat `sizeof(T)` value stored inside the box -- if `T`
+ *   contains pointers or handles to normal arena memory, those pointees remain
+ *   in the regular arena.
+ * - Not synchronized for concurrent writes across threads; coordinate access
+ *   externally or wrap ownership transitions cleanly.
+ * - Reading a closed/unallocated `secure<T>` (`box == 0`) returns zero-initialized
+ *   `T` (`{0}`) without trapping.
  *
  * Example:
  * ```vex
@@ -41,7 +64,7 @@
  * ```
  *
  * @field value    compile-time typed payload mirror for `T`
- * @field box      opaque native guard-paged secure box handle (0 when unallocated/released)
+ * @field box      opaque native guard-paged secure box handle (`0` when unallocated/released)
  * @field elemSize size in bytes of the isolated `T` payload
  * @see core.primitive.Transient
  * @see core.primitive.Virtual
@@ -61,12 +84,12 @@ class Secure<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this secure wrapper holds a live allocated region.
+     * Reports whether this secure wrapper holds a live allocated region (`self.box != 0`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self secure instance
-     * @return true when the secure region is allocated
+     * @return true when the secure region is allocated, or false when closed/unallocated
      */
     #hotcode
     bool isOpen(self) {
@@ -74,21 +97,23 @@ class Secure<T> {
     }
 
     /**
-     * Reports whether the underlying payload is backed by OS guard-paged isolation.
+     * Reports whether the underlying payload is backed by OS guard-paged `mmap` isolation.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self secure instance
-     * @return true when guard-paged mmap isolation is active
+     * @return true when guard-paged `mmap` isolation is active
      */
     #hotcode
     #intrinsic
     bool isIsolated(self);
 
     /**
-     * Zeroes the isolated payload bytes in place using an un-optimizable wipe without
-     * unmapping the guard-paged region.
+     * Zeroes the isolated payload bytes in place using an un-optimizable wipe
+     * without unmapping the guard-paged region.
      *
+     * The wrapper remains open (`isOpen(self) == true`) and reusable for future
+     * writes; caller must still call `deconstruct(self)` to unmap the pages.
      * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
      *
      * @param self secure instance
@@ -98,22 +123,23 @@ class Secure<T> {
     fn wipe(self);
 
     /**
-     * Compares two `secure<T>` values in constant time over their payload bytes.
+     * Compares two `secure<T>` values in constant time over their payload bytes
+     * to avoid timing side channels.
      *
      * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
      *
      * @param self  first secure instance
      * @param other second secure instance
-     * @return true when both are live, equal in byte size, and byte-identical
+     * @return true when both are open, equal in byte size, and byte-identical
      */
     #hotcode
     #intrinsic
     bool equals(self, secure<T> other);
 
     /**
-     * Returns the byte size of the `T` payload stored in this secure wrapper.
+     * Returns the byte size of the `T` payload stored in this secure wrapper (`self.elemSize`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Returns `0` when unallocated. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self secure instance
      * @return element payload size in bytes
