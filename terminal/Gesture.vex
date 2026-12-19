@@ -23,11 +23,24 @@
 /**
  * Multi-frame hardware gesture recognizer tracking pointer/touch gesture state over time.
  *
- * Use `Gesture` to feed raw gesture events (`processEvent`) and advance decay/inertia
- * timers via `tick(self, deltaSeconds)`.
+ * Use `Gesture` to fold raw trackpad/touch gesture events (`processEvent`) and advance
+ * exponential scroll-inertia decay via `tick(self, deltaSeconds)`. Use
+ * `core.terminal.Touch` for raw multi-touch contact points.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. `processEvent` and `tick`
- * perform zero arena allocations (`#hotcode`-safe). Release with `deconstruct(g)`.
+ * How it works: updates `currentScale` multiplicatively (`*(1 + magnificationDelta)`),
+ * accumulates `currentRotationRad`, and tracks `scrollVelX`/`scrollVelY` across
+ * `PHASE_BEGAN`..`PHASE_MOMENTUM`. `tick` multiplies velocities by `pow(0.1, dt)` and
+ * snaps magnitudes `< 0.001` to `0.0`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe). `processEvent` and `tick` perform zero arena allocations
+ * (`#hotcode`-safe). Release with `deconstruct(g)`.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent updates require external synchronization.
+ * - `currentScale` is clamped to `[0.05, 50.0]`; `tick(deltaSeconds <= 0)` is a no-op.
+ * - `SWIPE_*` constants are provided for caller convenience but are not stored or
+ *   dispatched internally by `processEvent`.
  *
  * Example:
  * ```vex
