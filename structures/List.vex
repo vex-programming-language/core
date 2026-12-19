@@ -21,13 +21,28 @@
 /**
  * Generic abstract base contract (`List<T>`) for ordered, indexed collections.
  *
- * `List<T>` is a stateless abstract contract (it declares no `struct {}` and cannot
- * be instantiated directly). Concrete list implementations such as `ArrayList`
- * inherit from `List` (`class ArrayList : List`) and implement every contract method.
+ * Use `List<T>` as the polymorphic contract type when callers only need indexed append,
+ * read, write, pop, and clear operations without depending on a specific backing layout.
+ * Concrete implementations such as `ArrayList` inherit from `List` (`class ArrayList : List`).
  *
- * Polymorphic instantiation & type inference:
- * - `List<u32> list = ArrayList();` infers `ArrayList<u32>` automatically from the LHS.
- * - `T` must be a concrete primitive or class type (`any` is an opaque pointer and is rejected).
+ * How it works:
+ * - Declares a stateless `abstract class` with no `struct {}`; the compiler dispatches calls
+ *   on `List<T>` references to the concrete subclass implementation.
+ * - Polymorphic construction infers the type argument from the LHS (`List<u32> list = ArrayList();`
+ *   instantiates `ArrayList<u32>`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `List<T>` itself owns no storage and cannot be instantiated directly.
+ * - Concrete subclasses own their backing arena buffers and must implement idempotent `close(self)`
+ *   cleanup, invoked automatically by `deconstruct(list)`.
+ * - `count` and `isEmpty` are required to be O(1) and `#hotcode`-safe; mutation methods (`add`)
+ *   may allocate when backing capacity grows.
+ *
+ * Scope and Limitations:
+ * - Cannot be instantiated directly; construct a concrete subclass such as `ArrayList`.
+ * - `T` must be a concrete primitive or class type (`any` is rejected).
+ * - Out-of-bounds `get`/`set` or `pop` on an empty list violates the contract; exact trap
+ *   behavior is defined by each concrete subclass.
  *
  * Example:
  * ```vex
@@ -38,7 +53,7 @@
  * ```
  *
  * @see core.structures.ArrayList
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 abstract class List<T> {
     /**
