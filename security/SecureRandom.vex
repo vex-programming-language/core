@@ -21,14 +21,31 @@
 /**
  * Cryptographically secure OS-backed random generator (CSPRNG).
  *
- * Use `SecureRandom` for keys, nonces, salts, session tokens, and unbiased security-sensitive
- * draws. Backed directly by `arc4random_buf` on macOS, `getrandom` on Linux, and
- * `BCryptGenRandom` on Windows via `vex_os_shim.h`. Use `core.structures.Random` instead
- * when you want a fast, seedable, reproducible stream for simulations or procedural content.
+ * Use `SecureRandom` for keys, nonces, salts, session tokens, and unbiased
+ * security-sensitive draws. Use `core.structures.Random` instead when you need
+ * a fast, seedable, reproducible stream for simulations or procedural content.
  *
- * Memory & `#hotcode`: stateless utility class; every method operates in place with zero
- * arena allocations (`#hotcode`-safe). Fails closed (returns `false` or `0`) if the host
- * entropy source is unavailable.
+ * How it works: delegates directly through class-private `#extern "vex_os_shim.h"`
+ * bindings to `arc4random_buf` on macOS, `getrandom` on Linux, and
+ * `BCryptGenRandom` on Windows. `nextRange(bound)` uses rejection sampling
+ * (`threshold = (0 - bound) % bound`) to eliminate modulo bias across `2^64`.
+ * `nextDouble` and `nextFloat` shift away low bits to produce exact 53-bit and
+ * 24-bit IEEE-754 significands in `[0.0, 1.0)`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class -- every method
+ * operates in place or on registers with zero arena allocations (`#hotcode`-safe).
+ * Never instantiated or deconstructed.
+ *
+ * Scope and Limitations:
+ * - `#extern "vex_os_shim.h"` declarations are strictly class-private to
+ *   `SecureRandom`.
+ * - Fails closed on OS entropy errors (`fillBytes` returns `false`, `nextU64`
+ *   returns `0`), except `nextRange(bound)` with `bound > 1` will loop until
+ *   the CSPRNG yields a value `>= threshold`.
+ * - `encodeHex` returns `false` without partial writes if `outHex.len < src.len * 2`;
+ *   only the first `src.len * 2` bytes of `outHex` are written.
+ * - Cannot be seeded for deterministic replay (use `core.structures.Random`
+ *   for reproducible streams).
  *
  * Example:
  * ```vex
@@ -40,9 +57,10 @@
  * ```
  *
  * @see core.structures.Random
+ * @see core.primitive.Transient
  */
 class SecureRandom {
-    extern "vex_os_shim.h" {
+    #extern "vex_os_shim.h" {
         u64 vex_os_random_u64();
         bool vex_os_random_bytes(u8[] buf);
     }
