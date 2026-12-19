@@ -21,30 +21,58 @@
 /**
  * Lock-free, wait-free triple-buffered SPSC mailbox primitive wrapper.
  *
- * `mail<T>` allocates three cache-line-separated slots for `T` so a single producer
- * thread can publish complete snapshots via `=` while a single consumer thread reads
- * the latest published snapshot wait-free without mutexes or torn reads. Updates
- * resolve strictly at the `=` boundary (not per-index). Release the mailbox buffer
- * with `deconstruct(m)`.
+ * Use `mail<T>` when a single producer thread continuously publishes complete
+ * snapshots (such as frame state, camera transforms, or audio parameters) and a
+ * single consumer thread reads the latest snapshot without mutexes, blocking,
+ * or torn reads. Use `core.primitive.Atomic` (`atomic<T>`) for single scalar
+ * counters, `core.primitive.Future` (`future<T>`) for one-shot results, and
+ * `core.primitive.Sync` (`sync<T>`) for multi-writer shared state.
  *
- * Memory & `#hotcode`: initialization allocates one 3-slot mailbox buffer (`box != 0`);
- * reads (`T v = m;`), writes (`m = next;`), and metadata queries (`isOpen`, `hasUpdate`,
- * `version`, `slotSize`) are O(1), lock-free, and zero-allocation (`#hotcode`-safe).
+ * How it works: allocates three cache-line-separated slots of `elemSize` bytes
+ * behind `self.box` (`vex_mail_alloc`). Writes (`m = next;`) copy `next` into
+ * the private back slot and atomically swap it into the published slot via
+ * `vex_mail_publish`. Reads (`T v = m;`) atomically claim the latest published
+ * slot via `vex_mail_read` and copy out `sizeof(T)` bytes wait-free. Compound
+ * updates (`m += delta;`) read the current snapshot, apply the operation locally,
+ * and publish the new snapshot.
+ *
+ * Memory, Ownership & `#hotcode`: first write/initialization allocates one
+ * 3-slot native mailbox buffer (`box != 0`, not `#hotcode`-safe). Subsequent
+ * reads (`T v = m;`), writes (`m = next;`), and metadata queries (`isOpen`,
+ * `hasUpdate`, `version`, `slotSize`) are O(1) (plus `memcpy` of `sizeof(T)`),
+ * lock-free, and zero-allocation (`#hotcode`-safe). Caller must release the
+ * mailbox with `deconstruct(m)`.
+ *
+ * Scope and Limitations:
+ * - Strictly SPSC (Single-Producer, Single-Consumer): multiple concurrent
+ *   writers or multiple concurrent readers on the same `mail<T>` are unsupported
+ *   and will race on slot ownership.
+ * - Latest-value semantics (not a FIFO queue): if the producer publishes faster
+ *   than the consumer reads, intermediate snapshots are overwritten without
+ *   blocking.
+ * - Updates resolve strictly at the `=` boundary (whole-value snapshot copies),
+ *   never per-field or per-index.
+ * - Copying `T` is a flat byte copy (`sizeof(T)`); do not store non-owning
+ *   dangling views or transfer uncoordinated mutable heap handles without
+ *   clear lifetime rules.
  *
  * Example:
  * ```vex
  * mail<u32> frame = (u32) 0;
  * frame = (u32) 42;
- * u32 latest = frame;
+ * if (Mail.hasUpdate(frame)) {
+ *     u32 latest = frame;
+ * }
  * deconstruct(frame);
  * ```
  *
  * @field value    compile-time typed payload mirror for `T`
- * @field box      opaque native triple-buffer mailbox handle (0 when unallocated/released)
+ * @field box      opaque native triple-buffer mailbox handle (`0` when unallocated/released)
  * @field elemSize size in bytes of one `T` slot payload
  * @see core.primitive.Virtual
  * @see core.primitive.Sync
  * @see core.primitive.Atomic
+ * @see core.primitive.Future
  */
 class Mail<T> {
 
@@ -60,12 +88,12 @@ class Mail<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this mailbox holds a live triple-buffer allocation.
+     * Reports whether this mailbox currently holds a live triple-buffer allocation (`self.box != 0`).
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self mail instance
-     * @return true when the mailbox buffer is allocated
+     * @return true when the native mailbox buffer is allocated, or false if unallocated/released
      */
     #hotcode
     bool isOpen(self) {
@@ -75,7 +103,8 @@ class Mail<T> {
     /**
      * Reports whether a newer snapshot has been published since the last consumer read.
      *
-     * O(1) atomic acquire load, zero allocations (`#hotcode`-safe).
+     * Performs an O(1) atomic acquire load without consuming the snapshot. Zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self mail instance
      * @return true when an unread published snapshot is waiting
@@ -85,21 +114,23 @@ class Mail<T> {
     bool hasUpdate(self);
 
     /**
-     * Returns the monotonically increasing publish count for this mailbox.
+     * Returns the monotonically increasing publish counter for this mailbox.
      *
-     * O(1) atomic acquire load, zero allocations (`#hotcode`-safe).
+     * Increments by 1 on each completed publish. O(1) atomic acquire load, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self mail instance
-     * @return number of completed publishes since initialization
+     * @return total number of completed publishes since initialization
      */
     #hotcode
     #intrinsic
     u64 version(self);
 
     /**
-     * Returns the byte size of one `T` slot payload stored in this mailbox.
+     * Returns the byte size of one `T` slot payload stored in this mailbox (`self.elemSize`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Returns `0` before the mailbox buffer has been allocated. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self mail instance
      * @return element slot size in bytes
