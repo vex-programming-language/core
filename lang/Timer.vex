@@ -22,15 +22,40 @@
 #import core.lang.Nanotime
 
 /**
- * Fixed-rate background tick timer driven by `Clock` with pause, time-scale, and wake support.
+ * Fixed-rate background tick timer driven by an owned `Clock` with pause, time-scale,
+ * uncapped mode, and condvar parking/wake support.
  *
- * Use `Timer` to run periodic callbacks (`bool fn(Timer, f64 deltaSeconds, u64 tickCount, any userdata)`)
- * at a configured frequency (`0.1` to `1000.0` Hz, default `60.0` Hz) or uncapped.
- * Returning `false` from `onTick` stops the timer loop cleanly.
+ * Use `Timer` to run a periodic background callback (`bool fn(Timer, f64 deltaSeconds,
+ * u64 tickCount, any userdata)`) at a target frequency in `[0.1, 1000.0]` Hz (default
+ * `60.0` Hz) or uncapped (`setUncapped(true)`). Use `core.lang.Nanotime` for manual
+ * main-thread delta tracking and `core.concurrent.Loop` for cooperative event loops.
  *
- * Memory & `#hotcode`: `construct` and `start` allocate the internal `Clock` and OS
- * thread handle. Always call `stop(self)`, `close(self)`, and `deconstruct(t)` during
- * shutdown (teardown waits up to `TEARDOWN_NS` = 250 ms).
+ * How it works:
+ * Owns a `Clock` and an OS mutex/condvar/worker handle created via class-private
+ * `#extern "shim/time_os.h"`. `start()` launches `workerMain` on a background thread
+ * that sleeps on `vex_time_signal_timedwait_ns` between ticks, steps `self.clock`,
+ * increments `tickCount`, and invokes `onTick`. Returning `false` from `onTick` sets
+ * `active = false` and parks the worker thread on the condvar until `wake()` or
+ * `setCallback(...)` is called; `stop()` sets `stopFlag`, broadcasts, and waits up to
+ * `TEARDOWN_NS` (250 ms).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the `Timer` handle, its owned `Clock`, and the OS signal handle;
+ * `start` spawns an OS worker thread (not `#hotcode`-safe). Always call `stop(self)`,
+ * `close(self)`, and `deconstruct(t)` during shutdown. `Timer` does NOT own `userdata`.
+ * Read-only getters (`isUncapped`, `clock`, `isRunning`, `isPaused`, `rateHz`,
+ * `timeScale`, `tickCount`, `lastDeltaSeconds`) run in O(1) with zero allocations
+ * (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Returning `false` from `onTick` **parks** the worker thread (`isRunning()` remains
+ *   `true`) rather than exiting it; call `stop()` to terminate the worker thread.
+ * - `rateHz` is clamped to `[0.1, 1000.0]` Hz (minimum period 100,000 ns); non-finite
+ *   or non-positive values fall back to `60.0` Hz.
+ * - `onTick` runs on the background worker thread; synchronize any shared state accessed
+ *   via `userdata` and keep `userdata` alive until `stop()`/`close()` returns.
+ * - `stop()` waits at most `TEARDOWN_NS` (250 ms) before detaching if `onTick` is stuck.
+ * - `#extern "shim/time_os.h"` is class-private and not callable outside `Timer`.
  *
  * Example:
  * ```vex
@@ -60,7 +85,7 @@
  * @see core.concurrent.Loop
  */
 class Timer {
-    extern "shim/time_os.h" {
+    #extern "shim/time_os.h" {
         u64 vex_time_signal_create();
         fn vex_time_signal_destroy(u64 handle);
         fn vex_time_signal_lock(u64 handle);
@@ -84,12 +109,12 @@ class Timer {
         any userdata,
         f64 rateHz,
         u64 periodNanos,
-        atomic u64 tickCount,
+        atomic<u64> tickCount,
         f64 lastDeltaSeconds,
-        atomic bool running,
-        atomic bool stopFlag,
-        atomic bool wakePending,
-        atomic bool active,
+        atomic<bool> running,
+        atomic<bool> stopFlag,
+        atomic<bool> wakePending,
+        atomic<bool> active,
         bool syncReady,
         u64 osHandle
     }
@@ -153,12 +178,12 @@ class Timer {
         f64 clamped = Timer.clampRate(rateHz);
         self.rateHz = clamped;
         self.periodNanos = Timer.periodForRate(clamped);
-        self.tickCount = (atomic) ((u64) 0);
+        self.tickCount = ((u64) 0);
         self.lastDeltaSeconds = 0.0;
-        self.running = (atomic) false;
-        self.stopFlag = (atomic) false;
-        self.wakePending = (atomic) false;
-        self.active = (atomic) true;
+        self.running = false;
+        self.stopFlag = false;
+        self.wakePending = false;
+        self.active = true;
         self.osHandle = vex_time_signal_create();
         self.syncReady = (self.osHandle != 0);
     }
@@ -218,7 +243,7 @@ class Timer {
                 bool paused = Clock.isPaused(t.clock);
                 bool isActive = (bool) t.active;
                 bool woke = (bool) t.wakePending;
-                t.wakePending = (atomic) false;
+                t.wakePending = false;
                 bool hasCb = (t.onTick != null);
 
                 if (paused || !hasCb) {
@@ -270,7 +295,7 @@ class Timer {
             vex_time_signal_unlock(handle);
 
             bool keepGoing = (t.onTick != null) ? t.onTick(t, dt, idx, ud) : false;
-            t.active = (atomic) keepGoing;
+            t.active = keepGoing;
         }
     }
 
@@ -292,15 +317,15 @@ class Timer {
             vex_time_signal_unlock(self.osHandle);
             return true;
         }
-        self.running = (atomic) true;
-        self.stopFlag = (atomic) false;
-        self.active = (atomic) true;
-        self.wakePending = (atomic) true;
+        self.running = true;
+        self.stopFlag = false;
+        self.active = true;
+        self.wakePending = true;
         vex_time_signal_unlock(self.osHandle);
 
         Clock.tick(self.clock);
         if (!vex_time_worker_start(self.osHandle, Timer::workerMain, (any) self)) {
-            self.running = (atomic) false;
+            self.running = false;
             return false;
         }
         return true;
@@ -322,13 +347,13 @@ class Timer {
             return;
         }
         vex_time_signal_lock(self.osHandle);
-        self.stopFlag = (atomic) true;
-        self.wakePending = (atomic) true;
+        self.stopFlag = true;
+        self.wakePending = true;
         vex_time_signal_broadcast(self.osHandle);
         vex_time_signal_unlock(self.osHandle);
 
         vex_time_worker_stop(self.osHandle, TEARDOWN_NS);
-        self.running = (atomic) false;
+        self.running = false;
     }
 
     /**
@@ -343,8 +368,8 @@ class Timer {
             return;
         }
         vex_time_signal_lock(self.osHandle);
-        self.active = (atomic) true;
-        self.wakePending = (atomic) true;
+        self.active = true;
+        self.wakePending = true;
         vex_time_signal_wake(self.osHandle);
         vex_time_signal_unlock(self.osHandle);
     }
@@ -366,8 +391,8 @@ class Timer {
         self.onTick = onTick;
         self.userdata = userdata;
         if (onTick != null) {
-            self.active = (atomic) true;
-            self.wakePending = (atomic) true;
+            self.active = true;
+            self.wakePending = true;
         }
         vex_time_signal_wake(self.osHandle);
         vex_time_signal_unlock(self.osHandle);
@@ -468,7 +493,7 @@ class Timer {
         }
         vex_time_signal_lock(self.osHandle);
         Clock.reset(self.clock);
-        self.tickCount = (atomic) ((u64) 0);
+        self.tickCount = ((u64) 0);
         self.lastDeltaSeconds = 0.0;
         vex_time_signal_unlock(self.osHandle);
     }
