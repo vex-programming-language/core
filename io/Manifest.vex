@@ -29,9 +29,15 @@
  *
  * Modeled directly on the `vexgraph` C23 `hotcwap/manifest.h` design. `Manifest`
  * mounts a locked per-app root under the platform application-data base
- * (`"appdata"`, `"~"`, or `"/"`), backs `persistent<T>`, caches, and stored
+ * (`"appdata"`, `"~"`, or explicit path), backs `persistent<T>`, caches, and stored
  * files under `data/` and `cache/`, and manages the 4-slot atomic rollback
  * ladder (`manifest/{backward,previous,current,new}/images/<lib>/`).
+ *
+ * How it works: resolves `base` (`"appdata"` checks `VEX_MANIFEST` then the OS app-data
+ * directory; `"~"` resolves `HOME`; any other non-empty string is used literally),
+ * validates `org` and `app` via `isSafeSegment`, creates `cache/`, `data/`, and the
+ * 4-slot `manifest/<slot>/images/` directories, and uses `.tmp` write + `File.rename`
+ * for atomic `storeBytes`/`cacheBytes` and directory renames for `promote`/`revert`.
  *
  * Security & Fail-Closed Ownership: `Manifest.mount` rejects empty segments,
  * `"."`, `".."`, bare `"~"`, path separators (`/` or `\`), and pre-existing
@@ -39,8 +45,18 @@
  * never adopt or wipe user folders such as `~/Documents`). `uninstall` requires
  * the exact same `(base, org, app)` segments passed to `mount`.
  *
- * Memory & `#hotcode`: performs host OS filesystem syscalls and arena string
- * building; not `#hotcode`-safe. Release the handle with `deconstruct(m)`.
+ * Memory, Ownership & `#hotcode`: performs host OS filesystem syscalls and arena string
+ * building; not `#hotcode`-safe. `loadBytes` and `loadCacheBytes` return caller-owned
+ * arena `u8[]` slices (`u8[0]` when missing). Release the handle with `deconstruct(m)`.
+ *
+ * Scope and Limitations:
+ * - Single-process filesystem operations; no cross-process manifest file lock is taken.
+ * - `storeBytes`, `cacheBytes`, `loadBytes`, `loadCacheBytes`, `dataPath`, `cachePath`,
+ *   `registerLibrary`, and `stageFile` reject unsafe names (`""`, `"."`, `".."`, `"~"`,
+ *   or path separators).
+ * - `uninstall` recursively deletes `rootPath` only when `(base, org, app)` match and
+ *   `manifest.json` exists.
+ * - All operations perform synchronous OS syscalls and are not `#hotcode`-safe.
  *
  * Example:
  * ```vex
