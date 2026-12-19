@@ -19,18 +19,34 @@
 #package core.structures
 
 /**
- * Stateless substring, wildcard (`like`), whole-word, and case-folded text search helpers.
+ * Stateless substring, SQL-style wildcard (`like`), whole-word, and case-folded text search helpers.
  *
- * Use `Find` for quick pattern matching (`match`, `findFirst`, `like`, `exactWord`)
- * without compiling a full `core.io.Regex` state machine.
+ * Use `Find` for lightweight pattern checks (`match`, `findFirst`, `like`, `exactWord`) when
+ * compiling a full `core.io.Regex` state machine is unnecessary.
  *
- * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
- * and is `#hotcode`-safe.
+ * How it works:
+ * - Substring and whole-word searches scan `text` byte-by-byte in a nested loop with optional
+ *   ASCII case folding (`A`..`Z` -> `a`..`z`) and ASCII word-boundary checks (`!isAlnum && != '_'`).
+ * - Wildcard matching (`like` or `FIND_LIKE_WILDCARD`) runs a two-pointer backtracking scan over
+ *   SQL-style `%` (any byte sequence) and `_` (any single byte) wildcards.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}` and no heap or arena allocations.
+ * - Every method is `#hotcode`-safe and safe to call concurrently from any thread.
+ *
+ * Scope and Limitations:
+ * - `like` uses SQL-style `%` and `_` wildcards, NOT shell glob `*`/`?`, and matches the entire
+ *   string from start to end.
+ * - Case folding and word-boundary detection are ASCII-only; non-ASCII UTF-8 bytes are compared
+ *   verbatim and treated as word boundaries.
+ * - Worst-case time complexity is O(text.len * pattern.len).
+ * - Null `text` or `pattern` inputs return `false` (or `-1` for `findFirst`) without crashing;
+ *   an empty `pattern` matches at byte offset `0`.
  *
  * Example:
  * ```vex
- * i32 pos = Find.findFirst("hello vex", "vex", 0);
- * bool ok = Find.like("main.vex", "*.vex", true);
+ * i32 pos = Find.findFirst("hello vex", "vex", Find.FIND_DEFAULT);
+ * bool ok = Find.like("main.vex", "%.vex", true);
  * ```
  *
  * @see core.io.Regex
@@ -192,10 +208,11 @@ class Find {
     }
 
     /**
-     * Returns true if text matches pattern under the specified find flags.
+     * Returns true if `text` matches `pattern` under the specified `FIND_*` bitmask flags.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(text.len * pattern.len) worst-case time, zero allocations (`#hotcode`-safe).
+     * `FIND_LIKE_WILDCARD` takes precedence over `FIND_EXACT_WORD`. Returns `false` when
+     * `text` or `pattern` is null.
      *
      * @param text    input string
      * @param pattern pattern string
@@ -220,10 +237,11 @@ class Find {
     }
 
     /**
-     * Finds the 0-indexed byte offset of pattern within text, or -1 if not found.
+     * Finds the 0-indexed byte offset of `pattern` within `text`, or `-1` if not found.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `-1` on invalid index,
-     * miss, or error instead of crashing.
+     * O(text.len * pattern.len) worst-case time, zero allocations (`#hotcode`-safe). Ignores
+     * `FIND_LIKE_WILDCARD`. Returns `-1` when `text` or `pattern` is null or absent, and `0`
+     * when `pattern` is empty.
      *
      * @param text    input string
      * @param pattern substring to locate
@@ -240,15 +258,15 @@ class Find {
     }
 
     /**
-     * Convenience SQL LIKE matcher supporting '%' and '_' wildcards.
+     * Convenience SQL LIKE matcher supporting `%` (any sequence) and `_` (single byte) wildcards.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(text.len * pattern.len) worst-case time, zero allocations (`#hotcode`-safe). Returns
+     * `false` when `text` or `pattern` is null.
      *
      * @param text          input string
      * @param pattern       wildcard pattern
      * @param caseSensitive whether comparison is case-sensitive
-     * @return true if text matches pattern
+     * @return true if the full text matches pattern
      */
     bool like(string text, string pattern, bool caseSensitive) {
         if (text == null || pattern == null) {
@@ -258,10 +276,10 @@ class Find {
     }
 
     /**
-     * Convenience exact whole-word matcher.
+     * Convenience exact whole-word matcher using ASCII word boundaries (`!isAlnum && != '_'`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(text.len * word.len) worst-case time, zero allocations (`#hotcode`-safe). Returns
+     * `false` when `text` or `word` is null.
      *
      * @param text          input string
      * @param word          word to locate
