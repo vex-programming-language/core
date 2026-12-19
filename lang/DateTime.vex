@@ -21,18 +21,39 @@
 /**
  * UTC calendar date/time value decomposed from Unix epoch milliseconds.
  *
- * Use `DateTime` to read or update UTC year, month (1..12), day (1..31), hour (0..23),
- * minute (0..59), second (0..59), millisecond (0..999), and ISO weekday (1..7) from
- * either the host wall clock (`DateTime()`) or an explicit Unix epoch millisecond
- * timestamp (`DateTime(epochMillis)`).
+ * Use `DateTime` to read or convert UTC calendar components -- `year`, `month` (1..12),
+ * `day` (1..31), `hour` (0..23), `minute` (0..59), `second` (0..59), `millisecond`
+ * (0..999), and ISO-8601 `dayOfWeek` (1 = Monday .. 7 = Sunday) -- from either an
+ * explicit Unix epoch millisecond timestamp (`DateTime(epochMillis)`) or the host wall
+ * clock (`DateTime.set(dt)`). Use `core.lang.Clock` or `core.lang.Nanotime` for monotonic
+ * elapsed timing and `core.lang.Calendar` for static calendar math without an instance.
  *
- * Memory & `#hotcode`: `construct` allocates the handle; all field getters and
- * `setEpochMillis` perform zero allocations (`#hotcode`-safe). Call `close(self)` and
- * `deconstruct(dt)` when done.
+ * How it works:
+ * Stores `i64 epochMillis` alongside the eight decomposed `i32` UTC fields. `setEpochMillis`
+ * converts negative and non-negative timestamps using Euclidean floor division and
+ * Hinnant's proleptic Gregorian civil-from-days algorithm. `set(self)` reads the host
+ * realtime clock via the class-private `#extern "shim/time_os.h"` `vex_time_wall_millis()`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
+ * call `close(self)` and `deconstruct(dt)` when finished. `setEpochMillis` and all field
+ * getters run in O(1) time with zero allocations (`#hotcode`-safe). `set(self)` performs
+ * zero Vex arena allocations but invokes the host OS wall-clock syscall.
+ *
+ * Scope and Limitations:
+ * - `DateTime()` constructs a ZERO-INITIALIZED instance (`epochMillis = 0`, `year = 0`,
+ *   `month = 0`, `day = 0`, etc.); it does NOT read the host wall clock automatically.
+ *   Call `dt.set()` after `DateTime()` to capture the current UTC time.
+ * - Strictly UTC on the proleptic Gregorian calendar; no local time zones, DST rules,
+ *   leap seconds, or string parsing/formatting.
+ * - Host wall clock (`set`) is non-monotonic and may jump on NTP or system clock changes.
+ * - Not thread-safe; synchronize external mutations across threads.
+ * - `#extern "shim/time_os.h"` is class-private and not callable outside `DateTime`.
  *
  * Example:
  * ```vex
  * DateTime now = DateTime();
+ * now.set();
  * i32 yr = now.year();
  * now.close();
  * deconstruct(now);
@@ -49,9 +70,10 @@
  * @field dayOfWeek   ISO-8601 weekday (1 = Monday .. 7 = Sunday)
  * @see core.lang.Calendar
  * @see core.lang.Clock
+ * @see core.lang.Nanotime
  */
 class DateTime {
-    extern "shim/time_os.h" {
+    #extern "shim/time_os.h" {
         u64 vex_time_wall_millis();
     }
 
