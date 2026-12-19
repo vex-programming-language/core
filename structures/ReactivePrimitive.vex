@@ -21,14 +21,34 @@
 #import core.structures.ReactiveEngine
 
 /**
- * Thread-safe reactive box for all Vex scalar primitives (`bool`, `u8..u64`, `i8..i64`, `f32`, `f64`).
+ * Reactive value box for Vex scalar primitives (`bool`, `u8`, `i16`, `u16`, `i32`, `i64`, `u64`, `f32`, `f64`, `string`).
  *
- * Use `ReactivePrimitive` to store and observe typed primitive values packed into a
- * 64-bit `ReactiveEngine` word with watcher callbacks and `drain(self)` delivery.
+ * Use `ReactivePrimitive` to store and observe typed scalar values with coalescing `drain(self)`
+ * delivery and up to 4 observers per channel via `ReactiveEngine`.
  *
- * Memory & `#hotcode`: `construct` allocates the backing `ReactiveEngine`. All typed
- * `get*`/`set*` methods and `drain` perform zero arena allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(rp)` when done.
+ * How it works:
+ * - Integer and boolean modes (`setBool`, `setByte`, `setShort`, `setChar`, `setInt`, `setLong`,
+ *   `setU64`) pack values directly into `ReactiveEngine`'s atomic `u64` word.
+ * - Floating-point and string modes (`setFloat`, `setF64`, `setString`) store the value in
+ *   sidecar fields (`floatVal`, `f64Val`, `strVal`) and write a monotonic `version` (or `0` for
+ *   `0.0` / empty string) into `self.engine` for change/null detection.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `ReactivePrimitive` handle and its backing `ReactiveEngine` in the
+ *   active arena (not `#hotcode`-safe).
+ * - All `get*`, `set*`, `drain`, `watch*`, `unwatch*`, `isDirty`, and `observerCount` methods
+ *   perform zero arena allocations (`#hotcode`-safe if observers are `#hotcode`-safe).
+ * - Call `close(self)` before `deconstruct(rp)` to clear observers.
+ *
+ * Scope and Limitations:
+ * - `#extern "string.h"` (`strcmp`) is strictly class-private.
+ * - No runtime type tag is stored; callers must read back using the getter matching the setter.
+ * - Integer/bool modes use `ReactiveEngine`'s atomic word, whereas `floatVal`, `f64Val`,
+ *   `strVal`, and `version` are non-atomic and require external synchronization if mutated
+ *   concurrently across threads.
+ * - In float, double, and string modes, `watchSet`/`watchChanged`/`watchGet` callbacks receive
+ *   the `version` word (or `0`), not the float bits or string pointer.
+ * - Inherits `ReactiveEngine`'s 4-observer-per-channel cap and coalescing drain behavior.
  *
  * Example:
  * ```vex
@@ -48,7 +68,7 @@
  * @see core.structures.ReactiveObject
  */
 class ReactivePrimitive {
-    extern "string.h" {
+    #extern "string.h" {
         i32 strcmp(string a, string b);
     }
 
@@ -344,10 +364,10 @@ class ReactivePrimitive {
     }
 
     /**
-     * Stores a string value.
+     * Stores a string value, bumping `version` when `strcmp(s, self.strVal) != 0`.
      *
-     * Binds directly to host native `strcmp`. O(1) time, zero allocations
-     * (`#hotcode`-safe).
+     * O(min(s.len, strVal.len)) time via class-private `strcmp`, zero allocations
+     * (`#hotcode`-safe). Storing an empty string writes `0` to the underlying engine.
      *
      * @param self ReactivePrimitive instance
      * @param s    string value
