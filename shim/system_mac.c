@@ -26,24 +26,25 @@ extern char **environ;
 #if defined(__APPLE__)
 enum { kVexPidScanCap = 4096 };
 
-static bool vex_sys_process_matches(pid_t pid, string wanted)
+static bool vex_sys_process_matches(pid_t pid, const char *wanted)
 {
     utf8 path[PROC_PIDPATHINFO_MAXSIZE];
     i32 len = (i32) proc_pidpath(pid, path, (u32) sizeof(path));
     if (len <= 0) {
         return false;
     }
-    string slash = strrchr(path, '/');
-    string base = slash != NULL ? slash + 1 : path;
+    const char *slash = strrchr(path, '/');
+    const char *base = slash != NULL ? slash + 1 : path;
     return strcasecmp(base, wanted) == 0;
 }
 #endif
 
 bool vex_sys_proc_is_running(string procName)
 {
-    if (procName == NULL || (*procName) == '\0') {
+    if (procName.ptr == NULL || procName.len == 0u) {
         return false;
     }
+    const char *procC = vex_str_cstr(vex_ctx_temp(), procName);
 #if defined(__APPLE__)
     i32 maxBytes = (i32) proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
     if (maxBytes <= 0) {
@@ -61,7 +62,7 @@ bool vex_sys_proc_is_running(string procName)
     }
     i32 got = gotBytes / (int) sizeof(pid_t);
     for (i32 i = 0; i < got && i < maxPids; i++) {
-        if (pids[i] > 0 && vex_sys_process_matches(pids[i], procName)) {
+        if (pids[i] > 0 && vex_sys_process_matches(pids[i], procC)) {
             return true;
         }
     }
@@ -74,19 +75,19 @@ bool vex_sys_proc_is_running(string procName)
 
 bool vex_sys_driver_loaded(string dirPath, string prefix)
 {
-    if (dirPath == NULL || prefix == NULL || (*prefix) == '\0') {
+    if (dirPath.ptr == NULL || prefix.ptr == NULL || prefix.len == 0u) {
         return false;
     }
-    DIR *dir = opendir(dirPath);
+    DIR *dir = opendir(vex_str_cstr(vex_ctx_temp(), dirPath));
     if (dir == NULL) {
         return false;
     }
-    bytes prefixLen = strlen(prefix);
+    bytes prefixLen = prefix.len;
     struct dirent *entry = NULL;
     bool found = false;
     while ((entry = readdir(dir)) != NULL) {
         struct dirent entryVal = *entry;
-        if (strncasecmp(entryVal.d_name, prefix, prefixLen) == 0) {
+        if (strncasecmp(entryVal.d_name, prefix.ptr, prefixLen) == 0) {
             found = true;
             break;
         }
@@ -97,21 +98,22 @@ bool vex_sys_driver_loaded(string dirPath, string prefix)
 
 bool vex_sys_browser_open(string url)
 {
-    if (url == NULL || (*url) == '\0') {
+    if (url.ptr == NULL || url.len == 0u) {
         return false;
     }
+    const char *urlC = vex_str_cstr(vex_ctx_temp(), url);
 #if defined(_WIN32)
-    HINSTANCE instance = ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+    HINSTANCE instance = ShellExecuteA(NULL, "open", urlC, NULL, NULL, SW_SHOWNORMAL);
     return (bytes) instance > 32u;
 #else
 #if defined(__APPLE__)
-    string program = "open";
+    const char *program = "open";
 #else
-    string program = "xdg-open";
+    const char *program = "xdg-open";
 #endif
     utf8 *arguments[] = {
-        (utf8 *) (void *) program,
-        (utf8 *) (void *) url,
+        (utf8 *) (uintptr_t) program,
+        (utf8 *) (uintptr_t) urlC,
         NULL
     };
     pid_t childPid = 0;
@@ -129,26 +131,26 @@ bool vex_sys_browser_open(string url)
 
 bool vex_sys_path_executable(string path)
 {
-    if (path == NULL || (*path) == '\0') {
+    if (path.ptr == NULL || path.len == 0u) {
         return false;
     }
-    return access(path, X_OK) == 0;
+    return access(vex_str_cstr(vex_ctx_temp(), path), X_OK) == 0;
 }
 
 bool vex_sys_path_exists(string path)
 {
-    if (path == NULL || (*path) == '\0') {
+    if (path.ptr == NULL || path.len == 0u) {
         return false;
     }
-    return access(path, F_OK) == 0;
+    return access(vex_str_cstr(vex_ctx_temp(), path), F_OK) == 0;
 }
 
 string vex_sys_getenv(string name)
 {
-    if (name == NULL || (*name) == '\0') {
-        return NULL;
+    if (name.ptr == NULL || name.len == 0u) {
+        return VEX_STR_NULL;
     }
-    return getenv(name);
+    return vex_str_from_cstr(getenv(vex_str_cstr(vex_ctx_temp(), name)));
 }
 
 bytes vex_sys_env_count(void)
@@ -168,12 +170,12 @@ string vex_sys_env_at(bytes index)
 {
 #if defined(_WIN32)
     (void) index;
-    return NULL;
+    return VEX_STR_NULL;
 #else
     bytes count = vex_sys_env_count();
     if (index >= count) {
-        return NULL;
+        return VEX_STR_NULL;
     }
-    return environ[index];
+    return vex_str_from_cstr(environ[index]);
 #endif
 }
