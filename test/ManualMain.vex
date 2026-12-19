@@ -25,7 +25,26 @@
 #import core.re.GraphicsInfo
 
 /**
- * Manual interactive and live-hardware verification harness for core.
+ * Manual interactive and live-hardware verification harness for `core`.
+ *
+ * Use `ManualMain` to sanity-check live host hardware, display, and GPU enumeration
+ * (`HardwareInfo`, `DisplayInfo`, `GraphicsInfo`) outside the headless automated suite.
+ * Use `core.test.Main` for automated CI/local regression testing.
+ *
+ * How it works:
+ * Constructs `HardwareInfo`, `DisplayInfo`, and `GraphicsInfo`, prints a status banner,
+ * and deconstructs each handle before returning `0`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Manual test entry point (not `#hotcode`-safe); allocates and deconstructs the three
+ * probe handles in the active arena.
+ *
+ * Scope and Limitations:
+ * - Intended for manual developer runs on a desktop/GPU host, not headless CI.
+ * - Imports `core.re.Browser` for optional manual checks without launching a browser
+ *   window automatically.
+ *
+ * @see core.test.Main
  */
 class ManualMain {
     /**
