@@ -24,13 +24,26 @@
  * Growable binary byte buffer with little-endian integer encoding and slice views.
  *
  * Use `ByteBuffer` to assemble wire packets, file formats, or binary frames without
- * manual length tracking. Backing storage doubles automatically on overflow. Use
- * `core.re.StringBuilder` instead for UTF-8 text assembly.
+ * manual length tracking. Use `core.re.StringBuilder` instead for UTF-8 text assembly.
  *
- * Memory & `#hotcode`: `construct` and any `write*` call that exceeds `cap` allocate
- * a larger arena slice. `readU8`, `readU32LE`, `len`, `clear`, and `asSlice` never
- * allocate and are `#hotcode`-safe. `asSlice` returns a borrowed view invalidated by
- * subsequent growth. Call `deconstruct(bb)` when done.
+ * How it works: stores bytes in a contiguous `u8[]` arena slice and tracks `count` and
+ * `cap`. When a write exceeds `cap`, `ensureCap` doubles capacity until `needed` fits
+ * and copies existing bytes forward. Multi-byte integers (`writeU16LE`, `writeU32LE`,
+ * `writeU64LE`, `readU32LE`) are encoded/decoded in little-endian (LSB-first) order.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and any `write*` call that exceeds `cap`
+ * allocate a larger arena slice. `readU8`, `readU32LE`, `len`, `clear`, and `asSlice`
+ * never allocate and are `#hotcode`-safe. `asSlice` returns a borrowed view invalidated
+ * by subsequent growth. Call `deconstruct(bb)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent reads and writes require external synchronization.
+ * - Little-endian only (`LE`); big-endian helpers are not built in.
+ * - `asSlice()` returns a borrowed slice into `self.buf`; never `deconstruct` it
+ *   independently, and re-fetch it after any `write*` that may grow `buf`.
+ * - `clear()` resets `count = 0` without zeroing `buf` bytes; scrub manually if storing
+ *   sensitive material.
+ * - `readU8` and `readU32LE` trigger a fail-fast `System.crash(...)` on out-of-bounds.
  *
  * Example:
  * ```vex
@@ -45,7 +58,7 @@
  * @field count number of valid bytes written
  * @field cap   allocated capacity in bytes
  * @see core.re.StringBuilder
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 class ByteBuffer {
     struct {
@@ -96,7 +109,7 @@ class ByteBuffer {
             newCap = newCap * 2;
         }
         u8[] next = u8[newCap];
-        for (bytes i = 0; i < self.count; i++) {
+        for (bytes i = 0; i < self.count && i < self.buf.len && i < next.len; i++) {
             next[i] = self.buf[i];
         }
         self.buf = next;
@@ -113,8 +126,11 @@ class ByteBuffer {
      */
     fn writeU8(self, u8 v) {
         ByteBuffer.ensureCap(self, 1);
-        self.buf[self.count] = v;
-        self.count = self.count + 1;
+        bytes idx = self.count;
+        if (idx < self.buf.len) {
+            self.buf[idx] = v;
+            self.count = idx + 1;
+        }
     }
 
     /**
@@ -127,9 +143,13 @@ class ByteBuffer {
      */
     fn writeU16LE(self, u16 v) {
         ByteBuffer.ensureCap(self, 2);
-        self.buf[self.count] = (u8) (v & 0xFF);
-        self.buf[self.count + 1] = (u8) ((v >> 8) & 0xFF);
-        self.count = self.count + 2;
+        bytes i0 = self.count;
+        bytes i1 = i0 + 1;
+        if (i0 < self.buf.len && i1 < self.buf.len) {
+            self.buf[i0] = (u8) (v & 0xFF);
+            self.buf[i1] = (u8) ((v >> 8) & 0xFF);
+            self.count = i0 + 2;
+        }
     }
 
     /**
@@ -142,11 +162,17 @@ class ByteBuffer {
      */
     fn writeU32LE(self, u32 v) {
         ByteBuffer.ensureCap(self, 4);
-        self.buf[self.count] = (u8) (v & 0xFF);
-        self.buf[self.count + 1] = (u8) ((v >> 8) & 0xFF);
-        self.buf[self.count + 2] = (u8) ((v >> 16) & 0xFF);
-        self.buf[self.count + 3] = (u8) ((v >> 24) & 0xFF);
-        self.count = self.count + 4;
+        bytes i0 = self.count;
+        bytes i1 = i0 + 1;
+        bytes i2 = i0 + 2;
+        bytes i3 = i0 + 3;
+        if (i0 < self.buf.len && i1 < self.buf.len && i2 < self.buf.len && i3 < self.buf.len) {
+            self.buf[i0] = (u8) (v & 0xFF);
+            self.buf[i1] = (u8) ((v >> 8) & 0xFF);
+            self.buf[i2] = (u8) ((v >> 16) & 0xFF);
+            self.buf[i3] = (u8) ((v >> 24) & 0xFF);
+            self.count = i0 + 4;
+        }
     }
 
     /**
@@ -160,7 +186,10 @@ class ByteBuffer {
     fn writeU64LE(self, u64 v) {
         ByteBuffer.ensureCap(self, 8);
         for (bytes i = 0; i < 8; i++) {
-            self.buf[self.count + i] = (u8) ((v >> ((u64) i * 8)) & 0xFF);
+            bytes dst = self.count + i;
+            if (dst < self.buf.len) {
+                self.buf[dst] = (u8) ((v >> ((u64) i * 8)) & 0xFF);
+            }
         }
         self.count = self.count + 8;
     }
@@ -180,8 +209,11 @@ class ByteBuffer {
             return;
         }
         ByteBuffer.ensureCap(self, n);
-        for (bytes i = 0; i < n; i++) {
-            self.buf[self.count + i] = src[i];
+        for (bytes i = 0; i < n && i < src.len; i++) {
+            bytes dst = self.count + i;
+            if (dst < self.buf.len) {
+                self.buf[dst] = src[i];
+            }
         }
         self.count = self.count + n;
     }
@@ -197,7 +229,7 @@ class ByteBuffer {
      * @return byte value at `offset`
      */
     u8 readU8(self, bytes offset) {
-        if (offset >= self.count) {
+        if (offset >= self.count || offset >= self.buf.len) {
             System.crash("ByteBuffer.readU8: offset out of bounds");
         }
         return self.buf[offset];
@@ -217,10 +249,16 @@ class ByteBuffer {
         if (offset + 4 > self.count) {
             System.crash("ByteBuffer.readU32LE: offset out of bounds");
         }
+        bytes i1 = offset + 1;
+        bytes i2 = offset + 2;
+        bytes i3 = offset + 3;
+        if (offset >= self.buf.len || i1 >= self.buf.len || i2 >= self.buf.len || i3 >= self.buf.len) {
+            System.crash("ByteBuffer.readU32LE: offset out of bounds");
+        }
         u32 b0 = (u32) self.buf[offset];
-        u32 b1 = (u32) self.buf[offset + 1];
-        u32 b2 = (u32) self.buf[offset + 2];
-        u32 b3 = (u32) self.buf[offset + 3];
+        u32 b1 = (u32) self.buf[i1];
+        u32 b2 = (u32) self.buf[i2];
+        u32 b3 = (u32) self.buf[i3];
         return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
     }
 
@@ -258,6 +296,10 @@ class ByteBuffer {
      * @return borrowed slice view of written bytes
      */
     u8[] asSlice(self) {
-        return self.buf[0, self.count];
+        bytes n = self.count;
+        if (n > self.buf.len) {
+            System.crash("ByteBuffer.asSlice: count exceeds buffer");
+        }
+        return self.buf[0, n];
     }
 }
