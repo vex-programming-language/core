@@ -21,14 +21,35 @@
 #import core.security.DarkVault
 
 /**
- * Capability-gated security context pairing a capability bitmask with an owned `DarkVault`.
+ * Capability-gated security context pairing a `u64` capability bitmask with an
+ * owned `DarkVault`.
  *
- * Use `SecureThread` to restrict privileged operations behind explicit `u64` capability
- * flags (`hasCapability(self, mask)`) and scope secret storage to `vault(self)`.
+ * Use `SecureThread` to bundle an isolated `DarkVault` alongside explicit
+ * capability flags (`CAP_NONE`, `CAP_SECRET_READ`, `CAP_SECRET_WRITE`,
+ * `CAP_CRYPTO`) and gate sensitive paths with `hasCapability(self, mask)`.
  *
- * Memory & `#hotcode`: `construct` allocates the handle and internal `DarkVault`.
- * `hasCapability` and `vault` run in O(1) time with zero allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(st)` when done.
+ * How it works: `construct(capabilities)` creates a fresh `DarkVault()`, stores
+ * `self.capabilities = capabilities`, and sets `self.active = true`. Calling
+ * `hasCapability(self, mask)` verifies `self.active && (self.capabilities & mask) == mask`.
+ * `close(self)` closes the owned `DarkVault`, clears `self.capabilities = 0`,
+ * and sets `self.active = false`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates both the `SecureThread`
+ * handle and its owned `DarkVault` in the active arena (not `#hotcode`-safe).
+ * `hasCapability`, `vault`, and `close` perform zero allocations. Call
+ * `close(self)` and `deconstruct(st)` when finished; note that `close(self)`
+ * closes the inner `DarkVault` (`DarkVault.close`) without calling
+ * `deconstruct(self.vault)`.
+ *
+ * Scope and Limitations:
+ * - Capability enforcement is advisory/opt-in: callers must explicitly check
+ *   `hasCapability(self, mask)` before acting; `vault(self)` does not check
+ *   `self.active` or any capability bit before returning `self.vault`.
+ * - Does NOT spawn an OS thread or apply OS sandboxing/seccomp profiles; it is
+ *   a capability-tagged context object only.
+ * - `close(self)` clears `capabilities` and seals `self.vault`, but does NOT
+ *   call `deconstruct(self.vault)` or scrub slices allocated from that vault.
+ * - Not thread-safe for concurrent `close` vs. `hasCapability` checks.
  *
  * Example:
  * ```vex
@@ -38,10 +59,11 @@
  * deconstruct(st);
  * ```
  *
- * @field vault        isolated secret arena
+ * @field vault        owned `DarkVault` instance
  * @field capabilities bitmask of granted capability flags
  * @field active       true while the secure context is open
  * @see core.security.DarkVault
+ * @see core.primitive.Secure
  */
 class SecureThread {
     #final u64 CAP_NONE = 0;
