@@ -19,14 +19,34 @@
 #package core.primitive
 
 /**
- * Stack-value atomic primitive wrapper for lock-free scalar state.
+ * Lock-free stack-value primitive wrapper for single-value cross-thread scalar state.
  *
- * Use `atomic<T>` for single-value cross-thread counters, flags, and sequence
- * numbers read and written directly like plain primitives. Use `core.primitive.sync<T>`
- * when coordinating locked writes or non-scalar values.
+ * Use `atomic<T>` for counters, flags, sequence numbers, and lock-free state
+ * accessed concurrently across threads with plain read/write syntax (`x = 1;`,
+ * `x += 1;`, `u32 v = x;`). Use `core.primitive.Sync` (`sync<T>`) when
+ * synchronizing multi-field composites, `array<T>`, or object handles, and use
+ * `core.primitive.Mail` (`mail<T>`) for wait-free SPSC snapshot passing.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * on initialization, load, or store (`#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: `vexc` lowers `atomic<T>` directly to C11 atomic operations on
+ * `self.value` -- reads emit `atomic_load_explicit(..., memory_order_acquire)`,
+ * plain writes emit `atomic_store_explicit(..., memory_order_release)`, and
+ * compound updates (`+=`, `-=`, `&=`, etc.) emit a compare-and-swap loop using
+ * `atomic_compare_exchange_weak_explicit` (`memory_order_acq_rel` on success,
+ * `memory_order_relaxed` on retry).
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation on initialization, load, store, or compound update (`#hotcode`-safe).
+ * Never requires `deconstruct(...)`.
+ *
+ * Scope and Limitations:
+ * - Restricted to lock-free scalar primitive types (`bool`, integers, floats,
+ *   `bytes`, `utf8`, `enum`); slices (`T[]`), `string`, `any`, and class handles
+ *   are rejected at compile time.
+ * - Uses acquire/release memory ordering rather than full `memory_order_seq_cst`;
+ *   if strict total ordering across multiple independent atomics is required,
+ *   coordinate through a higher-level primitive (`sync<T>` or `mail<T>`).
+ * - Assigning `null` zeroes the underlying scalar via an atomic release store.
+ * - Cannot be passed by mutable reference as a raw C pointer from user Vex code.
  *
  * Example:
  * ```vex
@@ -35,9 +55,10 @@
  * u32 v = counter;
  * ```
  *
- * @field value underlying atomic scalar storage
- * @see core.primitive.sync
- * @see core.primitive.reactive
+ * @field value underlying C11 atomic scalar storage
+ * @see core.primitive.Sync
+ * @see core.primitive.Reactive
+ * @see core.primitive.Mail
  */
 class Atomic<T> {
 
