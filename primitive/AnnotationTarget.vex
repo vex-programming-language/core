@@ -19,10 +19,25 @@
 #package core.primitive
 
 /**
- * Bitmask target constants for `Annotation` placement rules.
+ * Bitmask target constants defining where an `Annotation` may legally be placed.
  *
- * Combine multiple targets with bitwise OR (`|`) when declaring an annotation
- * descriptor via `= Annotation(targets, retention, repeatable, inherited);`.
+ * Use these `#final u32` bit flags (combined with bitwise OR `|`) as the first
+ * argument to `Annotation(targets, retention, repeatable, inherited)` when
+ * registering a custom annotation policy.
+ *
+ * How it works: each placement category owns a single power-of-two bit (`CLASS`
+ * = `1`, `STRUCT` = `2`, `FIELD` = `4`, `FN_FIELD` = `8`, `METHOD` = `16`,
+ * `CTOR` = `32`, `PARAM` = `64`, `VAR` = `128`, `TYPE` = `256`, `STMT` = `512`,
+ * `FILE` = `1024`), with `NONE = 0` and `ANY = 2047` (all 11 target bits set).
+ * `vexc` checks `(policy.targets & actualSiteBit) != 0` at every annotation use.
+ *
+ * Memory, Ownership & `#hotcode`: stateless constant namespace -- zero runtime
+ * storage and zero allocations (`#hotcode`-safe). Never instantiated or deconstructed.
+ *
+ * Scope and Limitations:
+ * - Only bits `0..10` (`NONE..ANY`) correspond to recognized AST attachment sites;
+ *   setting higher bits has no effect in `vexc`.
+ * - Passing `NONE` (`0`) rejects every placement site at compile time.
  *
  * Example:
  * ```vex
