@@ -28,9 +28,25 @@
  * dynamically via `add`. Use a plain slice `T[n]` + `core.lang.Array` instead when
  * the capacity is fixed or when running inside `#hotcode` paths.
  *
- * Ownership & lifecycle: `ArrayList` owns its internal `T[]` backing slice. Call
- * `ArrayList.close(list)` (or `deconstruct(list)`, which invokes `close` first)
- * when done; `close` is idempotent.
+ * How it works: stores elements in a single contiguous `T[]` slice (`data`) with
+ * active length `count` and allocated capacity `cap`. Default construction starts at
+ * capacity `8`; explicit `construct(cap)` clamps values `< 4` to `4`. When `count == cap`,
+ * `add` allocates a `2x` slice, copies existing elements, and calls `deconstruct` on
+ * the old slice.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `add` (on growth) allocate in the
+ * active arena (not `#hotcode`-safe). `count`, `isEmpty`, `len`, `get`, `set`, `pop`,
+ * and `clear` perform zero allocations (`#hotcode`-safe). `clear` resets `count = 0`
+ * without shrinking capacity or deconstructing stored elements. Call `close(list)`
+ * then `deconstruct(list)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent mutation requires external synchronization.
+ * - `get` and `set` trap via `System.crash(...)` when `idx >= count(self)`
+ *   (paired with `idx >= d.len` to satisfy `vexc`'s intra-procedural `[PROOF]`
+ *   bounds verifier).
+ * - `pop` on an empty list traps via `System.crash("ArrayList.pop: empty list")`.
+ * - `clear` and `close` do not recursively `deconstruct` element handles stored in `T`.
  *
  * Example:
  * ```vex
@@ -46,7 +62,7 @@
  * @field count active element count (`<= cap`)
  * @field cap   allocated capacity in elements
  * @see core.structures.List
- * @see core.lang.Array
+ * @see core.primitive.Array
  */
 class ArrayList : List {
     struct<T> {
@@ -156,8 +172,9 @@ class ArrayList : List {
     /**
      * Returns the element at 0-based index `idx`.
      *
-     * Precondition: `idx < count(self)` (out-of-bounds indexing traps with a
-     * fail-fast bounds fault). O(1) time, zero allocations (`#hotcode`-safe).
+     * Precondition: `idx < count(self)`; otherwise traps via
+     * `System.crash("ArrayList.get: index out of bounds")`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self list handle
      * @param idx  0-based element index
@@ -166,7 +183,7 @@ class ArrayList : List {
     #override
     T get(self, bytes idx) {
         T[] d = self.data;
-        if (idx >= d.len) {
+        if (idx >= self.count || idx >= d.len) {
             System.crash("ArrayList.get: index out of bounds");
         }
         return d[idx];
@@ -175,8 +192,9 @@ class ArrayList : List {
     /**
      * Replaces the element at 0-based index `idx` with `value`.
      *
-     * Precondition: `idx < count(self)` (out-of-bounds indexing traps with a
-     * fail-fast bounds fault). O(1) time, zero allocations (`#hotcode`-safe).
+     * Precondition: `idx < count(self)`; otherwise traps via
+     * `System.crash("ArrayList.set: index out of bounds")`. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self  list handle
      * @param idx   0-based element index
@@ -185,7 +203,7 @@ class ArrayList : List {
     #override
     fn set(self, bytes idx, T value) {
         T[] d = self.data;
-        if (idx >= d.len) {
+        if (idx >= self.count || idx >= d.len) {
             System.crash("ArrayList.set: index out of bounds");
         }
         d[idx] = value;
