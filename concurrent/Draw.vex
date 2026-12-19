@@ -22,26 +22,48 @@
 #import core.concurrent.VexThread
 
 /**
- * Role-based graphics/render worker pool coordinating dedicated draw `VexThread` roles.
+ * Role-based render/draw worker pool coordinating up to 8 dedicated `VexThread` slots.
  *
- * Use `Draw` to spawn and submit frame tasks to role-tagged rendering workers and shut
- * them down cleanly via `stopAll(self)` and `close(self)`.
+ * Use `Draw` to assign named render roles (`ROLE_CORE`, `ROLE_SCENE`, `ROLE_UI`,
+ * `ROLE_USER`) to background `VexThread` workers, route `Compute` jobs to a role
+ * via `submitTo(self, role, task)`, and shut down all workers cleanly via
+ * `stopAll(self)` and `close(self)`.
  *
- * Memory & `#hotcode`: allocates worker threads and task queues; not `#hotcode`-safe
- * during startup/teardown. Call `stopAll`, `close`, and `deconstruct(draw)` on exit.
+ * How it works: stores parallel `i32[] roles` and `VexThread[] workers` arrays
+ * of length `ROLE_SLOTS` (`8`). `invokeRole(self, role)` allocates a stopped
+ * `VexThread` (queue capacity `1024`; `ROLE_CORE` marks `core = true`) in the
+ * first free slot. Note that `invokeRole` creates the worker in a stopped state --
+ * callers must call `VexThread.run(w)` before submitting work.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the two 8-element slices;
+ * `invokeRole` allocates a `VexThread` handle (not `#hotcode`-safe). `submitTo`
+ * and `stopAll` perform zero allocations. Call `stopAll(self)`, `close(self)`,
+ * and `deconstruct(d)` on exit.
+ *
+ * Scope and Limitations:
+ * - Fixed maximum of `ROLE_SLOTS` (`8`) worker slots; `invokeRole` returns
+ *   `null` once all 8 slots are occupied or after `close(self)`.
+ * - `invokeRole` returns a stopped `VexThread` (unlike `Compute.invoke()`);
+ *   the caller must start it with `VexThread.run(w)`.
+ * - `drawJob` only executes `Compute.runJob(task)` -- arbitrary non-`Compute`
+ *   task handles are ignored.
+ * - Not thread-safe for concurrent `invokeRole` / `close` calls.
  *
  * Example:
  * ```vex
  * Draw d = Draw();
+ * VexThread scene = d.invokeRole(Draw.ROLE_SCENE);
+ * VexThread.run(scene);
  * d.stopAll();
  * d.close();
  * deconstruct(d);
  * ```
  *
- * @field roles   role tag array parallel to workers
- * @field workers worker handle array for each role slot
- * @field closed  idempotency guard for close()
+ * @field roles   role tag array parallel to `workers`
+ * @field workers `VexThread` handle array for each role slot
+ * @field closed  idempotency guard for `close()`
  * @see core.concurrent.VexThread
+ * @see core.concurrent.Compute
  * @see core.graphics.GraphicsBackend
  */
 class Draw {
@@ -93,7 +115,7 @@ class Draw {
      * @return matching VexThread worker, or null
      */
     private VexThread roleWorker(self, i32 role) {
-        for (bytes i = 0; i < self.workers.len; i++) {
+        for (bytes i = 0; i < self.workers.len && i < self.roles.len; i++) {
             if (self.workers[i] != null && self.roles[i] == role) {
                 return self.workers[i];
             }
@@ -112,7 +134,7 @@ class Draw {
         if (self.closed) {
             return null;
         }
-        for (bytes i = 0; i < self.workers.len; i++) {
+        for (bytes i = 0; i < self.workers.len && i < self.roles.len; i++) {
             if (self.workers[i] == null) {
                 bool core = (role == ROLE_CORE);
                 u64 typeId = (u64) 2;
@@ -175,7 +197,7 @@ class Draw {
             return;
         }
         self.closed = true;
-        for (bytes i = 0; i < self.workers.len; i++) {
+        for (bytes i = 0; i < self.workers.len && i < self.roles.len; i++) {
             VexThread w = self.workers[i];
             if (w != null) {
                 self.workers[i] = null;
