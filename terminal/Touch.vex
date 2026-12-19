@@ -25,11 +25,25 @@
  * Multi-touch contact tracker and per-window `TouchHandler` listener hub.
  *
  * Use `Touch` to track active touch points (position, pressure, ID) and route touch
- * down/up/move/cancel events to registered `TouchHandler` listeners.
+ * down/up/move/cancel events to registered `TouchHandler` listeners. Use
+ * `core.terminal.Gesture` for higher-level pinch/rotate/scroll gesture state.
  *
- * Memory & `#hotcode`: `construct` and listener registration allocate backing slices;
- * contact queries and dispatch perform zero allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(t)` when done.
+ * How it works: maintains 10-slot (`TOUCH_MAX`) per-finger state arrays (`xs`, `ys`,
+ * `pressures`, `taps`, `pressTimes`, `lastHoldDurations`), a 1024-entry packed 64-bit
+ * event ring, and global plus window-scoped `TouchHandler` listener arrays.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `addListener`, and `attachWindow` allocate
+ * backing slices in the active arena (not `#hotcode`-safe). Contact queries,
+ * `pushTouchEvent`, and `dispatchEvents` perform zero allocations (`#hotcode`-safe).
+ * Always call `close(self)` before `deconstruct(t)`.
+ *
+ * Scope and Limitations:
+ * - Fixed `TOUCH_MAX = 10` (`0..9`) and `QUEUE_CAPACITY = 1024`; touch IDs outside `0..9`
+ *   are ignored and events beyond queue capacity are dropped silently.
+ * - `close(self)` frees internal slices and listener arrays without deconstructing
+ *   caller-owned `TouchHandler` instances.
+ * - Single-threaded only; concurrent `pushTouchEvent` and `dispatchEvents` requires
+ *   external synchronization.
  *
  * Example:
  * ```vex
@@ -196,14 +210,22 @@ class Touch {
      * @param listener TouchHandler instance to register
      */
     fn addListener(self, TouchHandler listener) {
-        if (listener == null) {
+        if (listener == null || self.listenerCount < 0) {
             return;
         }
         if (self.listenerCount >= self.listenerCap) {
             i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
             TouchHandler[] nb = TouchHandler[newCap];
+            TouchHandler[] lListeners = self.listeners;
             for (i32 i = 0; i < self.listenerCount; i++) {
-                nb[i] = self.listeners[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nb.len || ib >= lListeners.len) {
+                    break;
+                }
+                nb[ib] = lListeners[ib];
             }
             if (self.listeners.len > 0) {
                 deconstruct(self.listeners);
@@ -211,7 +233,12 @@ class Touch {
             self.listeners = nb;
             self.listenerCap = newCap;
         }
-        self.listeners[self.listenerCount] = listener;
+        TouchHandler[] lCur = self.listeners;
+        bytes cnt = (bytes) self.listenerCount;
+        if (cnt >= lCur.len) {
+            return;
+        }
+        lCur[cnt] = listener;
         self.listenerCount = self.listenerCount + 1;
     }
 
@@ -226,11 +253,27 @@ class Touch {
      * @return true if found and removed
      */
     bool removeListener(self, TouchHandler listener) {
+        TouchHandler[] lListeners = self.listeners;
         for (i32 i = 0; i < self.listenerCount; i++) {
-            if (Class.equals(self.listeners[i], listener)) {
-                self.listenerCount = self.listenerCount - 1;
-                self.listeners[i] = self.listeners[self.listenerCount];
-                self.listeners[self.listenerCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lListeners.len) {
+                break;
+            }
+            if (Class.equals(lListeners[ib], listener)) {
+                i32 nextCount = self.listenerCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes lastIdx = (bytes) nextCount;
+                self.listenerCount = nextCount;
+                if (lastIdx >= lListeners.len) {
+                    return true;
+                }
+                lListeners[ib] = lListeners[lastIdx];
+                lListeners[lastIdx] = null;
                 return true;
             }
         }
@@ -247,16 +290,25 @@ class Touch {
      * @param listener TouchHandler instance to attach
      */
     fn attachWindow(self, u32 windowId, TouchHandler listener) {
-        if (listener == null || windowId == 0) {
+        if (listener == null || windowId == 0 || self.winListenerCount < 0) {
             return;
         }
         if (self.winListenerCount >= self.winListenerCap) {
             i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
             u32[] nIds = u32[newCap];
             TouchHandler[] nHandlers = TouchHandler[newCap];
+            u32[] lIds = self.winListenerWindowIds;
+            TouchHandler[] lHandlers = self.winListeners;
             for (i32 i = 0; i < self.winListenerCount; i++) {
-                nIds[i] = self.winListenerWindowIds[i];
-                nHandlers[i] = self.winListeners[i];
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= nIds.len || ib >= nHandlers.len || ib >= lIds.len || ib >= lHandlers.len) {
+                    break;
+                }
+                nIds[ib] = lIds[ib];
+                nHandlers[ib] = lHandlers[ib];
             }
             if (self.winListenerWindowIds.len > 0) {
                 deconstruct(self.winListenerWindowIds);
@@ -268,8 +320,14 @@ class Touch {
             self.winListeners = nHandlers;
             self.winListenerCap = newCap;
         }
-        self.winListenerWindowIds[self.winListenerCount] = windowId;
-        self.winListeners[self.winListenerCount] = listener;
+        u32[] lCurIds = self.winListenerWindowIds;
+        TouchHandler[] lCurHandlers = self.winListeners;
+        bytes cnt = (bytes) self.winListenerCount;
+        if (cnt >= lCurIds.len || cnt >= lCurHandlers.len) {
+            return;
+        }
+        lCurIds[cnt] = windowId;
+        lCurHandlers[cnt] = listener;
         self.winListenerCount = self.winListenerCount + 1;
     }
 
@@ -288,12 +346,29 @@ class Touch {
         if (listener == null || windowId == 0) {
             return false;
         }
+        u32[] lIds = self.winListenerWindowIds;
+        TouchHandler[] lHandlers = self.winListeners;
         for (i32 i = 0; i < self.winListenerCount; i++) {
-            if (self.winListenerWindowIds[i] == windowId && Class.equals(self.winListeners[i], listener)) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+            if (i < 0) {
+                continue;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lIds.len || ib >= lHandlers.len) {
+                break;
+            }
+            if (lIds[ib] == windowId && Class.equals(lHandlers[ib], listener)) {
+                i32 nextCount = self.winListenerCount - 1;
+                if (nextCount < 0) {
+                    return false;
+                }
+                bytes lastIdx = (bytes) nextCount;
+                self.winListenerCount = nextCount;
+                if (lastIdx >= lIds.len || lastIdx >= lHandlers.len) {
+                    return true;
+                }
+                lIds[ib] = lIds[lastIdx];
+                lHandlers[ib] = lHandlers[lastIdx];
+                lHandlers[lastIdx] = null;
                 return true;
             }
         }
@@ -312,13 +387,30 @@ class Touch {
         if (windowId == 0) {
             return;
         }
+        u32[] lIds = self.winListenerWindowIds;
+        TouchHandler[] lHandlers = self.winListeners;
         i32 i = 0;
         while (i < self.winListenerCount) {
-            if (self.winListenerWindowIds[i] == windowId) {
-                self.winListenerCount = self.winListenerCount - 1;
-                self.winListenerWindowIds[i] = self.winListenerWindowIds[self.winListenerCount];
-                self.winListeners[i] = self.winListeners[self.winListenerCount];
-                self.winListeners[self.winListenerCount] = null;
+            if (i < 0) {
+                break;
+            }
+            bytes ib = (bytes) i;
+            if (ib >= lIds.len || ib >= lHandlers.len) {
+                break;
+            }
+            if (lIds[ib] == windowId) {
+                i32 nextCount = self.winListenerCount - 1;
+                if (nextCount < 0) {
+                    break;
+                }
+                bytes lastIdx = (bytes) nextCount;
+                self.winListenerCount = nextCount;
+                if (lastIdx >= lIds.len || lastIdx >= lHandlers.len) {
+                    break;
+                }
+                lIds[ib] = lIds[lastIdx];
+                lHandlers[ib] = lHandlers[lastIdx];
+                lHandlers[lastIdx] = null;
             } else {
                 i = i + 1;
             }
@@ -352,40 +444,62 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return;
         }
+        bytes tid = (bytes) touchId;
+        f64[] lXs = self.xs;
+        f64[] lYs = self.ys;
+        f64[] lPressures = self.pressures;
+        u64[] lLastRel = self.lastReleaseTimes;
+        i32[] lTaps = self.taps;
+        u64[] lPressTimes = self.pressTimes;
+        u64[] lHoldDurs = self.lastHoldDurations;
+        i32[] lActions = self.actions;
+        if (tid >= lXs.len || tid >= lYs.len || tid >= lPressures.len ||
+            tid >= lLastRel.len || tid >= lTaps.len || tid >= lPressTimes.len ||
+            tid >= lHoldDurs.len || tid >= lActions.len) {
+            return;
+        }
         u64 now = Nanotime.now();
-        self.xs[touchId] = x;
-        self.ys[touchId] = y;
-        self.pressures[touchId] = pressure;
+        lXs[tid] = x;
+        lYs[tid] = y;
+        lPressures[tid] = pressure;
 
         if (action == Touch.TOUCH_DOWN) {
-            u64 lastRelease = self.lastReleaseTimes[touchId];
-            if (lastRelease != 0 && (now - lastRelease) < holdThresholdNanos) {
-                self.taps[touchId] = self.taps[touchId] + 1;
+            u64 lastRelease = lLastRel[tid];
+            if (lastRelease != 0 && now >= lastRelease && (now - lastRelease) < holdThresholdNanos) {
+                lTaps[tid] = lTaps[tid] + 1;
             } else {
-                self.taps[touchId] = 1;
+                lTaps[tid] = 1;
             }
-            self.pressTimes[touchId] = now;
+            lPressTimes[tid] = now;
         } else if (action == Touch.TOUCH_UP) {
-            if (self.pressTimes[touchId] != 0) {
-                self.lastHoldDurations[touchId] = now - self.pressTimes[touchId];
+            u64 prevPress = lPressTimes[tid];
+            if (prevPress != 0 && now >= prevPress) {
+                lHoldDurs[tid] = now - prevPress;
             }
-            self.lastReleaseTimes[touchId] = now;
-            self.pressTimes[touchId] = 0;
+            lLastRel[tid] = now;
+            lPressTimes[tid] = 0;
         } else if (action == Touch.TOUCH_CANCEL) {
-            self.pressTimes[touchId] = 0;
+            lPressTimes[tid] = 0;
         }
-        self.actions[touchId] = action;
+        lActions[tid] = action;
 
-        if (self.queueCount >= Touch.QUEUE_CAPACITY) {
+        i32 qCap = Touch.QUEUE_CAPACITY;
+        if (self.queueCount >= qCap || qCap <= 0 || self.queueTail < 0) {
+            return;
+        }
+        u64[] lPacked = self.queuePacked;
+        u32[] lWins = self.queueWindowIds;
+        bytes qt = (bytes) self.queueTail;
+        if (qt >= lPacked.len || qt >= lWins.len) {
             return;
         }
         u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
         u64 packed = (micros << 18)
             | (((u64) touchId & 0xFFF) << 6)
             | ((u64) action & 0x3F);
-        self.queuePacked[self.queueTail] = packed;
-        self.queueWindowIds[self.queueTail] = windowId;
-        self.queueTail = (self.queueTail + 1) % Touch.QUEUE_CAPACITY;
+        lPacked[qt] = packed;
+        lWins[qt] = windowId;
+        self.queueTail = (self.queueTail + 1) % qCap;
         self.queueCount = self.queueCount + 1;
     }
 
@@ -430,13 +544,29 @@ class Touch {
      * @param self Touch instance
      */
     fn dispatchEvents(self) {
-        if (!self.ready) {
+        i32 qCap = Touch.QUEUE_CAPACITY;
+        if (!self.ready || qCap <= 0) {
             return;
         }
+        u64[] lPacked = self.queuePacked;
+        u32[] lWins = self.queueWindowIds;
+        f64[] lXs = self.xs;
+        f64[] lYs = self.ys;
+        f64[] lPressures = self.pressures;
+        TouchHandler[] lListeners = self.listeners;
+        TouchHandler[] lWinListeners = self.winListeners;
+        u32[] lWinIds = self.winListenerWindowIds;
         while (self.queueCount > 0) {
-            u64 packed = self.queuePacked[self.queueHead];
-            u32 windowId = self.queueWindowIds[self.queueHead];
-            self.queueHead = (self.queueHead + 1) % Touch.QUEUE_CAPACITY;
+            if (self.queueHead < 0) {
+                break;
+            }
+            bytes qh = (bytes) self.queueHead;
+            if (qh >= lPacked.len || qh >= lWins.len) {
+                break;
+            }
+            u64 packed = lPacked[qh];
+            u32 windowId = lWins[qh];
+            self.queueHead = (self.queueHead + 1) % qCap;
             self.queueCount = self.queueCount - 1;
 
             u64 micros = (packed >> 18) & 0x3FFFFFFFFFFF;
@@ -444,16 +574,37 @@ class Touch {
             i32 touchId = (i32) ((packed >> 6) & 0xFFF);
             i32 action = (i32) (packed & 0x3F);
 
-            f64 x = self.xs[touchId];
-            f64 y = self.ys[touchId];
-            f64 pressure = self.pressures[touchId];
+            if (touchId < 0) {
+                continue;
+            }
+            bytes tid = (bytes) touchId;
+            if (tid >= lXs.len || tid >= lYs.len || tid >= lPressures.len) {
+                continue;
+            }
+            f64 x = lXs[tid];
+            f64 y = lYs[tid];
+            f64 pressure = lPressures[tid];
 
             for (i32 i = 0; i < self.listenerCount; i++) {
-                Touch.deliverOne(self.listeners[i], action, touchId, x, y, pressure, exactNanos);
+                if (i < 0) {
+                    continue;
+                }
+                bytes ib = (bytes) i;
+                if (ib >= lListeners.len) {
+                    break;
+                }
+                Touch.deliverOne(lListeners[ib], action, touchId, x, y, pressure, exactNanos);
             }
-            for (i32 i = 0; i < self.winListenerCount; i++) {
-                if (windowId == Touch.FOCUS_BROADCAST || self.winListenerWindowIds[i] == windowId) {
-                    Touch.deliverOne(self.winListeners[i], action, touchId, x, y, pressure, exactNanos);
+            for (i32 j = 0; j < self.winListenerCount; j++) {
+                if (j < 0) {
+                    continue;
+                }
+                bytes jb = (bytes) j;
+                if (jb >= lWinIds.len || jb >= lWinListeners.len) {
+                    break;
+                }
+                if (windowId == Touch.FOCUS_BROADCAST || lWinIds[jb] == windowId) {
+                    Touch.deliverOne(lWinListeners[jb], action, touchId, x, y, pressure, exactNanos);
                 }
             }
         }
@@ -473,7 +624,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return false;
         }
-        return self.pressTimes[touchId] != 0;
+        u64[] lPressTimes = self.pressTimes;
+        bytes tid = (bytes) touchId;
+        if (tid >= lPressTimes.len) {
+            return false;
+        }
+        return lPressTimes[tid] != 0;
     }
 
     /**
@@ -489,7 +645,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0;
         }
-        return self.pressTimes[touchId];
+        u64[] lPressTimes = self.pressTimes;
+        bytes tid = (bytes) touchId;
+        if (tid >= lPressTimes.len) {
+            return 0;
+        }
+        return lPressTimes[tid];
     }
 
     /**
@@ -505,7 +666,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0;
         }
-        return self.lastHoldDurations[touchId];
+        u64[] lHoldDurs = self.lastHoldDurations;
+        bytes tid = (bytes) touchId;
+        if (tid >= lHoldDurs.len) {
+            return 0;
+        }
+        return lHoldDurs[tid];
     }
 
     /**
@@ -521,7 +687,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0;
         }
-        return self.taps[touchId];
+        i32[] lTaps = self.taps;
+        bytes tid = (bytes) touchId;
+        if (tid >= lTaps.len) {
+            return 0;
+        }
+        return lTaps[tid];
     }
 
     /**
@@ -537,7 +708,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return Touch.TOUCH_CANCEL;
         }
-        return self.actions[touchId];
+        i32[] lActions = self.actions;
+        bytes tid = (bytes) touchId;
+        if (tid >= lActions.len) {
+            return Touch.TOUCH_CANCEL;
+        }
+        return lActions[tid];
     }
 
     /**
@@ -553,7 +729,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0.0;
         }
-        return self.xs[touchId];
+        f64[] lXs = self.xs;
+        bytes tid = (bytes) touchId;
+        if (tid >= lXs.len) {
+            return 0.0;
+        }
+        return lXs[tid];
     }
 
     /**
@@ -569,7 +750,12 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0.0;
         }
-        return self.ys[touchId];
+        f64[] lYs = self.ys;
+        bytes tid = (bytes) touchId;
+        if (tid >= lYs.len) {
+            return 0.0;
+        }
+        return lYs[tid];
     }
 
     /**
@@ -585,6 +771,11 @@ class Touch {
         if (!self.ready || touchId < 0 || touchId >= Touch.TOUCH_MAX) {
             return 0.0;
         }
-        return self.pressures[touchId];
+        f64[] lPressures = self.pressures;
+        bytes tid = (bytes) touchId;
+        if (tid >= lPressures.len) {
+            return 0.0;
+        }
+        return lPressures[tid];
     }
 }
