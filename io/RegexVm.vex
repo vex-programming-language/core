@@ -26,12 +26,28 @@
  * Linear-time Pike-style NFA virtual machine executing `RegexProgram` bytecode with capture groups.
  *
  * Use `RegexVm` to run partial (`run`) or full-string (`runFull`) regex matches and
- * read captured byte ranges via `span(self, group)`. Most callers should use
- * `core.io.Regex`.
+ * read captured byte ranges via `span(self, group)`. Reuse one `RegexVm` across many
+ * subjects when amortizing VM scratch allocations; most callers should use `core.io.Regex`.
  *
- * Memory & `#hotcode`: `construct` allocates thread/capture working buffers. `span`
- * runs in O(1) time with zero allocations (`#hotcode`-safe). Call `close(self)` and
- * `deconstruct(vm)` when done.
+ * How it works: maintains double-buffered active NFA thread lists (`clist*` / `nlist*`),
+ * per-position deduplication bitmaps (`*Seen`), an explicit epsilon-closure work stack
+ * (`stack*`), and two capture-slot regions (`caps` of size `2 * progCount * capStride`).
+ * Each subject byte advances all active threads simultaneously in linear time without
+ * exponential backtracking.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` pre-allocates all thread, stack, and
+ * capture buffers sized to `RegexProgram.count(program)` and `groupCount`. `run` and
+ * `runFull` perform zero allocations (`#hotcode`-safe). `span(self, group)` allocates
+ * and returns a caller-owned `Span` handle (not `#hotcode`-safe). Call `close(self)`
+ * before `deconstruct(vm)`.
+ *
+ * Scope and Limitations:
+ * - Borrows `program` without owning it; keep `program` alive for the VM's lifetime.
+ * - Empty `program` (`count == 0`) leaves `valid == false`, making `run`/`runFull`
+ *   return `false` and `span` return `Span.none()`.
+ * - Single-threaded only; concurrent matches require separate `RegexVm` instances.
+ * - `close(self)` must be called before `deconstruct(vm)` to release all 14 scratch
+ *   slices.
  *
  * Example:
  * ```vex
@@ -568,7 +584,8 @@ class RegexVm {
     /**
      * Runs an anchored or unanchored Pike-VM search.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(length * programCount) time, zero allocations (`#hotcode`-safe) using
+     * pre-allocated VM scratch buffers.
      *
      * @param self       RegexVm instance
      * @param classes    compiled CharClass slice
@@ -587,7 +604,8 @@ class RegexVm {
     /**
      * Runs a full-subject Pike-VM match anchored at start and end.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(length * programCount) time, zero allocations (`#hotcode`-safe) using
+     * pre-allocated VM scratch buffers.
      *
      * @param self       RegexVm instance
      * @param classes    compiled CharClass slice
@@ -605,7 +623,8 @@ class RegexVm {
     /**
      * Returns the winning capture Span for the specified group (0 = whole match).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates and returns a caller-owned `Span` handle in the active arena (not
+     * `#hotcode`-safe); release with `deconstruct(...)`.
      *
      * @param self  RegexVm instance
      * @param group capture group index
