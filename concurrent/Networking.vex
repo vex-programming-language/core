@@ -22,23 +22,46 @@
 #import core.concurrent.VexThread
 
 /**
- * Dedicated network I/O worker manager built on `VexThread` for asynchronous request batches.
+ * Dedicated network I/O worker manager built on `VexThread` for asynchronous
+ * request batches.
  *
- * Use `Networking` to invoke network worker threads, submit request batches, and shut
- * down workers cleanly on exit.
+ * Use `Networking` to obtain a shared protected core network worker (`core(self)`)
+ * or spawn additional non-core workers (`invoke()`), submit `Compute` jobs, and
+ * shut them down cleanly on exit. Use `core.io.Http` or `core.io.WebSocket` for
+ * the underlying network protocols themselves.
  *
- * Memory & `#hotcode`: spawns OS threads and allocates worker queues; not `#hotcode`-safe.
- * Always stop and free workers before `deconstruct(net)`.
+ * How it works: `core(self)` lazily creates a protected core `VexThread`
+ * (`typeId = 4`, queue capacity `2048`, `core = true`) that cannot be stopped or
+ * freed via `freeWorker`. `invoke()` creates standalone non-core workers in a
+ * stopped state (call `VexThread.run(w)` to start them).
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `core`, and `invoke` allocate
+ * `Networking`/`VexThread` handles (not `#hotcode`-safe). `submit`, `stop`, and
+ * `freeWorker` perform zero allocations. Call `close(self)` and `deconstruct(net)`
+ * on exit (and `freeWorker` on any non-core workers you spawned).
+ *
+ * Scope and Limitations:
+ * - `networkingJob` only executes `Compute.runJob(task)` -- non-`Compute`
+ *   batch handles are ignored.
+ * - `core(self)` and `invoke()` return stopped `VexThread` handles; callers
+ *   must call `VexThread.run(w)` before submitted work executes.
+ * - `freeWorker(self, w)` refuses to free `self.coreWorker`; only `close(self)`
+ *   closes and frees the core worker.
+ * - Not thread-safe for concurrent `core(self)` initialization or `close(self)`.
  *
  * Example:
  * ```vex
  * Networking net = Networking();
+ * VexThread coreNet = net.core();
+ * VexThread.run(coreNet);
+ * net.close();
  * deconstruct(net);
  * ```
  *
- * @field coreWorker lazily created protected core VexThread handle
- * @field closed     idempotency guard for close()
+ * @field coreWorker lazily created protected core `VexThread` handle
+ * @field closed     idempotency guard for `close()`
  * @see core.concurrent.VexThread
+ * @see core.concurrent.Compute
  * @see core.io.Http
  */
 class Networking {
