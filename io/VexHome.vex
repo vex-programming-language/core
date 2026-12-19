@@ -27,11 +27,26 @@
 /**
  * Standardized Vex user-directory layout resolver (`root`, `projects`, `logs`, `fonts`, etc.).
  *
- * Use `VexHome` to locate canonical per-user Vex runtime directories on the host
- * machine without hardcoding OS-specific home paths.
+ * Use `VexHome` to locate and initialize canonical per-user Vex engine directories
+ * (`root`, `projects`, `logs`, `fonts`, `placeholder`, `cache/<subsystem>`) without
+ * hardcoding OS-specific home paths. Use `core.io.Manifest` for per-app data/cache
+ * isolation and 4-slot hot-swap ladders.
  *
- * Memory & `#hotcode`: reads host environment/filesystem paths via OS shim; not
- * `#hotcode`-safe. Release instance with `deconstruct(vh)`.
+ * How it works: resolves the base directory via class-private `#extern` POSIX/C
+ * bindings (`getenv`, `mkdir`, `time`) with precedence `VEX_HOME` -> OS app-data
+ * (`~/Library/Application Support/vexgraph` on macOS, `%LOCALAPPDATA%\vexgraph` or
+ * `%USERPROFILE%\vexgraph` on Windows, `$XDG_DATA_HOME/vexgraph` or
+ * `~/.local/share/vexgraph` on Linux), and builds paths with `StringBuilder`.
+ *
+ * Memory, Ownership & `#hotcode`: every method allocates arena strings via
+ * `StringBuilder` and/or performs synchronous OS filesystem/env syscalls; none are
+ * `#hotcode`-safe. Release instances with `deconstruct(vh)`.
+ *
+ * Scope and Limitations:
+ * - Directories are created with mode `0755` (`0x1ED`); no cross-process lock is taken.
+ * - `cacheEnsure` writes a default `dictionary.ini` with UTC date only when absent.
+ * - `#extern "stdlib.h"`, `#extern "sys/stat.h"`, and `#extern "time.h"` bindings are
+ *   strictly class-private.
  *
  * Example:
  * ```vex
@@ -40,17 +55,18 @@
  *
  * @field ensured true once ensure(self) has created the standard layout
  * @see core.io.File
+ * @see core.io.Manifest
  */
 class VexHome {
-    extern "stdlib.h" {
+    #extern "stdlib.h" {
         string getenv(string name);
     }
 
-    extern "sys/stat.h" {
+    #extern "sys/stat.h" {
         i32 mkdir(string path, u32 mode);
     }
 
-    extern "time.h" {
+    #extern "time.h" {
         i64 time(u64 ptr);
     }
 
