@@ -21,10 +21,34 @@
 /**
  * Operations on 8-bit UTF-8 code units (`utf8`) and mutable byte buffers (`utf8[]`).
  *
- * In Vex, string literals (`"hello"`) have type `string` (immutable, NUL-terminated)
- * and never convert implicitly to `utf8[]`. Use `UTF8.fromString` (or `String.toUtf8`)
- * to obtain a mutable `utf8[]` buffer, edit it in place, and convert back via
- * `UTF8.toString(buf)`. For repeated string concatenation, prefer `core.re.StringBuilder`.
+ * Use `UTF8` to convert between immutable `string` and mutable `utf8[]` (`fromString`,
+ * `toString`), mutate byte buffers in place (`copy`, `equals`, `fill`, `reverse`,
+ * `indexOf`), count UTF-8 code points (`codePointCount`, `isAscii`, `isLeadByte`), and
+ * classify single ASCII code units (`are`, `none`, `between`, `isAlpha`, `isDigit`,
+ * `isHex`, `isSpace`, `isIdentStart`, `isIdentPart`). Use `core.lang.String` for
+ * immutable `string` operations and `core.re.StringBuilder` for incremental building.
+ *
+ * How it works:
+ * `toString` and `fromString` are compiler `#intrinsic` bridges between NUL-terminated
+ * immutable `string` values and mutable `utf8[]` slices. All other methods are pure Vex
+ * helpers operating directly on `utf8` code units and `utf8[]` slices.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). `toString`, `fromString`,
+ * and `copy` allocate in the active arena (not `#hotcode`-safe); caller owns slices
+ * returned by `fromString` and `copy` and must `deconstruct(...)` them. All predicates,
+ * scans, and in-place buffer mutators (`equals`, `fill`, `reverse`, `indexOf`,
+ * `codePointCount`, `is*`, `are`, `none`, `between`) perform zero allocations
+ * (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - `reverse(buf)` reverses raw bytes, NOT multi-byte Unicode code points or grapheme
+ *   clusters; reversing multi-byte UTF-8 text produces invalid UTF-8.
+ * - `codePointCount(s)` counts non-continuation bytes (`(b & 0xC0) != 0x80`) without
+ *   validating well-formed UTF-8 (overlong sequences or truncated trails are not rejected).
+ * - Character classifiers (`isAlpha`, `isDigit`, `isHex`, `isSpace`, `isIdentStart`,
+ *   `isIdentPart`) are strictly 7-bit ASCII only.
+ * - Does not decode/encode full `u32` Unicode scalar values or grapheme clusters.
  *
  * Example:
  * ```vex
