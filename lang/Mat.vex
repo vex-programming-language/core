@@ -19,13 +19,31 @@
 #package core.lang
 
 /**
- * Overloaded 2x2, 3x3, and 4x4 single-precision matrix utilities over native `mat*f` primitives.
+ * Overloaded 2x2, 3x3, and 4x4 single-precision column-major matrix utilities over
+ * native `mat2f`, `mat3f`, and `mat4f` primitives.
  *
- * Use `Mat` for identity constructors, 3D translation and scaling transforms, matrix
- * transposition, and overloaded matrix-vector / matrix-matrix multiplication (`mul`).
+ * Use `Mat` for identity constructors (`identity2f`, `identity3f`, `identity4f`), 4x4
+ * 3D translation and non-uniform scaling transforms (`translate`, `scale`), matrix
+ * transposition (`transpose`), and matrix-vector / matrix-matrix multiplication (`mul`).
+ * Use `core.lang.Vec` for vector math and `core.lang.CoordFrame` for coordinate-system
+ * basis conversions.
  *
- * Memory & `#hotcode`: stateless utility class; every method operates by value with
- * zero allocations and is `#hotcode`-safe.
+ * How it works:
+ * Pure Vex value-type helpers operating directly on column-major `m.col[0..N-1]` vector
+ * fields of `mat2f`/`mat3f`/`mat4f`. Matrix-vector multiplication computes `M * v` with
+ * `v` as a column vector, and `mul(a, b)` computes each column `i` as `mul(a, b.col[i])`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Every method operates by
+ * value in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Single-precision `f32` column-major matrices only (no `f64` or row-major variants).
+ * - Not annotated `#discrete` (host CPU helpers unless called from host code).
+ * - `translate` and `scale` construct 4x4 `mat4f` transforms only; `transpose` covers
+ *   `mat3f` and `mat4f` (no `transpose(mat2f)`).
+ * - Does not provide rotation, projection, `lookAt`, `determinant`, or `inverse`
+ *   builders.
  *
  * Example:
  * ```vex
