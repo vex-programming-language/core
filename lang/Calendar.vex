@@ -21,15 +21,32 @@
 #import core.lang.DateTime
 
 /**
- * Proleptic Gregorian calendar arithmetic and weekday helpers operating on `DateTime`.
+ * Proleptic Gregorian calendar arithmetic and weekday helpers operating on UTC `DateTime`.
  *
- * Use `Calendar` for leap-year checks, month lengths, ISO-8601 day-of-week (1 = Monday
- * .. 7 = Sunday via Zeller's congruence), and calendar-aware `addDays`, `addMonths`,
- * and `addYears` mutations with end-of-month day clamping (for example Jan 31 + 1 month
- * clamps to Feb 28/29).
+ * Use `Calendar` for leap-year checks, month lengths, ISO-8601 weekdays (`1 = Monday .. 7 = Sunday`),
+ * and calendar-aware `addDays`, `addMonths`, and `addYears` mutations with end-of-month clamping
+ * (for example Jan 31 + 1 month clamps to Feb 28/29).
  *
- * Memory & `#hotcode`: stateless utility class; every method performs zero allocations
- * and is `#hotcode`-safe.
+ * How it works:
+ * - `isLeapYear` and `daysInMonth` apply standard Gregorian rules (divisible by 4, excluding
+ *   centuries not divisible by 400).
+ * - `dayOfWeek` computes ISO-8601 weekday numbers via Zeller's congruence.
+ * - `addMonths` and `addYears` decompose the target `DateTime`, clamp `day` to `daysInMonth`,
+ *   and re-encode UTC epoch milliseconds via the inverse of Hinnant's civil-from-days algorithm.
+ *   `addDays` shifts `epochMillis` by `days * 86_400_000`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}` and zero allocations.
+ * - Every method runs in O(1) time and is `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Operates strictly in UTC with fixed 86,400-second days; time zones, DST transitions, and
+ *   leap seconds are not modeled.
+ * - `addMonths` uses truncating integer division (`totalMonths / 12` and `totalMonths % 12`),
+ *   so shifting into negative years (`year < 0`) is unsupported.
+ * - `dayOfWeek` assumes a valid Gregorian `(year, month, day)` with `year >= 1` and does not
+ *   validate out-of-range days.
+ * - `addDays`, `addMonths`, and `addYears` mutate the caller's `DateTime` handle in place.
  *
  * Example:
  * ```vex
