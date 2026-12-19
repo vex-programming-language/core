@@ -29,10 +29,25 @@
  * End-to-end verification suite for `secure<T>`, `transient<T>`, `BackingImage`,
  * `GraphicsImage`, and the statically typed bindless `Texture` table.
  *
- * Example:
- * ```vex
- * vexlang run core/test/SecureTextureTest.vex
- * ```
+ * Use `SecureTextureTest` to verify secret-memory isolation (`Secure.isIsolated`,
+ * constant-time `Secure.equals`, `Secure.wipe`), ephemeral secret burning
+ * (`Transient.burn`, safe zeroed read after burn), and NPOT bindless GPU image
+ * registration, slot swapping, and 3-frame deferred retirement.
+ *
+ * How it works:
+ * Runs `testSecure()`, `testTransient()`, and `testBindlessImages()` from `main`,
+ * accumulating assertion failures via `expect` and returning `0` on full pass (printing
+ * `ALL SECURE + TRANSIENT + BINDLESS TEXTURE TESTS PASSED`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Test harness only (not `#hotcode`-safe); explicitly closes and deconstructs all
+ * `secure<T>`, `transient<T>`, `BackingImage`, and `GraphicsImage` fixtures and pumps
+ * `Texture.advanceFrame()` three times to drain deferred GPU retirement.
+ *
+ * Scope and Limitations:
+ * - Depends on `graphvex.core.*` image classes in addition to `core.*`.
+ * - Bindless table buffer checks only assert non-zero `Texture.tableBuffer()` when
+ *   `Texture.activeBackend() != GraphicsBackend.NONE`.
  *
  * @see core.primitive.Secure
  * @see core.primitive.Transient
