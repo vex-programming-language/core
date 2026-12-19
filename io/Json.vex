@@ -19,16 +19,37 @@
 #package core.io
 
 /**
- * Zero-dependency arena-backed JSON parser and DOM node inspector.
+ * Zero-dependency arena-backed JSON parser, DOM node inspector, and streaming writer.
  *
  * Use `Json` to parse JSON documents into an indexed node pool (`rootRef()`) and query
  * object members, array elements, strings, numbers, and booleans without dynamic per-node
- * heap allocations.
+ * heap allocations, or to emit JSON into a caller-supplied `utf8[]` buffer via
+ * `beginWriter`..`rawVal`.
  *
- * Memory & `#hotcode`: `construct` allocates fixed-capacity node and scratch pools (default
- * or explicit `nodeCap`/`scratchCap`). `parse` resets and reuses those pools. Query
- * methods (`rootRef`, `isOk`, `member`, etc.) perform zero allocations (`#hotcode`-safe).
- * Call `close(self)` and `deconstruct(doc)` when done.
+ * How it works: parses input into 7 parallel node arrays (`nodeType`, `nodeChild`,
+ * `nodeNext`, `nodeOffset`, `nodeLength`, `nodeInScratch`, `nodeNumber`) up to `nodeCap`.
+ * Unescaped strings reference `src` in place; escaped strings decode into `scratch`.
+ * Number parsing and formatting delegate to class-private `#extern "shim/net_posix.h"`
+ * helpers (`net_posix_parse_f64` / `net_posix_format_f64`).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates fixed-capacity node and scratch
+ * pools (`DEFAULT_NODE_CAP = 256`, `DEFAULT_SCRATCH_CAP = 4096`; custom `0` clamps to
+ * `1`). `parse` resets and reuses those pools without growing them, though `parse`,
+ * `path`, and `numberVal` allocate small temporary scratch slices and are not
+ * `#hotcode`-safe. DOM query methods (`rootRef`, `isOk`, `member`, `at`, `count`,
+ * `typeOf`, `getBool`, `getNumber`, `getString`, `getKey`, `has`) and most streaming
+ * writer calls (`beginWriter`..`stringVal`, `boolVal`, `nullVal`, `rawVal`) perform zero
+ * allocations (`#hotcode`-safe). Call `close(self)` then `deconstruct(doc)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; no internal locking.
+ * - Fixed limits: `MAX_DEPTH = 32` for both parser nesting and streaming writer nesting;
+ *   `parse` fails with `false` if `nodeCap`, `scratchCap`, or `MAX_DEPTH` is exceeded, or
+ *   if trailing non-whitespace bytes remain after the root value.
+ * - `path(self, startNode, pathStr)` caps individual key segments at 127 bytes.
+ * - `parse` retains a reference to the caller's `text` string (`self.src`); keep `text`
+ *   alive while reading unescaped string or key nodes.
+ * - `#extern "shim/net_posix.h"` bindings are strictly class-private.
  *
  * Example:
  * ```vex
@@ -66,7 +87,7 @@
  * @see core.io.Http
  */
 class Json {
-    extern "shim/net_posix.h" {
+    #extern "shim/net_posix.h" {
         bool net_posix_parse_f64(string src, bytes startOffset, f64[] valOut, bytes[] endOut);
         i64 net_posix_format_f64(f64 v, utf8[] outBuf);
     }
