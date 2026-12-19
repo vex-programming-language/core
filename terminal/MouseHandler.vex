@@ -19,13 +19,25 @@
 #package core.terminal
 
 /**
- * Callback bundle for mouse button, move, delta, scroll, enter/leave, and drag events.
+ * Callback bundle for mouse button, move, delta, scroll, drag, and zoom events.
  *
  * Use `MouseHandler` to register pointer callbacks and attach them to a `Mouse` hub.
  *
- * Memory & `#hotcode`: `construct` allocates the handle; all setters and `dispatch*`
- * methods run in O(1) time with zero allocations (`#hotcode`-safe if callbacks are).
- * Release with `deconstruct(mh)`.
+ * How it works: stores eight nullable function-pointer fields (`onMouseDown`,
+ * `onMouseUp`, `onMouseRepeat`, `onMouseMove`, `onMouseMoveDelta`, `onMouseDrag`,
+ * `onMouseScroll`, `onMouseZoom`) and invokes the matching callback in O(1).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the handle in the active arena
+ * (not `#hotcode`-safe); all setters and `dispatch*` methods run in O(1) time with zero
+ * allocations (`#hotcode`-safe provided registered callbacks are `#hotcode`-safe). Release
+ * with `deconstruct(mh)`.
+ *
+ * Scope and Limitations:
+ * - Single callback per event slot; setting a new callback overwrites any prior callback
+ *   on that slot (`null` clears it).
+ * - Dispatches synchronously on the caller's thread.
+ * - Single-threaded configuration; mutating callbacks concurrently with dispatch requires
+ *   external synchronization.
  *
  * Example:
  * ```vex
@@ -224,9 +236,8 @@ class MouseHandler {
      * @param y    cursor vertical coordinate
      */
     fn dispatchMouseMove(self, f64 x, f64 y) {
-        if (self.onMouseMove != null) {
+        if (self.onMouseMove != null)
             self.onMouseMove(x, y);
-        }
     }
 
     /**
