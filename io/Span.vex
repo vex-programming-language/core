@@ -24,9 +24,19 @@
  * Use `Span` to inspect matched slice boundaries returned by `Regex` / `RegexVm`. An
  * unset/missing capture reports `isSet() == false` and `length() == 0`.
  *
- * Memory & `#hotcode`: `construct` and `Span.none()` allocate the handle. `isSet`,
- * `start`, `end`, and `length` run in O(1) time with zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(sp)`.
+ * How it works: stores two `bytes` offsets (`start`, `end`) using sentinel
+ * `Span.UNSET` (`0xFFFFFFFFFFFFFFFF`) to mark non-participating capture groups.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `Span.none()` allocate the `Span`
+ * handle in the active arena (not `#hotcode`-safe). `isSet`, `start`, `end`, and
+ * `length` run in O(1) time with zero allocations (`#hotcode`-safe). Release with
+ * `deconstruct(sp)`.
+ *
+ * Scope and Limitations:
+ * - Byte offsets, not UTF-8 codepoint or grapheme indices.
+ * - Inverted spans (`end < start`) are permitted at construction but `length()` clamps
+ *   them to `0`.
+ * - Immutable value-like pair; no mutation methods.
  *
  * Example:
  * ```vex
@@ -76,7 +86,8 @@ class Span {
     /**
      * Returns an unset Span whose start and end are both Span.UNSET.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a new `Span` instance in the active arena (not `#hotcode`-safe);
+     * release with `deconstruct(...)`.
      *
      * @return unset Span instance
      */
