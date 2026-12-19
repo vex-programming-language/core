@@ -24,13 +24,24 @@
  * Append-only interned string table mapping unique strings to permanent 0-based `i32` IDs.
  *
  * Use `SymbolTable` in compilers, lexers, ASTs, or entity registries where string
- * equality should reduce to an O(1) `i32` comparison. Once interned, a symbol's slot
- * index never changes across growth or rehashing. Bucket entries store `(slot + 1)`
- * so zero-initialized buckets denote empty slots.
+ * equality should reduce to an O(1) `i32` comparison. Use `core.structures.HashMap` when
+ * entries must also be removable or map to arbitrary values.
  *
- * Memory & `#hotcode`: `construct`, `growSymbols`, `rehashBuckets`, and `intern` (on
- * growth or >50% bucket load) allocate arena slices. `hashName`, `lookup`, `nameAt`,
- * and `count` never allocate (`#hotcode`-safe). Call `deconstruct(st)` when done.
+ * How it works: stores unique strings in append-only `names` and `nameHashes` slices
+ * indexed by permanent 0-based `i32` slot IDs, paired with a power-of-two linear-probing
+ * `buckets` table storing `(slot + 1)` (`0` = empty). `intern` doubles `names`/`nameHashes`
+ * when full and doubles `buckets` whenever `(symCount + 1) * 2 > bucketCap`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `growSymbols`, `rehashBuckets`, and
+ * `intern` (on growth or >50% bucket load) allocate arena slices. `hashName`, `lookup`,
+ * `nameAt`, and `count` never allocate (`#hotcode`-safe). Call `deconstruct(st)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent `intern` calls require external synchronization.
+ * - Append-only; symbols cannot be removed or cleared once interned, so `i32` IDs stay
+ *   valid for the lifetime of the table.
+ * - `nameAt` returns `""` on out-of-bounds indices instead of crashing.
+ * - Calling `rehashBuckets` directly requires `newCap` to be a power of two `> symCount`.
  *
  * Example:
  * ```vex
@@ -47,7 +58,7 @@
  * @field buckets    power-of-two linear-probing table storing `slot + 1` (`0` = empty)
  * @field bucketCap  power-of-two capacity of `buckets`
  * @see core.re.Hash
- * @see core.re.HashMap
+ * @see core.structures.HashMap
  */
 class SymbolTable {
     struct {
@@ -108,7 +119,7 @@ class SymbolTable {
         bytes newCap = oldCap * 2;
         string[] newNames = string[newCap];
         u64[] newHashes = u64[newCap];
-        for (bytes i = 0; i < oldCap; i++) {
+        for (bytes i = 0; i < oldCap && i < newNames.len && i < self.names.len && i < newHashes.len && i < self.nameHashes.len; i++) {
             newNames[i] = self.names[i];
             newHashes[i] = self.nameHashes[i];
         }
@@ -127,15 +138,20 @@ class SymbolTable {
      * @param newCap target power-of-two bucket capacity
      */
     fn rehashBuckets(self, bytes newCap) {
+        if (newCap == 0) {
+            return;
+        }
         i32[] newBuckets = i32[newCap];
         bytes mask = newCap - 1;
-        for (bytes i = 0; i < self.symCount; i++) {
+        for (bytes i = 0; i < self.symCount && i < self.nameHashes.len; i++) {
             u64 h = self.nameHashes[i];
             bytes idx = (bytes) (h & (u64) mask);
-            while (newBuckets[idx] != 0) {
+            while (idx < newBuckets.len && newBuckets[idx] != 0) {
                 idx = (idx + 1) & mask;
             }
-            newBuckets[idx] = (i32) i + 1;
+            if (idx < newBuckets.len) {
+                newBuckets[idx] = (i32) i + 1;
+            }
         }
         self.buckets = newBuckets;
         self.bucketCap = newCap;
@@ -154,18 +170,27 @@ class SymbolTable {
      * @see SymbolTable.nameAt
      */
     i32 intern(self, string name) {
-        u64 h = self.hashName(name);
+        u64 h = SymbolTable.hashName(name);
+        if (self.bucketCap == 0) {
+            self.rehashBuckets(16);
+        }
         bytes mask = self.bucketCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
 
         for (bytes probe = 0; probe < self.bucketCap; probe++) {
+            if (idx >= self.buckets.len) {
+                break;
+            }
             i32 entry = self.buckets[idx];
             if (entry == 0) {
                 break;
             }
             i32 slot = entry - 1;
-            if (self.nameHashes[slot] == h && self.names[slot] == name) {
-                return slot;
+            if (slot >= 0) {
+                bytes sIdx = (bytes) slot;
+                if (sIdx < self.nameHashes.len && sIdx < self.names.len && self.nameHashes[sIdx] == h && self.names[sIdx] == name) {
+                    return slot;
+                }
             }
             idx = (idx + 1) & mask;
         }
@@ -177,16 +202,21 @@ class SymbolTable {
             self.rehashBuckets(self.bucketCap * 2);
             mask = self.bucketCap - 1;
             idx = (bytes) (h & (u64) mask);
-            while (self.buckets[idx] != 0) {
+            while (idx < self.buckets.len && self.buckets[idx] != 0) {
                 idx = (idx + 1) & mask;
             }
         }
 
-        i32 newSlot = (i32) self.symCount;
-        self.names[newSlot] = name;
-        self.nameHashes[newSlot] = h;
-        self.symCount = self.symCount + 1;
-        self.buckets[idx] = newSlot + 1;
+        bytes dst = self.symCount;
+        i32 newSlot = (i32) dst;
+        if (dst < self.names.len && dst < self.nameHashes.len) {
+            self.names[dst] = name;
+            self.nameHashes[dst] = h;
+            self.symCount = dst + 1;
+        }
+        if (idx < self.buckets.len) {
+            self.buckets[idx] = newSlot + 1;
+        }
         return newSlot;
     }
 
@@ -201,18 +231,27 @@ class SymbolTable {
      * @see SymbolTable.intern
      */
     i32 lookup(self, string name) {
-        u64 h = self.hashName(name);
+        if (self.bucketCap == 0) {
+            return -1;
+        }
+        u64 h = SymbolTable.hashName(name);
         bytes mask = self.bucketCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
 
         for (bytes probe = 0; probe < self.bucketCap; probe++) {
+            if (idx >= self.buckets.len) {
+                return -1;
+            }
             i32 entry = self.buckets[idx];
             if (entry == 0) {
                 return -1;
             }
             i32 slot = entry - 1;
-            if (self.nameHashes[slot] == h && self.names[slot] == name) {
-                return slot;
+            if (slot >= 0) {
+                bytes sIdx = (bytes) slot;
+                if (sIdx < self.nameHashes.len && sIdx < self.names.len && self.nameHashes[sIdx] == h && self.names[sIdx] == name) {
+                    return slot;
+                }
             }
             idx = (idx + 1) & mask;
         }
@@ -230,10 +269,14 @@ class SymbolTable {
      * @return interned symbol string, or `""` when out of bounds
      */
     string nameAt(self, i32 slot) {
-        if (slot < 0 || (bytes) slot >= self.symCount) {
+        if (slot < 0) {
             return "";
         }
-        return self.names[slot];
+        bytes sIdx = (bytes) slot;
+        if (sIdx >= self.symCount || sIdx >= self.names.len) {
+            return "";
+        }
+        return self.names[sIdx];
     }
 
     /**
