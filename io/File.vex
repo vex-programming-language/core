@@ -23,18 +23,27 @@
 /**
  * Host OS file descriptor wrapper for blocking binary and UTF-8 file I/O.
  *
- * `File` cannot be constructed directly -- obtain a handle through `File.open`,
- * `File.openRead`, `File.create`, `File.openReadWrite`, or `File.openAppend`,
- * each returning `coexist<File, IoError>` so callers handle missing or
- * unreadable files exhaustively at compile time. For directory creation,
- * listing, and removal, use `core.io.Directory`. Platform path separators are
- * exposed as `#final #intrinsic` constants `File.separator` (`/` on POSIX, `\`
- * on Windows) and `File.pathSeparator` (`:` on POSIX, `;` on Windows).
+ * Use `File` for opening, reading, writing, seeking, locking, and stat/copy/rename
+ * operations on host files. Use `core.io.Directory` for folder operations.
  *
- * Memory & Lifecycle: `File` holds an OS file descriptor (`fd`; `-1` when closed).
- * Unpack the `coexist<File, IoError>` result with `switch`, call `File.close(f)`
- * to release the OS descriptor, and `deconstruct(f)` to release the handle. All
- * methods perform synchronous OS syscalls and are not `#hotcode`-safe.
+ * How it works: wraps a raw OS file descriptor (`fd`; `-1` when closed) and `path` over
+ * class-private `#extern "vex_os_shim.h"` syscalls. `open*` and `create` return
+ * `coexist<File, IoError>` so callers handle missing or unreadable files exhaustively at
+ * compile time. Platform separators are exposed as `#final #intrinsic` constants
+ * `File.separator` (`/` on POSIX, `\` on Windows) and `File.pathSeparator` (`:` / `;`).
+ *
+ * Memory, Ownership & `#hotcode`: `File` owns an OS descriptor (`fd`). Unpack
+ * `coexist<File, IoError>` with `switch`, call `File.close(f)` (idempotent) to release
+ * the OS descriptor, and `deconstruct(f)` to release the handle. `readAllBytes` returns
+ * an arena-allocated `u8[]` slice owned by the caller. All methods perform synchronous
+ * OS syscalls and are not `#hotcode`-safe (`isOpen`/`path` are O(1) queries).
+ *
+ * Scope and Limitations:
+ * - `#extern "vex_os_shim.h"` bindings are strictly class-private.
+ * - `File` cannot be constructed directly; use `open`, `openRead`, `create`,
+ *   `openReadWrite`, or `openAppend`.
+ * - `lock`/`unlock` use OS advisory `flock` (cooperative across processes only).
+ * - `readAllBytes` loads the entire file into memory at once.
  *
  * Example:
  * ```vex
@@ -59,7 +68,7 @@
  * @see core.io.VexHome
  */
 class File {
-    extern "vex_os_shim.h" {
+    #extern "vex_os_shim.h" {
         i32 vex_os_file_open(string path, i32 mode);
         i32 vex_os_file_last_error();
         i64 vex_os_file_read(i32 fd, utf8[] buf, bytes maxBytes);
@@ -70,6 +79,8 @@ class File {
         i64 vex_os_file_write_u8(i32 fd, u8[] data);
         i64 vex_os_file_pwrite_u8(i32 fd, u8[] data, i64 offset);
         u8[] vex_os_file_read_all_u8(string path);
+        bool vex_os_file_is_binary(string path, bytes probeBytes);
+        string vex_os_file_read_all_text(string path);
         bool vex_os_file_write_all_u8(string path, u8[] data);
         i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence);
         bool vex_os_file_sync(i32 fd);
@@ -83,6 +94,7 @@ class File {
         bool vex_os_file_rename(string from, string to);
         bool vex_os_file_copy(string from, string to);
         u64 vex_os_file_inode(string path);
+        i64 vex_os_file_mtime_ms(string path);
         fn vex_os_file_close(i32 fd);
     }
 
@@ -142,7 +154,7 @@ class File {
                 case 2: { return IoError.ALREADY_EXISTS; }
                 case 3: { return IoError.IS_DIR; }
                 case 5: { return IoError.INVALID_PATH; }
-                default: { return IoError.IO_FAULT; }
+                else: { return IoError.IO_FAULT; }
             }
         }
         return File(rawFd, path);
@@ -381,6 +393,28 @@ class File {
     }
 
     /**
+     * Probes the first 4 KiB of `path` on the stack for NUL bytes without
+     * allocating heap memory.
+     *
+     * @param path filesystem path to probe
+     * @return true when a NUL byte is detected in the leading 4 KiB
+     */
+    bool isBinary(string path) {
+        return vex_os_file_is_binary(path, (bytes) 4096);
+    }
+
+    /**
+     * Reads the entire UTF-8 text file at `path` into a single arena-allocated
+     * `string` without intermediate byte-slice copies.
+     *
+     * @param path filesystem path to read
+     * @return file contents as a string, or `""` when empty or unreadable
+     */
+    string readAllText(string path) {
+        return vex_os_file_read_all_text(path);
+    }
+
+    /**
      * Writes all bytes of `data` to `path` (creating or truncating) and `fsync`s.
      *
      * @param path filesystem path to write
@@ -451,5 +485,16 @@ class File {
      */
     u64 inode(string path) {
         return vex_os_file_inode(path);
+    }
+
+    /**
+     * Returns the last modification timestamp of `path` in Unix epoch milliseconds,
+     * or `-1` if absent or unreadable.
+     *
+     * @param path filesystem path to stat
+     * @return modification time in milliseconds, or `-1` on error
+     */
+    i64 mtimeMs(string path) {
+        return vex_os_file_mtime_ms(path);
     }
 }
