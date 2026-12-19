@@ -19,15 +19,33 @@
 #package core.lang
 
 /**
- * Cached lazy/passive property wrapper backed by caller-supplied getter and setter callbacks.
+ * Property wrapper backed by caller-supplied `getter` and `setter` callbacks over
+ * a `u64` value.
  *
- * Use `Passive` when a `u64` value should be computed or synchronized on demand via
- * `getter(userdata)` and `setter(value, userdata)` callbacks while retaining the most
- * recent cached value.
+ * Use `Passive` when reads and writes of a `u64` property should route through
+ * custom `getter(userdata)` / `setter(value, userdata)` hooks, falling back to an
+ * internal `cachedValue` slot when `getter` is `null`. Use `core.primitive.Reactive`
+ * for dependency-tracked reactive graphs and `core.lang.Choice` for tagged-choice
+ * dispatch.
  *
- * Memory & `#hotcode`: `construct` allocates the handle. `get` and `set` perform zero
- * allocations themselves (`#hotcode`-safe if the callbacks are `#hotcode`-safe). Release
- * with `deconstruct(p)`.
+ * How it works:
+ * Stores `u64 cachedValue`, optional `u64 fn(any) getter`, optional `fn(u64, any) setter`,
+ * and opaque `any userdata`. `get(self)` invokes `getter(userdata)` on every call when
+ * `getter != null`, or returns `cachedValue` otherwise. `set(self, value)` updates
+ * `cachedValue` and invokes `setter(value, userdata)` when `setter != null`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
+ * release with `deconstruct(p)`. `Passive` does not own `userdata`. `get` and `set`
+ * perform zero allocations themselves (`#hotcode`-safe provided the supplied callbacks
+ * are `#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - `get(self)` does NOT cache or memoize the return value of `getter` into
+ *   `cachedValue`; when `getter != null`, `getter(userdata)` runs on every `get` call.
+ * - Raw `u64` payload only; no generic typing or change-notification listeners.
+ * - Not thread-safe; synchronize concurrent `get`/`set` calls externally.
+ * - `userdata` must remain valid for the lifetime of the `Passive` instance.
  *
  * Example:
  * ```vex
@@ -37,12 +55,12 @@
  * deconstruct(p);
  * ```
  *
- * @field cachedValue memoized lazy 64-bit value
- * @field getter      optional lazy compute callback
- * @field setter      optional write-back callback
- * @field userdata    opaque caller context
+ * @field cachedValue fallback/last-written 64-bit value
+ * @field getter      optional read callback invoked on every get
+ * @field setter      optional write-back callback invoked on every set
+ * @field userdata    opaque caller context (non-owning)
  * @see core.lang.Choice
- * @see core.structures.Reactive
+ * @see core.primitive.Reactive
  */
 class Passive {
     struct {
@@ -70,12 +88,13 @@ class Passive {
     }
 
     /**
-     * Returns the computed value via getter if present, or cachedValue otherwise.
+     * Invokes `getter(userdata)` when `getter != null`, or returns `cachedValue` otherwise.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Does not write the getter result back into `cachedValue`. Zero allocations itself
+     * (`#hotcode`-safe if `getter` is `#hotcode`-safe).
      *
      * @param self passive instance
-     * @return computed or cached 64-bit value
+     * @return computed or fallback 64-bit value
      */
     u64 get(self) {
 
@@ -86,9 +105,9 @@ class Passive {
     }
 
     /**
-     * Updates cachedValue and invokes setter if present.
+     * Stores `value` into `cachedValue` and invokes `setter(value, userdata)` if present.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Zero allocations itself (`#hotcode`-safe if `setter` is `#hotcode`-safe).
      *
      * @param self  passive instance
      * @param value new 64-bit value
