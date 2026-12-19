@@ -26,9 +26,21 @@
  * Use `Turntable` to process rotary platter events (`processEvent`), advance platter
  * physics (`tick`), and compute linear/equal-power crossfade gains (`calculateCrossfade`).
  *
- * Memory & `#hotcode`: `construct` allocates the deck handle; `processEvent`, `tick`,
- * and `calculateCrossfade` perform zero arena allocations (`#hotcode`-safe). Call
- * `close(self)` and `deconstruct(tt)` when done.
+ * How it works: models 33.333 / 45 RPM motor inertia with +-8% pitch fader scaling,
+ * exponential platter spin-down friction when stopped, 8 persistent hot-cue slots, and
+ * three crossfader curves (linear, sharp cut at +-0.95, and cosine/sine equal-power).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the deck handle and 8-element
+ * `hotCues` slice in the active arena (not `#hotcode`-safe). `processEvent`, `tick`, and
+ * `calculateCrossfade` perform zero allocations (`#hotcode`-safe). Always call
+ * `close(self)` before `deconstruct(tt)`.
+ *
+ * Scope and Limitations:
+ * - Fixed 8 hot-cue slots (`1..8`); `hotCueIndex == 0` or `> 8` is ignored.
+ * - `processEvent` converts `angularDeltaRad` to rad/s using a fixed `0.01667` s
+ *   (~60 Hz) step when `platterTouched` is true.
+ * - `playheadSeconds` is clamped to `>= 0.0` in `tick`; no upper track-length clamp.
+ * - Single-threaded only; concurrent updates require external synchronization.
  *
  * Example:
  * ```vex
@@ -93,7 +105,7 @@ class Turntable {
         self.cuePositionSeconds = 0.0;
         self.hotCues = f32[8];
         bytes i = 0;
-        while (i < 8) {
+        while (i < self.hotCues.len) {
             self.hotCues[i] = -1.0;
             i = i + 1;
         }
