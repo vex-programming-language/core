@@ -21,39 +21,64 @@
 #import core.re.SpinLock
 
 /**
- * Core role-tagged worker thread with bounded task queue, idle ticking, and clean/forced stop.
+ * Core role-tagged worker thread with a bounded FIFO task ring, optional idle
+ * ticking, and cooperative/forced stop.
  *
- * Use `VexThread` as the foundational worker primitive behind `Compute`, `Draw`,
+ * Use `VexThread` as the foundational worker engine behind `Compute`, `Draw`,
  * `EventThread`, `Networking`, `ReactiveThread`, `Scripting`, and `UiThread`.
+ * Use `core.concurrent.Thread` for one-shot OS threads without a task queue.
  *
- * Memory & `#hotcode`: `construct` allocates the bounded task queue and sync state;
- * `run` spawns the OS thread. Always call `stop(self)` (or `forceStop(self)`) and
- * release the handle on shutdown.
+ * How it works: `construct` allocates a bounded `any[cap]` ring buffer guarded
+ * by `SpinLock queueLock` and initializes `state = STATE_STOPPED`. `run(self)`
+ * spawns an OS thread via class-private `#extern "shim/thread_os.h"` running
+ * `workerLoop`, which pops tasks under `queueLock`, invokes `job(self, task)`,
+ * increments `processedCount`, and sleeps 1 ms when the queue is empty (invoking
+ * `job(self, null)` first if `tickWhenIdle` is true). `stop(self)` ignores
+ * `core == true` threads; `forceStop(self)` and `close(self)` stop any thread
+ * with a `500 ms` join timeout (`DEFAULT_JOIN_TIMEOUT_NS`).
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the `VexThread` handle,
+ * `SpinLock`, and `any[cap]` queue slice; `run` spawns an OS thread (not
+ * `#hotcode`-safe). `submit`, `stop`, `forceStop`, `pending`, and status getters
+ * perform zero arena allocations. Call `close(self)` and `deconstruct(w)` on
+ * shutdown.
+ *
+ * Scope and Limitations:
+ * - Bounded non-blocking queue: `submit(self, task)` rejects `null` tasks,
+ *   returns `false` when `state != STATE_RUNNING`, and returns `false` if the
+ *   ring is full or `queueLock` is contended (`tryLock(..., 0)`).
+ * - `stop(self)` is a no-op when `core == true`; use `forceStop(self)` or
+ *   `close(self)` to shut down core workers.
+ * - `close(self)` sets `queueBuf = any[0]` without calling `deconstruct` on
+ *   any unpopped `any` tasks still in the ring.
+ * - `#extern "shim/thread_os.h"` declarations are strictly class-private to
+ *   `VexThread`.
  *
  * Example:
  * ```vex
  * string name = VexThread.roleName(0);
  * ```
  *
- * @field state          atomic lifecycle state (0 = stopped, 1 = running)
+ * @field state          atomic lifecycle state (`0 = STATE_STOPPED`, `1 = STATE_RUNNING`)
  * @field typeId         64-bit type identifier tag for the thread purpose
- * @field osHandle       opaque OS thread handle returned by thread_os_spawn
+ * @field osHandle       opaque OS thread handle returned by `thread_os_spawn`
  * @field queueBuf       backing slice for the bounded FIFO task ring buffer
  * @field queueCap       maximum number of queued tasks
- * @field queueHead      next pop index in queueBuf
- * @field queueTail      next push index in queueBuf
+ * @field queueHead      next pop index in `queueBuf`
+ * @field queueTail      next push index in `queueBuf`
  * @field queueLen       current number of queued tasks
  * @field queueLock      spinlock guarding queue push/pop and state transitions
- * @field job            per-pass worker callback receiving (thread, task)
- * @field tickWhenIdle   true to invoke job(self, null) when the queue is empty
- * @field core           true for protected core threads immune to stop()
- * @field closed         idempotency guard for close()
+ * @field job            per-pass worker callback receiving `(thread, task)`
+ * @field tickWhenIdle   true to invoke `job(self, null)` when the queue is empty
+ * @field core           true for protected core threads immune to `stop()`
+ * @field closed         idempotency guard for `close()`
  * @field processedCount atomic count of completed job invocations
  * @see core.concurrent.Thread
  * @see core.concurrent.Dispatch
+ * @see core.concurrent.Compute
  */
 class VexThread {
-    extern "shim/thread_os.h" {
+    #extern "shim/thread_os.h" {
         u64 thread_os_spawn(fn(any) entry, any arg);
         bool thread_os_join(u64 handle, u64 timeoutNs);
         fn thread_os_wake(u64 handle);
@@ -77,7 +102,7 @@ class VexThread {
     #final u64 DEFAULT_JOIN_TIMEOUT_NS = 500000000;
 
     struct {
-        atomic i32 state,
+        atomic<i32> state,
         u64 typeId,
         u64 osHandle,
         any[] queueBuf,
@@ -90,7 +115,7 @@ class VexThread {
         bool tickWhenIdle,
         bool core,
         bool closed,
-        atomic u64 processedCount
+        atomic<u64> processedCount
     }
 
     /**
@@ -107,7 +132,7 @@ class VexThread {
      */
     construct(u64 typeId, fn(VexThread, any) job, bytes queueCapacity, bool tickWhenIdle, bool core) {
         bytes cap = (queueCapacity == 0) ? 1 : queueCapacity;
-        self.state = (atomic) STATE_STOPPED;
+        self.state = STATE_STOPPED;
         self.typeId = typeId;
         self.osHandle = (u64) 0;
         self.queueBuf = any[cap];
@@ -120,7 +145,7 @@ class VexThread {
         self.tickWhenIdle = tickWhenIdle;
         self.core = core;
         self.closed = false;
-        self.processedCount = (atomic) ((u64) 0);
+        self.processedCount = ((u64) 0);
     }
 
     /**
@@ -222,12 +247,12 @@ class VexThread {
             SpinLock.unlock(self.queueLock);
             return true;
         }
-        self.state = (atomic) STATE_RUNNING;
+        self.state = STATE_RUNNING;
         u64 handle = thread_os_spawn((any raw) {
             VexThread.workerLoop((VexThread) raw);
         }, (any) self);
         if (handle == (u64) 0) {
-            self.state = (atomic) STATE_STOPPED;
+            self.state = STATE_STOPPED;
             SpinLock.unlock(self.queueLock);
             return false;
         }
@@ -283,7 +308,7 @@ class VexThread {
         if (self.core && !force) {
             return;
         }
-        self.state = (atomic) STATE_STOPPED;
+        self.state = STATE_STOPPED;
         u64 handle = (u64) 0;
         if (SpinLock.tryLock(self.queueLock, (u64) 0)) {
             handle = self.osHandle;
