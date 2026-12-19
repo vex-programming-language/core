@@ -28,10 +28,23 @@
  * Prefer `core.re.Deque<T>` for tighter cache locality when stable node indices are
  * not needed.
  *
- * Memory & `#hotcode`: `construct`, `grow`, `allocSlot`, `pushFront`, and `pushBack`
- * allocate when growing capacity. `popFront`, `popBack`, `front`, `back`, `freeSlot`,
- * `len`, `isEmpty`, and `clear` never allocate (`#hotcode`-safe). Call
+ * How it works: stores nodes across parallel `vals`, `nextIdx`, `prevIdx`, `used`, and
+ * `freeList` slices. `allocSlot` pops from `freeList` in O(1) or bumps `nextBump`,
+ * doubling capacity via `grow` when full. `head` and `tail` track the list ends using
+ * `-1` as the sentinel.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `grow`, `allocSlot`, `pushFront`, and
+ * `pushBack` allocate when growing capacity. `popFront`, `popBack`, `front`, `back`,
+ * `freeSlot`, `len`, `isEmpty`, and `clear` never allocate (`#hotcode`-safe). Call
  * `deconstruct(list)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent mutation requires external synchronization.
+ * - Only exposes head/tail operations (`pushFront`, `pushBack`, `popFront`, `popBack`,
+ *   `front`, `back`); mid-list insertion, removal, and cursor iteration are not exposed.
+ * - `popFront`, `popBack`, `front`, and `back` abort via `System.crash(...)` when empty.
+ * - `freeSlot` assumes `idx` is a valid occupied slot without bounds-checking.
+ * - `clear()` resets all slots without deconstructing stored `T` values.
  *
  * Example:
  * ```vex
@@ -88,7 +101,7 @@ class LinkedList {
         self.prevIdx = i32[c];
         self.used = u8[c];
         self.freeList = i32[c];
-        for (bytes i = 0; i < c; i++) {
+        for (bytes i = 0; i < c && i < self.nextIdx.len && i < self.prevIdx.len; i++) {
             self.nextIdx[i] = -1;
             self.prevIdx[i] = -1;
         }
@@ -116,18 +129,18 @@ class LinkedList {
         u8[] newUsed = u8[newCap];
         i32[] newFree = i32[newCap];
 
-        for (bytes i = 0; i < oldCap; i++) {
+        for (bytes i = 0; i < oldCap && i < newVals.len && i < self.vals.len && i < newNext.len && i < self.nextIdx.len && i < newPrev.len && i < self.prevIdx.len && i < newUsed.len && i < self.used.len; i++) {
             newVals[i] = self.vals[i];
             newNext[i] = self.nextIdx[i];
             newPrev[i] = self.prevIdx[i];
             newUsed[i] = self.used[i];
         }
-        for (bytes i = oldCap; i < newCap; i++) {
-            newNext[i] = -1;
-            newPrev[i] = -1;
+        for (bytes j = oldCap; j < newCap && j < newNext.len && j < newPrev.len; j++) {
+            newNext[j] = -1;
+            newPrev[j] = -1;
         }
-        for (bytes i = 0; i < self.freeCount; i++) {
-            newFree[i] = self.freeList[i];
+        for (bytes k = 0; k < self.freeCount && k < newFree.len && k < self.freeList.len; k++) {
+            newFree[k] = self.freeList[k];
         }
 
         self.vals = newVals;
@@ -148,8 +161,12 @@ class LinkedList {
      */
     i32 allocSlot(self) {
         if (self.freeCount > 0) {
-            self.freeCount = self.freeCount - 1;
-            return self.freeList[self.freeCount];
+            bytes fIdx = self.freeCount - 1;
+            self.freeCount = fIdx;
+            if (fIdx >= self.freeList.len) {
+                System.crash("LinkedList.allocSlot: freeList out of bounds");
+            }
+            return self.freeList[fIdx];
         }
         if (self.nextBump >= self.cap) {
             self.grow();
@@ -169,11 +186,24 @@ class LinkedList {
      * @param idx  0-based slot index to release
      */
     fn freeSlot(self, i32 idx) {
-        self.used[idx] = 0;
-        self.nextIdx[idx] = -1;
-        self.prevIdx[idx] = -1;
-        self.freeList[self.freeCount] = idx;
-        self.freeCount = self.freeCount + 1;
+        if (idx < 0) {
+            return;
+        }
+        bytes uIdx = (bytes) idx;
+        if (uIdx < self.used.len) {
+            self.used[uIdx] = 0;
+        }
+        if (uIdx < self.nextIdx.len) {
+            self.nextIdx[uIdx] = -1;
+        }
+        if (uIdx < self.prevIdx.len) {
+            self.prevIdx[uIdx] = -1;
+        }
+        bytes fIdx = self.freeCount;
+        if (fIdx < self.freeList.len) {
+            self.freeList[fIdx] = idx;
+            self.freeCount = fIdx + 1;
+        }
     }
 
     /**
@@ -187,12 +217,22 @@ class LinkedList {
      */
     fn pushFront(self, T val) {
         i32 idx = self.allocSlot();
-        self.vals[idx] = val;
-        self.used[idx] = 1;
-        self.prevIdx[idx] = -1;
-        self.nextIdx[idx] = self.head;
-        if (self.head != -1) {
-            self.prevIdx[self.head] = idx;
+        if (idx < 0) {
+            System.crash("LinkedList.pushFront: negative slot index");
+        }
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.vals.len || uIdx >= self.used.len || uIdx >= self.prevIdx.len || uIdx >= self.nextIdx.len) {
+            System.crash("LinkedList.pushFront: slot out of bounds");
+        }
+        self.vals[uIdx] = val;
+        self.used[uIdx] = 1;
+        self.prevIdx[uIdx] = -1;
+        self.nextIdx[uIdx] = self.head;
+        if (self.head >= 0) {
+            bytes hIdx = (bytes) self.head;
+            if (hIdx < self.prevIdx.len) {
+                self.prevIdx[hIdx] = idx;
+            }
         } else {
             self.tail = idx;
         }
@@ -211,12 +251,22 @@ class LinkedList {
      */
     fn pushBack(self, T val) {
         i32 idx = self.allocSlot();
-        self.vals[idx] = val;
-        self.used[idx] = 1;
-        self.nextIdx[idx] = -1;
-        self.prevIdx[idx] = self.tail;
-        if (self.tail != -1) {
-            self.nextIdx[self.tail] = idx;
+        if (idx < 0) {
+            System.crash("LinkedList.pushBack: negative slot index");
+        }
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.vals.len || uIdx >= self.used.len || uIdx >= self.nextIdx.len || uIdx >= self.prevIdx.len) {
+            System.crash("LinkedList.pushBack: slot out of bounds");
+        }
+        self.vals[uIdx] = val;
+        self.used[uIdx] = 1;
+        self.nextIdx[uIdx] = -1;
+        self.prevIdx[uIdx] = self.tail;
+        if (self.tail >= 0) {
+            bytes tIdx = (bytes) self.tail;
+            if (tIdx < self.nextIdx.len) {
+                self.nextIdx[tIdx] = idx;
+            }
         } else {
             self.head = idx;
         }
@@ -234,16 +284,22 @@ class LinkedList {
      * @return removed front element
      */
     T popFront(self) {
-        if (self.head == -1) {
+        if (self.head < 0) {
             System.crash("LinkedList.popFront: list is empty");
-            return self.vals[0];
         }
         i32 idx = self.head;
-        T val = self.vals[idx];
-        i32 nxt = self.nextIdx[idx];
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.vals.len || uIdx >= self.nextIdx.len) {
+            System.crash("LinkedList.popFront: head slot out of bounds");
+        }
+        T val = self.vals[uIdx];
+        i32 nxt = self.nextIdx[uIdx];
         self.head = nxt;
-        if (nxt != -1) {
-            self.prevIdx[nxt] = -1;
+        if (nxt >= 0) {
+            bytes nIdx = (bytes) nxt;
+            if (nIdx < self.prevIdx.len) {
+                self.prevIdx[nIdx] = -1;
+            }
         } else {
             self.tail = -1;
         }
@@ -262,16 +318,22 @@ class LinkedList {
      * @return removed back element
      */
     T popBack(self) {
-        if (self.tail == -1) {
+        if (self.tail < 0) {
             System.crash("LinkedList.popBack: list is empty");
-            return self.vals[0];
         }
         i32 idx = self.tail;
-        T val = self.vals[idx];
-        i32 prv = self.prevIdx[idx];
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.vals.len || uIdx >= self.prevIdx.len) {
+            System.crash("LinkedList.popBack: tail slot out of bounds");
+        }
+        T val = self.vals[uIdx];
+        i32 prv = self.prevIdx[uIdx];
         self.tail = prv;
-        if (prv != -1) {
-            self.nextIdx[prv] = -1;
+        if (prv >= 0) {
+            bytes pIdx = (bytes) prv;
+            if (pIdx < self.nextIdx.len) {
+                self.nextIdx[pIdx] = -1;
+            }
         } else {
             self.head = -1;
         }
@@ -290,11 +352,14 @@ class LinkedList {
      * @return front element
      */
     T front(self) {
-        if (self.head == -1) {
+        if (self.head < 0) {
             System.crash("LinkedList.front: list is empty");
-            return self.vals[0];
         }
-        return self.vals[self.head];
+        bytes uIdx = (bytes) self.head;
+        if (uIdx >= self.vals.len) {
+            System.crash("LinkedList.front: head slot out of bounds");
+        }
+        return self.vals[uIdx];
     }
 
     /**
@@ -307,11 +372,14 @@ class LinkedList {
      * @return back element
      */
     T back(self) {
-        if (self.tail == -1) {
+        if (self.tail < 0) {
             System.crash("LinkedList.back: list is empty");
-            return self.vals[0];
         }
-        return self.vals[self.tail];
+        bytes uIdx = (bytes) self.tail;
+        if (uIdx >= self.vals.len) {
+            System.crash("LinkedList.back: tail slot out of bounds");
+        }
+        return self.vals[uIdx];
     }
 
     /**
@@ -346,7 +414,7 @@ class LinkedList {
      * @param self list instance
      */
     fn clear(self) {
-        for (bytes i = 0; i < self.cap; i++) {
+        for (bytes i = 0; i < self.cap && i < self.used.len && i < self.nextIdx.len && i < self.prevIdx.len; i++) {
             self.used[i] = 0;
             self.nextIdx[i] = -1;
             self.prevIdx[i] = -1;
