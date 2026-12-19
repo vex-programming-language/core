@@ -22,8 +22,19 @@
  * Exhaustive I/O failure reasons returned alongside `File` via
  * `coexist<File, IoError>`.
  *
- * Callers handle every error case explicitly with `switch` or `Type.is`
- * instead of checking null handles or catching runtime exceptions.
+ * Use `IoError` in `switch` arms when handling `File.open*` or `File.create` results
+ * instead of checking null handles or catching exceptions.
+ *
+ * How it works: defines 6 compiler-hashed `enum` variants (`NOT_FOUND`,
+ * `PERMISSION_DENIED`, `ALREADY_EXISTS`, `IS_DIR`, `IO_FAULT`, `INVALID_PATH`) mapped
+ * from OS error codes inside `core.io.File`.
+ *
+ * Memory, Ownership & `#hotcode`: 4-byte value enum with zero heap or arena
+ * allocations; comparisons and `switch` dispatch are `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Pure enum tag class with no fields or helper methods.
+ * - Does not carry raw OS `errno` codes or formatted OS error messages.
  *
  * Example:
  * ```vex
@@ -31,9 +42,12 @@
  * switch (res) {
  *     case File f: {
  *         File.close(f);
+ *         deconstruct(f);
  *     }
  *     case IoError err: {
- *         Console.print(IoError.describe(err));
+ *         if (err == IoError.NOT_FOUND) {
+ *             Console.println("missing config.toml");
+ *         }
  *     }
  * }
  * ```
