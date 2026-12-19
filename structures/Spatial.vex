@@ -19,13 +19,24 @@
 #package core.structures
 
 /**
- * Stateless 3D spatial hashing and Z-order (Morton) bit-interleaving utilities.
+ * Stateless 3D Z-order (Morton) bit-interleaving utility.
  *
- * Use `Spatial.morton3D(x, y, z)` to map 3D integer grid coordinates into a 64-bit
- * locality-preserving Morton code for BVH construction and spatial sorting.
+ * Use `Spatial.morton3D(x, y, z)` to map quantized 3D integer grid coordinates into a
+ * 63-bit locality-preserving Morton code for spatial sorting and `Bvh` construction.
  *
- * Memory & `#hotcode`: stateless utility class; every method runs in O(1) time with
- * zero allocations (`#hotcode`-safe).
+ * How it works:
+ * - Masks each `u32` coordinate to its low 21 bits (`& 0x1FFFFF`), spreads those 21 bits
+ *   into every third bit position of a `u64` via 5 shift-mask magic steps, and interleaves
+ *   them as `(spread(x) << 2) | (spread(y) << 1) | spread(z)`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stateless utility class with no `struct {}` and no allocations.
+ * - `morton3D` runs in O(1) time, is `#hotcode`-safe, and is thread-safe.
+ *
+ * Scope and Limitations:
+ * - Only the low 21 bits (`0 .. 2,097,151`) of each coordinate are encoded; upper 11 bits
+ *   of `x`, `y`, and `z` are silently discarded, and bit 63 of the returned `u64` is always `0`.
+ * - No inverse (`decodeMorton3D`) helper is provided in this class.
  *
  * Example:
  * ```vex
