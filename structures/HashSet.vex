@@ -1,0 +1,641 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.structures
+
+#import core.lang.Object
+#import core.re.Hash
+#import core.structures.Set
+
+/**
+ * General-purpose open-addressing hash set (`HashSet<T>`) supporting any primitive,
+ * `string`, or class-handle element type via `Object.hash` and `Object.equals`.
+ *
+ * Use `HashSet<T>` for O(1) amortized uniqueness tracking, deduplication, and set algebra
+ * (`addAll`, `removeAll`, `retainAll`, `isSubsetOf`, `isDisjoint`). Use
+ * `core.structures.HashMap<K, V>` when associating values with keys.
+ *
+ * How it works:
+ * - Stores parallel `keys`, `states` (`0` = empty, `1` = occupied, `2` = tombstone), and
+ *   mixed 64-bit `hashes` slices in a power-of-two table (minimum capacity 16).
+ * - Computes `Hash.mix64(Object.hash(value))` once per operation and uses linear probing
+ *   with tombstone reuse. Rehashes automatically at 70% combined load and frees old slices
+ *   on every `rehash` and `close`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct`, `add`, `addAll`, `reserve`, `rehash`, `shrinkToFit`, and `toArray` allocate
+ *   in the active arena (not `#hotcode`-safe).
+ * - `count`, `len`, `isEmpty`, `capacity`, `tombstoneCount`, `loadFactor`, `contains`,
+ *   `remove`, `removeAll`, `retainAll`, `isSubsetOf`, `isDisjoint`, and `clear` perform zero
+ *   allocations (`#hotcode`-safe).
+ * - Call `close(set)` then `deconstruct(set)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent mutation requires external synchronization.
+ * - Class-handle elements compare and hash by handle identity (`Object.equals` / `Object.hash`),
+ *   not deep field equality; `string` elements compare and hash by UTF-8 bytes.
+ * - `toArray(self)` allocates a fresh `T[]` slice that the caller must `deconstruct(...)`;
+ *   element order follows internal hash slots and is not insertion order.
+ * - `remove`, `clear`, and `close` do not recursively `deconstruct` stored `T` handles.
+ *
+ * Example:
+ * ```vex
+ * HashSet<string> tags = HashSet();
+ * tags.add("vex");
+ * tags.add("tui");
+ * bool has = tags.contains("vex");
+ * tags.close();
+ * deconstruct(tags);
+ * ```
+ *
+ * @field keys       element storage slice
+ * @field states     slot state slice (`0` = empty, `1` = occupied, `2` = tombstone)
+ * @field hashes     mixed 64-bit hashes per slot
+ * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
+ * @field count      number of currently occupied elements
+ * @field tombstones number of tombstone slots currently in the table
+ * @see core.structures.Set
+ * @see core.structures.HashMap
+ */
+class HashSet : Set {
+    struct<T> {
+        T[] keys,
+        u8[] states,
+        u64[] hashes,
+        bytes cap,
+        bytes count,
+        bytes tombstones
+    }
+
+    /**
+     * Rounds `requested` up to a power of two at least 16.
+     *
+     * @param self      collection instance
+     * @param requested minimum requested slot capacity
+     * @return power-of-two capacity >= 16
+     */
+    private bytes nextPow2(self, bytes requested) {
+        bytes c = 16;
+        while (c < requested && c < 4611686018427387904) {
+            c = c * 2;
+        }
+        return c;
+    }
+
+
+    /**
+     * Constructs an empty `HashSet<T>` with default initial capacity 16.
+     *
+     * Allocates 3 backing slices in the active arena (not `#hotcode`-safe).
+     */
+    construct() {
+        construct(16);
+    }
+
+    /**
+     * Constructs an empty `HashSet<T>` with power-of-two capacity `>= max(16, initialCap)`.
+     *
+     * Allocates 3 backing slices (`keys`, `states`, `hashes`) in the active arena
+     * (not `#hotcode`-safe).
+     *
+     * @param initialCap requested minimum capacity (rounded up to a power of two, >= 16)
+     */
+    construct(bytes initialCap) {
+        bytes c = self.nextPow2(initialCap);
+        self.keys = T[c];
+        self.states = u8[c];
+        self.hashes = u64[c];
+        self.cap = c;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Rebuilds the set at `newCap` slots, discarding tombstones and freeing old slices.
+     *
+     * `newCap` is rounded up to a power of two at least 16 and strictly greater than `count`.
+     * Complexity: O(oldCap + newCap) time and space.
+     *
+     * @param self   set instance
+     * @param newCap target capacity
+     */
+    fn rehash(self, bytes newCap) {
+        bytes target = self.nextPow2(newCap);
+        while (target <= self.count && target < 4611686018427387904) {
+            target = target * 2;
+        }
+        T[] oldKeys = self.keys;
+        u8[] oldStates = self.states;
+        u64[] oldHashes = self.hashes;
+        bytes oldCap = self.cap;
+
+        T[] newKeys = T[target];
+        u8[] newStates = u8[target];
+        u64[] newHashes = u64[target];
+        self.keys = newKeys;
+        self.states = newStates;
+        self.hashes = newHashes;
+        self.cap = target;
+        self.count = 0;
+        self.tombstones = 0;
+
+        bytes mask = target - 1;
+        for (bytes i = 0; i < oldCap && i < oldStates.len && i < oldHashes.len && i < oldKeys.len; i++) {
+            if (oldStates[i] == 1) {
+                u64 h = oldHashes[i];
+                bytes idx = (bytes) (h & (u64) mask);
+                while (idx < newStates.len && newStates[idx] == 1) {
+                    idx = (idx + 1) & mask;
+                }
+                if (idx < newKeys.len && idx < newStates.len && idx < newHashes.len) {
+                    newKeys[idx] = oldKeys[i];
+                    newStates[idx] = 1;
+                    newHashes[idx] = h;
+                    self.count = self.count + 1;
+                }
+            }
+        }
+
+        if (oldKeys.len > 0) {
+            deconstruct(oldKeys);
+        }
+        if (oldStates.len > 0) {
+            deconstruct(oldStates);
+        }
+        if (oldHashes.len > 0) {
+            deconstruct(oldHashes);
+        }
+    }
+
+    /**
+     * Ensures the set can hold at least `additional` more elements without rehashing.
+     *
+     * @param self       set instance
+     * @param additional number of additional elements planned for insertion
+     */
+    fn reserve(self, bytes additional) {
+        bytes needed = self.count + additional;
+        bytes minCap = (needed * 10) / 7 + 2;
+        if (minCap > self.cap) {
+            self.rehash(minCap);
+        }
+    }
+
+    /**
+     * Shrinks the backing table to the smallest power-of-two capacity (`>= 16`) keeping
+     * load below 70%, discarding all tombstones.
+     *
+     * @param self set instance
+     */
+    fn shrinkToFit(self) {
+        bytes minCap = (self.count * 10) / 7 + 2;
+        bytes target = self.nextPow2(minCap);
+        if (target < self.cap || self.tombstones > 0) {
+            self.rehash(target);
+        }
+    }
+
+    /**
+     * Ensures load threshold headroom before inserting a new element.
+     *
+     * @param self set instance
+     */
+    private fn ensureCapacity(self) {
+        if (self.cap < 16) {
+            self.rehash(16);
+            return;
+        }
+        if ((self.count + self.tombstones + 1) * 10 >= self.cap * 7) {
+            bytes nextCap = self.cap;
+            if ((self.count + 1) * 2 >= self.cap) {
+                nextCap = self.cap * 2;
+            }
+            self.rehash(nextCap);
+        }
+    }
+
+    /**
+     * Returns the number of live elements currently stored in the set.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return live element count (>= 0)
+     */
+    #override
+    bytes count(self) {
+        return self.count;
+    }
+
+    /**
+     * Alias for `count(self)`: returns the number of live elements in the set.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return live element count (>= 0)
+     */
+    bytes len(self) {
+        return self.count;
+    }
+
+    /**
+     * Returns true when the set contains zero elements.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return true when empty
+     */
+    #override
+    bool isEmpty(self) {
+        return self.count == 0;
+    }
+
+    /**
+     * Returns the current allocated power-of-two slot capacity of the hash table.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return allocated slot capacity (0 when closed)
+     */
+    bytes capacity(self) {
+        return self.cap;
+    }
+
+    /**
+     * Returns the number of tombstone slots currently in the table.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return tombstone count
+     */
+    bytes tombstoneCount(self) {
+        return self.tombstones;
+    }
+
+    /**
+     * Returns the current live load factor (`count / capacity`), or `0.0` when closed.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     * @return ratio in [0.0, 1.0]
+     */
+    f64 loadFactor(self) {
+        if (self.cap == 0) {
+            return 0.0;
+        }
+        return (f64) self.count / (f64) self.cap;
+    }
+
+    /**
+     * Inserts `value` if not already present.
+     *
+     * Returns `true` when newly inserted, or `false` when `value` was already a member.
+     * Complexity: O(1) amortized.
+     *
+     * @param self  set instance
+     * @param value element to insert
+     * @return true if newly inserted, false if already present
+     */
+    #override
+    bool add(self, T value) {
+        self.ensureCapacity();
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
+
+        u64 h = Hash.mix64(Object.hash(value));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+        bytes firstTomb = c;
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                bytes target = idx;
+                if (firstTomb < c && firstTomb < sts.len && firstTomb < ks.len && firstTomb < hs.len) {
+                    target = firstTomb;
+                    if (self.tombstones > 0) {
+                        self.tombstones = self.tombstones - 1;
+                    }
+                }
+                if (target < sts.len && target < ks.len && target < hs.len) {
+                    ks[target] = value;
+                    sts[target] = 1;
+                    hs[target] = h;
+                    self.count = self.count + 1;
+                    return true;
+                }
+                return false;
+            }
+            if (st == 1) {
+                if (hs[idx] == h && Object.equals(ks[idx], value)) {
+                    return false;
+                }
+            } else {
+                if (firstTomb == c) {
+                    firstTomb = idx;
+                }
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Reports whether `value` is currently a member of the set.
+     *
+     * Complexity: O(1) expected; zero allocations (`#hotcode`-safe).
+     *
+     * @param self  set instance
+     * @param value element to probe
+     * @return true if present, false otherwise
+     */
+    #override
+    bool contains(self, T value) {
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
+        u64 h = Hash.mix64(Object.hash(value));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], value)) {
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Removes `value` from the set and marks its slot as a tombstone.
+     *
+     * No-op returning `false` when absent. Does not deconstruct removed `T`.
+     * Complexity: O(1) expected; zero allocations (`#hotcode`-safe).
+     *
+     * @param self  set instance
+     * @param value element to remove
+     * @return true if present and removed, false otherwise
+     */
+    #override
+    bool remove(self, T value) {
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        u64[] hs = self.hashes;
+        bytes c = self.cap;
+        if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
+            return false;
+        }
+        u64 h = Hash.mix64(Object.hash(value));
+        bytes mask = c - 1;
+        bytes idx = (bytes) (h & (u64) mask);
+
+        for (bytes probe = 0; probe < c; probe++) {
+            if (idx >= sts.len || idx >= ks.len || idx >= hs.len) {
+                return false;
+            }
+            u8 st = sts[idx];
+            if (st == 0) {
+                return false;
+            }
+            if (st == 1 && hs[idx] == h && Object.equals(ks[idx], value)) {
+                sts[idx] = 2;
+                if (self.count > 0) {
+                    self.count = self.count - 1;
+                }
+                self.tombstones = self.tombstones + 1;
+                return true;
+            }
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
+    /**
+     * Copies all live elements into a newly allocated `T[]` slice of length `count(self)`.
+     *
+     * Caller owns the returned slice and must release it with `deconstruct(...)`.
+     *
+     * @param self set instance
+     * @return newly allocated slice of live elements
+     */
+    T[] toArray(self) {
+        bytes n = self.count;
+        T[] out = T[n];
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        bytes w = 0;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
+            if (sts[i] == 1) {
+                out[w] = ks[i];
+                w = w + 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Inserts every element of `other` into `self` (in-place union).
+     *
+     * @param self  destination set
+     * @param other source set
+     */
+    fn addAll(self, HashSet<T> other) {
+        if (Object.isNull(other) || other.count == 0) {
+            return;
+        }
+        self.reserve(other.count);
+        T[] ks = other.keys;
+        u8[] sts = other.states;
+        bytes c = other.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1) {
+                (fn) self.add(ks[i]);
+            }
+        }
+    }
+
+    /**
+     * Removes every element of `other` from `self` (in-place set difference).
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self  destination set
+     * @param other elements to subtract
+     */
+    fn removeAll(self, HashSet<T> other) {
+        if (Object.isNull(other) || other.count == 0 || self.count == 0) {
+            return;
+        }
+        T[] ks = other.keys;
+        u8[] sts = other.states;
+        bytes c = other.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1) {
+                (fn) self.remove(ks[i]);
+            }
+        }
+    }
+
+    /**
+     * Retains only elements that are also present in `other` (in-place intersection).
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self  destination set
+     * @param other set to intersect with
+     */
+    fn retainAll(self, HashSet<T> other) {
+        if (Object.isNull(other) || other.count == 0) {
+            self.clear();
+            return;
+        }
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1 && !HashSet.contains(other, ks[i])) {
+                sts[i] = 2;
+                if (self.count > 0) {
+                    self.count = self.count - 1;
+                }
+                self.tombstones = self.tombstones + 1;
+            }
+        }
+    }
+
+    /**
+     * Reports whether every element of `self` is also a member of `other`.
+     *
+     * Returns `true` when `self` is empty. Zero allocations (`#hotcode`-safe).
+     *
+     * @param self  candidate subset
+     * @param other candidate superset
+     * @return true when `self` is a subset of `other`
+     */
+    bool isSubsetOf(self, HashSet<T> other) {
+        if (self.count == 0) {
+            return true;
+        }
+        if (Object.isNull(other) || self.count > other.count) {
+            return false;
+        }
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1 && !HashSet.contains(other, ks[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Reports whether `self` and `other` share zero common elements.
+     *
+     * Zero allocations (`#hotcode`-safe).
+     *
+     * @param self  first set
+     * @param other second set
+     * @return true when intersection is empty
+     */
+    bool isDisjoint(self, HashSet<T> other) {
+        if (self.count == 0 || Object.isNull(other) || other.count == 0) {
+            return true;
+        }
+        T[] ks = self.keys;
+        u8[] sts = self.states;
+        bytes c = self.cap;
+        for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
+            if (sts[i] == 1 && HashSet.contains(other, ks[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Marks all slots empty (`0`) and zeroes `count` and `tombstones` without freeing capacity.
+     *
+     * Complexity: O(cap) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self set instance
+     */
+    #override
+    fn clear(self) {
+        u8[] sts = self.states;
+        for (bytes i = 0; i < sts.len; i++) {
+            sts[i] = 0;
+        }
+        self.count = 0;
+        self.tombstones = 0;
+    }
+
+    /**
+     * Releases all backing slices back to the active arena idempotently.
+     *
+     * Invoked automatically by `deconstruct(set)`; safe to call explicitly beforehand.
+     * Does not recursively deconstruct stored `T` handles.
+     *
+     * @param self set instance
+     */
+    #override
+    fn close(self) {
+        if (self.keys.len > 0) {
+            deconstruct(self.keys);
+            self.keys = {};
+        }
+        if (self.states.len > 0) {
+            deconstruct(self.states);
+            self.states = {};
+        }
+        if (self.hashes.len > 0) {
+            deconstruct(self.hashes);
+            self.hashes = {};
+        }
+        self.cap = 0;
+        self.count = 0;
+        self.tombstones = 0;
+    }
+}
