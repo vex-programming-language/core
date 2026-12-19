@@ -24,13 +24,26 @@
  * Fixed-stride generational slot pool with O(1) claim/release and automatic doubling.
  *
  * Use `BitPool<T>` when you need stable, ABA-safe handles to pooled objects without
- * raw pointers. Each slot pairs its 32-bit index with a 32-bit generation counter
- * (starting at 1; 0 is reserved as invalid) that increments on every `release` so
- * stale handles are rejected in O(1) time.
+ * raw pointers. Use `core.structures.SparseSet` when you need dense iteration over
+ * integer IDs without generational handle validation.
  *
- * Memory & `#hotcode`: `construct` and `grow` (triggered on `claim` when full) allocate
- * parallel arena slices. `isAlive`, `generation`, `get`, `set`, `release`, and `live`
- * never allocate and are `#hotcode`-safe. Call `deconstruct(pool)` when done.
+ * How it works: maintains parallel `slots`, `gens`, `used`, and `freeList` slices. Each
+ * slot pairs its 0-based index with a 32-bit generation counter (initialized to 1; 0 is
+ * permanently reserved as invalid) that increments on every `release` so stale handles
+ * are rejected in O(1) time. Released indices are pushed onto a LIFO `freeList` for reuse,
+ * and capacity doubles automatically when `nextBump == cap`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` and `grow` (triggered on `claim` when full)
+ * allocate 4 parallel arena slices. `isAlive`, `generation`, `get`, `set`, `release`, and
+ * `live` never allocate and are `#hotcode`-safe. Call `deconstruct(pool)` when done.
+ *
+ * Scope and Limitations:
+ * - Single-threaded only; concurrent `claim`/`release`/`get`/`set` requires external sync.
+ * - `get` aborts via `System.crash(...)` on invalid or stale `(idx, gen)` pairs, whereas
+ *   `set` and `release` return `false` and `generation` returns `0`.
+ * - Generation counters wrap from `0xFFFFFFFF` back to `1` (skipping `0`), so 2^32 - 1
+ *   releases on the exact same slot can theoretically alias an old handle.
+ * - `release` and `deconstruct` do not invoke `deconstruct` on stored `T` values.
  *
  * Example:
  * ```vex
@@ -83,7 +96,7 @@ class BitPool {
         self.gens = u32[c];
         self.used = u8[c];
         self.freeList = i32[c];
-        for (bytes i = 0; i < c; i++) {
+        for (bytes i = 0; i < c && i < self.gens.len; i++) {
             self.gens[i] = 1;
         }
         self.cap = c;
@@ -108,16 +121,16 @@ class BitPool {
         u8[] newUsed = u8[newCap];
         i32[] newFree = i32[newCap];
 
-        for (bytes i = 0; i < oldCap; i++) {
+        for (bytes i = 0; i < oldCap && i < newSlots.len && i < self.slots.len && i < newGens.len && i < self.gens.len && i < newUsed.len && i < self.used.len; i++) {
             newSlots[i] = self.slots[i];
             newGens[i] = self.gens[i];
             newUsed[i] = self.used[i];
         }
-        for (bytes i = oldCap; i < newCap; i++) {
-            newGens[i] = 1;
+        for (bytes j = oldCap; j < newCap && j < newGens.len; j++) {
+            newGens[j] = 1;
         }
-        for (bytes i = 0; i < self.freeCount; i++) {
-            newFree[i] = self.freeList[i];
+        for (bytes k = 0; k < self.freeCount && k < newFree.len && k < self.freeList.len; k++) {
+            newFree[k] = self.freeList[k];
         }
 
         self.slots = newSlots;
@@ -141,20 +154,34 @@ class BitPool {
      */
     i32 claim(self) {
         if (self.freeCount > 0) {
-            self.freeCount = self.freeCount - 1;
-            i32 idx = self.freeList[self.freeCount];
-            self.used[idx] = 1;
+            bytes fIdx = self.freeCount - 1;
+            self.freeCount = fIdx;
+            if (fIdx >= self.freeList.len) {
+                System.crash("BitPool.claim: freeList out of bounds");
+            }
+            i32 idx = self.freeList[fIdx];
+            if (idx < 0) {
+                System.crash("BitPool.claim: negative slot index");
+            }
+            bytes uIdx = (bytes) idx;
+            if (uIdx >= self.used.len) {
+                System.crash("BitPool.claim: used slice out of bounds");
+            }
+            self.used[uIdx] = 1;
             self.liveCount = self.liveCount + 1;
             return idx;
         }
         if (self.nextBump >= self.cap) {
             self.grow();
         }
-        i32 idx = (i32) self.nextBump;
-        self.nextBump = self.nextBump + 1;
-        self.used[idx] = 1;
+        bytes bump = self.nextBump;
+        self.nextBump = bump + 1;
+        if (bump >= self.used.len) {
+            System.crash("BitPool.claim: bump out of bounds");
+        }
+        self.used[bump] = 1;
         self.liveCount = self.liveCount + 1;
-        return idx;
+        return (i32) bump;
     }
 
     /**
@@ -172,17 +199,24 @@ class BitPool {
      * @see BitPool.isAlive
      */
     bool release(self, i32 idx, u32 gen) {
-        if (!self.isAlive(idx, gen)) {
+        if (!self.isAlive(idx, gen) || idx < 0) {
             return false;
         }
-        self.used[idx] = 0;
-        u32 nextGen = self.gens[idx] + 1;
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.used.len || uIdx >= self.gens.len) {
+            return false;
+        }
+        self.used[uIdx] = 0;
+        u32 nextGen = self.gens[uIdx] + 1;
         if (nextGen == 0) {
             nextGen = 1;
         }
-        self.gens[idx] = nextGen;
-        self.freeList[self.freeCount] = idx;
-        self.freeCount = self.freeCount + 1;
+        self.gens[uIdx] = nextGen;
+        bytes fIdx = self.freeCount;
+        if (fIdx < self.freeList.len) {
+            self.freeList[fIdx] = idx;
+            self.freeCount = fIdx + 1;
+        }
         self.liveCount = self.liveCount - 1;
         return true;
     }
@@ -199,10 +233,14 @@ class BitPool {
      * @return true if slot is live at `gen`
      */
     bool isAlive(self, i32 idx, u32 gen) {
-        if (idx < 0 || (bytes) idx >= self.cap || gen == 0) {
+        if (idx < 0 || gen == 0) {
             return false;
         }
-        return self.used[idx] != 0 && self.gens[idx] == gen;
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.cap || uIdx >= self.used.len || uIdx >= self.gens.len) {
+            return false;
+        }
+        return self.used[uIdx] != 0 && self.gens[uIdx] == gen;
     }
 
     /**
@@ -216,10 +254,14 @@ class BitPool {
      * @return current generation (>= 1), or 0 if `idx` is out of bounds
      */
     u32 generation(self, i32 idx) {
-        if (idx < 0 || (bytes) idx >= self.cap) {
+        if (idx < 0) {
             return 0;
         }
-        return self.gens[idx];
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.cap || uIdx >= self.gens.len) {
+            return 0;
+        }
+        return self.gens[uIdx];
     }
 
     /**
@@ -236,11 +278,14 @@ class BitPool {
      * @see BitPool.set
      */
     T get(self, i32 idx, u32 gen) {
-        if (!self.isAlive(idx, gen)) {
+        if (!self.isAlive(idx, gen) || idx < 0) {
             System.crash("BitPool.get: invalid or stale slot");
-            return self.slots[0];
         }
-        return self.slots[idx];
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.slots.len) {
+            System.crash("BitPool.get: slot out of bounds");
+        }
+        return self.slots[uIdx];
     }
 
     /**
@@ -257,10 +302,14 @@ class BitPool {
      * @see BitPool.get
      */
     bool set(self, i32 idx, u32 gen, T val) {
-        if (!self.isAlive(idx, gen)) {
+        if (!self.isAlive(idx, gen) || idx < 0) {
             return false;
         }
-        self.slots[idx] = val;
+        bytes uIdx = (bytes) idx;
+        if (uIdx >= self.slots.len) {
+            return false;
+        }
+        self.slots[uIdx] = val;
         return true;
     }
 
