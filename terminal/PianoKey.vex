@@ -27,9 +27,21 @@
  * Use `PianoKey` to track active MIDI note velocities (`0 .. 127`) and compute pitch
  * class, octave, or A4=440 Hz equal-temperament frequencies (`frequency`, `equalTemperamentHz`).
  *
- * Memory & `#hotcode`: `construct` allocates the note table; frequency, pitchClass,
- * octave, and note queries perform zero allocations (`#hotcode`-safe). Call `close(self)`
- * and `deconstruct(pk)` when done.
+ * How it works: maintains 128-element `velocities` and `pressures` slices indexed by
+ * MIDI note number, tracks `activeNotesCount`, pitch bend, mod wheel, and sustain pedal,
+ * and computes 12-TET frequencies as `440.0 * 2^((note - 69) / 12)`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the 128-slot note slices in the
+ * active arena (not `#hotcode`-safe). Frequency, pitchClass, octave, `processEvent`, and
+ * note queries perform zero allocations (`#hotcode`-safe). Always call `close(self)`
+ * before `deconstruct(pk)`.
+ *
+ * Scope and Limitations:
+ * - Fixed `MAX_NOTES = 128` (`0..127`); `frequency` clamps `note >= 128` to `127`, and
+ *   `processEvent` / `isNoteOn` / `noteVelocity` ignore out-of-range notes.
+ * - `processEvent` substitutes a default velocity of `0.8` when `isDown == true` and
+ *   `velocity <= 0.0`.
+ * - Single-threaded only; concurrent note updates require external synchronization.
  *
  * Example:
  * ```vex
