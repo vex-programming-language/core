@@ -22,19 +22,38 @@
 /**
  * Fixed-capacity binary min-heap pairing `i32` item IDs with `f32` priorities.
  *
- * Use `MinHeap` for priority queues, Dijkstra pathfinding, and event schedulers where
- * fixed capacity prevents silent growth in `#hotcode` paths. Exhaustion events are
- * counted via `exhaustionCount(self)`.
+ * Use `MinHeap` for priority queues and event schedulers where fixed capacity prevents
+ * silent growth inside `#hotcode` loops. Refused insertions are tracked via
+ * `exhaustionCount(self)`.
  *
- * Memory & `#hotcode`: `construct` allocates the fixed-capacity heap arrays once. All
- * `push`, `pop`, `peek`, and size queries perform zero allocations (`#hotcode`-safe).
- * Release with `deconstruct(h)`.
+ * How it works:
+ * - Stores `(item, priority)` pairs in 1-based parallel slices (`items` and `priorities` of
+ *   length `capacity + 1`; slot `0` is unused) so parent/child indices are `i / 2`, `2 * i`,
+ *   and `2 * i + 1`.
+ * - `push` appends at `size + 1` and restores the min-heap invariant via `siftUp` in O(log N);
+ *   `popItem` returns `items[1]`, moves the tail to slot `1`, and calls `siftDown` in O(log N).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates `items[capacity + 1]` and `priorities[capacity + 1]` once (default
+ *   capacity is 16).
+ * - All post-construction methods (`push`, `popItem`, `peekItem`, `size`, `capacity`, `isEmpty`,
+ *   `exhaustionCount`) perform zero allocations and are `#hotcode`-safe.
+ * - Call `close(self)` before `deconstruct(h)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Capacity never grows; `push` returns `0` and increments `exhaustionCount` when full.
+ * - `popItem` and `peekItem` return `0` when empty, which is indistinguishable from a legitimate
+ *   item ID of `0`; callers storing `0` should guard with `!h.isEmpty()`.
+ * - No `decreaseKey` or arbitrary removal; ties between equal priorities are not FIFO-stable.
+ * - Single-threaded; wrap externally for concurrent access.
  *
  * Example:
  * ```vex
  * MinHeap h = MinHeap(32);
  * h.push(1, 0.5);
  * h.push(2, 0.1);
+ * i32 top = h.popItem();
+ * h.close();
  * deconstruct(h);
  * ```
  *
@@ -213,9 +232,10 @@ class MinHeap {
     }
 
     /**
-     * Pushes (item, priority) onto the heap.
+     * Pushes `(item, priority)` onto the heap.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(log N) time, zero allocations (`#hotcode`-safe). Increments `exhaustionCount` and
+     * returns `0` without crashing when the heap is full.
      *
      * @param self     heap instance
      * @param item     item identifier
@@ -244,9 +264,10 @@ class MinHeap {
     }
 
     /**
-     * Pops and returns the lowest-priority item, or 0 if empty.
+     * Pops and returns the lowest-priority item, or `0` if empty.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * O(log N) time, zero allocations (`#hotcode`-safe). Check `isEmpty(self)` first if
+     * `0` is a valid item ID in your domain.
      *
      * @param self heap instance
      * @return lowest-priority item, or 0 if empty
