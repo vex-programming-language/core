@@ -19,16 +19,33 @@
 #package core.primitive
 
 /**
- * GPU-pure compute kernel value type dispatching a statically typed `#discrete fn(T...)` kernel.
+ * GPU-pure compute kernel value type wrapping a statically typed `#discrete fn(T...)` kernel.
  *
- * Use `parallel<T...>` for data-parallel workloads designed for Metal, CUDA, or WGSL
- * compute lowering (with deterministic CPU fallback when running without a GPU
- * backend). Every type in `T...` maps directly to a statically typed GPU buffer or
- * uniform parameter with zero `any` boxing. Use `core.primitive.future<T>` for
- * asynchronous host tasks.
+ * Use `parallel<T...>` for data-parallel compute kernels lowered to Metal,
+ * Vulkan/WGSL, or deterministic CPU worker lanes with zero `any` boxing. Use
+ * `core.graphics.GpuCompute` for explicit GPU pipeline objects and
+ * `core.primitive.Future` (`future<T>`) for general asynchronous host tasks.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- initialization and dispatch
- * perform zero heap allocations (`#hotcode`-safe).
+ * How it works: stores a captureless `#discrete fn(T...) kernel` function
+ * pointer and an optional `u32 count` dispatch count on the stack. Every type
+ * in `T...` maps directly to a statically typed buffer view or scalar uniform
+ * parameter. `Parallel.run(job, args...)` invokes `self.kernel(args)` once when
+ * `self.count == 0`, or `self.count` times when `self.count > 0` (no-op when
+ * `self.kernel == null`).
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- initialization,
+ * dispatch, and lane configuration perform zero heap allocations (`#hotcode`-safe).
+ * Never requires `deconstruct(...)`.
+ *
+ * Scope and Limitations:
+ * - Bound `kernel` must be annotated `#discrete` (captureless, zero allocations,
+ *   no host I/O, no `sync<T>`, no recursion, no `string`/`any`/heap class handles).
+ * - Calling `run` when `self.kernel == null` silently does nothing (does not trap).
+ * - `setCPULanes(lanes)` mutates process-wide CPU worker lane configuration for
+ *   `#discrete` CPU fallback (`0` resets to `min(4, hostCores)`, `1` forces
+ *   single-threaded inline execution, `1..64` sets an explicit lane count).
+ * - `Parallel.run` does not synchronize overlapping writes to the same output
+ *   slice indices; callers must partition output slices cleanly.
  *
  * Example:
  * ```vex
@@ -43,9 +60,10 @@
  * ```
  *
  * @field kernel captureless `#discrete` compute kernel taking typed `T...` parameters
- * @field count  optional dispatch count (defaults to 1 invocation when 0)
- * @see core.primitive.future
- * @see core.primitive.sync
+ * @field count  optional invocation count (`0` defaults to `1` invocation)
+ * @see core.primitive.Future
+ * @see core.primitive.Sync
+ * @see core.graphics.GpuCompute
  */
 class Parallel<T...> {
 
@@ -58,12 +76,13 @@ class Parallel<T...> {
     }
 
     /**
-     * Returns the configured dispatch count.
+     * Returns the configured invocation count stored in `self.count`.
      *
+     * Note that a return value of `0` means `run` defaults to `1` invocation.
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self parallel instance
-     * @return configured dispatch count
+     * @return configured dispatch count (`0` = default single invocation)
      */
     #hotcode
     u32 laneCount(self) {
@@ -71,10 +90,11 @@ class Parallel<T...> {
     }
 
     /**
-     * Dispatches `kernel` with the statically typed `T...` argument pack.
+     * Dispatches `self.kernel` with the statically typed `T...` argument pack.
      *
-     * Runs once when `self.count == 0`, or `self.count` times when `self.count > 0`.
-     * Zero heap allocations (`#hotcode`-safe).
+     * Executes `1` time when `self.count == 0`, or `self.count` times when
+     * `self.count > 0`. Does nothing if `self.kernel == null`. Zero heap
+     * allocations (`#hotcode`-safe).
      *
      * @param self parallel instance
      * @param args statically typed arguments matching `T...`
@@ -90,18 +110,19 @@ class Parallel<T...> {
     }
 
     /**
-     * Configures the CPU worker lane count used for `#discrete` CPU dispatch.
+     * Configures the process-wide CPU worker lane count for `#discrete` CPU dispatch.
      *
-     * Defaults to `min(4, hostCores)` when not called or when `lanes == 0`.
-     * Passing `1` forces single-threaded inline execution. Zero allocations (`#hotcode`-safe).
+     * Passing `0` restores the default `min(4, hostCores)`; passing `1` forces
+     * single-threaded inline execution; values `1..64` request an explicit lane
+     * count. Zero allocations (`#hotcode`-safe).
      *
-     * @param lanes requested CPU lane count (`0` = default 4-lane auto, `1..64` = explicit lanes)
+     * @param lanes requested CPU lane count (`0` = auto, `1..64` = explicit lanes)
      */
     #hotcode
     #intrinsic fn setCPULanes(u32 lanes);
 
     /**
-     * Returns the active CPU worker lane count used for `#discrete` CPU dispatch.
+     * Returns the active process-wide CPU worker lane count used for `#discrete` CPU dispatch.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
