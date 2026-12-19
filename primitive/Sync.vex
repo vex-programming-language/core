@@ -23,13 +23,34 @@
  *
  * Use `sync<T>` directly like a plain value (`shared = val;`, `T v = shared;`)
  * when multiple threads access a composite value, `array<T>`, or boxed object
- * that cannot fit in a single lock-free `atomic<T>` instruction. Synchronization
- * is owned by the type itself -- user code never calls `tryLock`, `unlock`, or
- * manual spinlocks.
+ * that cannot fit in a single lock-free `atomic<T>` instruction. Use
+ * `core.primitive.Atomic` (`atomic<T>`) for lock-free scalar counters and flags,
+ * and `core.primitive.Mail` (`mail<T>`) for wait-free SPSC snapshot passing.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * on construction; runtime serialization uses an OS parking lock rather than a
- * busy-spin loop.
+ * How it works: `vexc` lowers `sync<T>` to a stack struct holding `T value` and
+ * a zero-initializable `VexSyncLock locked` field. Every read, plain write,
+ * compound assignment, and `++`/`--` acquires `locked` via `vex_sync_lock` and
+ * releases it via `vex_sync_unlock`. `vex_sync_lock` uses a hybrid spin-then-park
+ * strategy: an uncontended fast-path try-lock, a short bounded CPU-yield spin
+ * (40 iterations) for bursty handoffs, and OS-level parking (`os_unfair_lock` on
+ * macOS, `futex` on Linux, `SRWLOCK` on Windows) so contended waiters sleep at
+ * 0% CPU and participate in OS priority-inversion avoidance. User code never
+ * calls `tryLock` or `unlock`.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation on construction, read, or write. Zero-initialization (`{0}`) is the
+ * unlocked state, so `sync<T>` never requires `deconstruct(...)` for scalar
+ * payloads.
+ *
+ * Scope and Limitations:
+ * - Each read or write acquires and releases the lock around a single access;
+ *   compound multi-step transactions across multiple statements are not
+ *   atomically grouped unless guarded by a higher-level lock.
+ * - Copying `T` out on read (`T v = shared;`) copies the handle/value only --
+ *   mutating fields of a retrieved class handle afterwards is not guarded by
+ *   `sync<T>`'s lock.
+ * - Reassigning `sync<T>` to `null` zeroes `self.value` under the lock without
+ *   calling `deconstruct(...)` on a previously stored owned handle.
  *
  * Example:
  * ```vex
@@ -39,8 +60,9 @@
  * ```
  *
  * @field value protected payload managed under exclusive access
- * @see core.primitive.atomic
- * @see core.primitive.future
+ * @see core.primitive.Atomic
+ * @see core.primitive.Mail
+ * @see core.primitive.Future
  */
 class Sync<T> {
 
