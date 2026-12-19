@@ -27,11 +27,31 @@
  * Use `Random` for procedural generation, shuffling, parallel Monte Carlo workers
  * (via `Engine.xoshiro` + `jump()`), and repeatable simulations. Seed explicitly via
  * `Random(seed)` or `Random(seed, engine)` for deterministic streams. Use
- * `core.security.SecureRandom` instead for cryptographic keys or tokens.
+ * `core.security.SecureRandom` instead for cryptographic keys, nonces, or tokens.
  *
- * Memory & `#hotcode`: `construct` allocates the PRNG state handle. All `next*`,
- * `jump`, `longJump`, and range sampling methods run in O(1) time with zero
- * allocations (`#hotcode`-safe). Release with `deconstruct(rng)`.
+ * How it works:
+ * - Embeds 4 selectable 64-bit PRNG algorithms in one handle: `Engine.murmur` (`Hash.mix64`
+ *   counter stream), `Engine.xorshift` (xorshift64*), `Engine.pcg` (128-bit PCG64 XSH-RR),
+ *   and `Engine.xoshiro` (256-bit xoshiro256++ expanded from the 64-bit seed via SplitMix64).
+ * - `Random()` seeds `Engine.xoshiro` from class-private `vex_os_random_u64()`;
+ *   `Random(seed)` deterministically selects an engine via `Hash.mix64(seed) % 4`.
+ * - `jump()` / `longJump()` apply 2^128 / 2^192 jump polynomials on `Engine.xoshiro` (or
+ *   advance 1024 / 4096 steps on other engines) to partition parallel streams.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates the `Random` handle in the active arena (not `#hotcode`-safe).
+ * - All post-construction sampling and jump methods (`nextLong`, `nextRange`, `nextInt`,
+ *   `nextFloat`, `nextDouble`, `nextNDCFloat`, `nextChar`, `getWeight`, `samplePool`,
+ *   `jump`, `longJump`, `engine`) perform zero allocations and are `#hotcode`-safe.
+ * - Release with `deconstruct(rng)`.
+ *
+ * Scope and Limitations:
+ * - Not cryptographically secure; never use for secrets, auth tokens, or encryption keys.
+ * - `#extern "vex_os_shim.h"` (`vex_os_random_u64`) is strictly class-private.
+ * - `nextRange(bound)` uses unbiased rejection sampling (`0` when `bound <= 1`), whereas
+ *   `nextChar`, `getWeight`, and `samplePool` use modulo over 63 bits (`& 0x7FFFFFFFFFFFFFFF`),
+ *   which has negligible bias for small bounds.
+ * - Single-threaded mutable state; give each worker thread its own jumped `Random` instance.
  *
  * Example:
  * ```vex
@@ -49,10 +69,10 @@
  * @field counter sequence index used by the murmur engine
  * @field engine  active generator algorithm
  * @see core.security.SecureRandom
- * @see core.lang.Probable
+ * @see core.primitive.Probable
  */
 class Random {
-    extern "vex_os_shim.h" {
+    #extern "vex_os_shim.h" {
         u64 vex_os_random_u64();
     }
 
@@ -140,7 +160,7 @@ class Random {
             case 1: { return Engine.xorshift; }
             case 2: { return Engine.pcg; }
             case 3: { return Engine.xoshiro; }
-            default: { return Engine.murmur; }
+            else: { return Engine.murmur; }
         }
     }
 
@@ -178,7 +198,7 @@ class Random {
                     self.seed = GOLDEN_RATIO_64;
                 }
             }
-            default: {
+            else: {
                 self.seed = seed;
             }
         }
@@ -405,7 +425,7 @@ class Random {
             case Engine.xorshift: { return xorshift64StarStep(self); }
             case Engine.pcg: { return pcg64Step(self); }
             case Engine.xoshiro: { return xoshiro256ppStep(self); }
-            default: { return murmurStep(self); }
+            else: { return murmurStep(self); }
         }
     }
 
