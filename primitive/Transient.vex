@@ -21,17 +21,35 @@
 /**
  * Ephemeral, non-swappable, burn-at-any-time secret primitive wrapper.
  *
- * `transient<T>` combines `secure<T>` guard-paged virtual memory isolation with
- * `mlock` RAM pinning (when permitted by the OS) so passwords, session tokens,
- * and cryptographic keys never touch swap. Unlike `secure<T>`, a `transient<T>`
- * secret can be destroyed at any moment via `Transient.burn(x)`: the payload is
- * immediately zeroed, unlocked, and unmapped, `Transient.isAlive(x)` becomes
- * `false`, and any subsequent read safely yields a zeroed `T` rather than a
- * use-after-free. Release the control block with `deconstruct(x)`.
+ * Use `transient<T>` for passwords, session tokens, auth cookies, and
+ * cryptographic keys that must never touch OS swap and must be destroyable on
+ * demand via `Transient.burn(x)`. Use `core.primitive.Secure` (`secure<T>`) for
+ * longer-lived guard-paged isolation that does not require `mlock` RAM pinning.
  *
- * Memory & `#hotcode`: initialization maps and attempts to `mlock` an isolated
- * guard-paged region (not `#hotcode`-safe). Reads (`T v = t;`), writes (`t = v;`),
- * `burn`, `wipe`, `equals`, and metadata queries perform zero heap allocations.
+ * How it works: on first write/initialization, `vex_transient_alloc` maps a
+ * guard-paged virtual memory region (`PROT_NONE` leading and trailing pages)
+ * and attempts to pin the payload page in RAM with `mlock`. Reads (`T v = t;`)
+ * copy via `vex_transient_read`; writes (`t = v;`) copy via `vex_transient_write`
+ * and scrub the temporary stack staging copy with `vex_secure_wipe_mem`. Calling
+ * `Transient.burn(t)` immediately zeroes, `munlock`s, and unmaps the payload
+ * pages while keeping the control handle valid until `deconstruct(t)`.
+ *
+ * Memory, Ownership & `#hotcode`: initialization performs OS `mmap` + `mlock`
+ * (at least 3 OS pages -- not `#hotcode`-safe). Subsequent reads, writes, `burn`,
+ * `wipe`, constant-time `equals`, and metadata queries perform zero heap
+ * allocations (`#hotcode`-safe). Always call `deconstruct(t)` to release the
+ * control block even after calling `Transient.burn(t)`.
+ *
+ * Scope and Limitations:
+ * - `mlock` is best-effort and subject to OS `RLIMIT_MEMLOCK` limits; check
+ *   `Transient.isLocked(t)` if strict non-swappable pinning is mandatory.
+ * - After `burn(t)`, `isAlive(t)` returns `false` and subsequent reads safely
+ *   yield zero-initialized `T` (`{0}`) rather than crashing.
+ * - Page-granularity memory cost (minimum 3 OS pages per instance); do not
+ *   wrap thousands of tiny per-element fields individually.
+ * - Only pins and wipes the flat `sizeof(T)` value inside the box -- heap
+ *   objects referenced by a handle stored in `T` are not pinned or wiped.
+ * - Not thread-safe for concurrent mutation across threads.
  *
  * Example:
  * ```vex
@@ -42,7 +60,7 @@
  * ```
  *
  * @field value    compile-time typed payload mirror for `T`
- * @field box      opaque native transient box handle (0 when unallocated/released)
+ * @field box      opaque native transient box handle (`0` when unallocated/released)
  * @field elemSize size in bytes of the ephemeral `T` payload
  * @see core.primitive.Secure
  * @see core.primitive.Virtual
@@ -62,20 +80,21 @@ class Transient<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this transient secret is still live and has not been burned.
+     * Reports whether this transient secret is still mapped and has not been burned.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self transient instance
-     * @return true when the secret payload is still mapped and unburned
+     * @return true when the secret payload is live and unburned, or false after `burn` or release
      */
     #hotcode
     #intrinsic
     bool isAlive(self);
 
     /**
-     * Reports whether the underlying secret pages are pinned in RAM via `mlock`.
+     * Reports whether the underlying secret pages are currently pinned in RAM via `mlock`.
      *
+     * May return `false` if OS `RLIMIT_MEMLOCK` prevented locking or after `burn(self)`.
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self transient instance
@@ -88,8 +107,10 @@ class Transient<T> {
     /**
      * Immediately zeroes, unlocks, and unmaps the secret payload pages.
      *
-     * Idempotent. After burning, `isAlive(self)` returns `false` and reads return
-     * a zero-initialized `T`. Still call `deconstruct(self)` to free the handle.
+     * Idempotent: calling `burn` multiple times is safe. After burning,
+     * `isAlive(self)` returns `false` and subsequent reads return zero-initialized
+     * `T` (`{0}`). Caller must still invoke `deconstruct(self)` to release the
+     * control block.
      *
      * @param self transient instance
      */
@@ -98,9 +119,12 @@ class Transient<T> {
     fn burn(self);
 
     /**
-     * Zeroes the secret payload bytes in place without unmapping the region.
+     * Zeroes the secret payload bytes in place using an un-optimizable wipe
+     * without unmapping the region.
      *
-     * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
+     * Unlike `burn(self)`, the secret remains mapped (`isAlive(self) == true`)
+     * and reusable for future writes. O(sizeof(T)) time, zero allocations
+     * (`#hotcode`-safe).
      *
      * @param self transient instance
      */
@@ -109,7 +133,8 @@ class Transient<T> {
     fn wipe(self);
 
     /**
-     * Compares two `transient<T>` values in constant time over their payload bytes.
+     * Compares two `transient<T>` values in constant time over their payload bytes
+     * to avoid timing side channels.
      *
      * O(sizeof(T)) time, zero allocations (`#hotcode`-safe).
      *
@@ -122,9 +147,9 @@ class Transient<T> {
     bool equals(self, transient<T> other);
 
     /**
-     * Returns the byte size of the `T` payload stored in this transient wrapper.
+     * Returns the byte size of the `T` payload stored in this transient wrapper (`self.elemSize`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Returns `0` when unallocated. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self transient instance
      * @return element payload size in bytes
