@@ -1,0 +1,473 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package core.io
+
+#import core.io.FileWatchEvent
+#import core.io.FileWatchKind
+#import core.io.FileWatchProps
+#import core.lang.Object
+#import core.lang.String
+#import core.structures.ArrayList
+#import core.structures.StringMap
+
+/**
+ * Cross-platform OS filesystem event watcher (`core.io.FileWatcher`) with non-blocking
+ * polling, batch draining, ignore filtering, and per-path debouncing.
+ *
+ * Use `FileWatcher` whenever an application needs live filesystem notifications without
+ * polling directory trees. On macOS it runs an `FSEvents` stream on a dedicated serial
+ * dispatch queue; on Linux it uses non-blocking `inotify`.
+ *
+ * How it works:
+ * - Wraps an opaque `u64` OS watcher handle behind class-private `#extern "shim/watch_os.h"`.
+ * - Owns a cloned `FileWatchProps` configuration and a `StringMap<i64>` tracking the last
+ *   delivered event timestamp per relative path for software debouncing (`debounceMs`).
+ * - `poll(self)` and `drain(self, out, maxEvents)` pop raw OS events without blocking,
+ *   compute watcher-relative paths, drop directory events when `!emitDirectories`, filter
+ *   ignored paths via `FileWatchProps.matchesIgnore`, and suppress duplicate non-delete
+ *   events inside the debounce window.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct`, `start`, `restart`, `setProps`, `poll`, `drain`, and `toRelativePath`
+ *   allocate in the active arena or OS runtime (not `#hotcode`-safe).
+ * - `isValid`, `isRunning`, `hasPending`, `pendingCount`, `droppedCount`, `rootPath`,
+ *   and `props` perform zero allocations (`#hotcode`-safe).
+ * - Caller owns every `FileWatchEvent` returned by `poll` or appended to `out` by `drain`
+ *   and must `deconstruct(...)` them. Call `close(watcher)` then `deconstruct(watcher)`.
+ *
+ * Scope and Limitations:
+ * - `#extern "shim/watch_os.h"` bindings are strictly class-private.
+ * - `FileWatcher` does not start automatically on construction; call `start(watcher)`.
+ * - OS ring capacity is bounded (4096 events); if consumers fall behind, excess events
+ *   increment `droppedCount` and `OVERFLOW` notifications signal a rescan.
+ * - Single-threaded consumer API; OS callback pushing is internally mutex-protected.
+ *
+ * Example:
+ * ```vex
+ * FileWatchProps props = FileWatchProps();
+ * FileWatchProps.addStandardIgnores(props);
+ * FileWatcher w = FileWatcher("/tmp/project", props);
+ * if (FileWatcher.start(w)) {
+ *     FileWatchEvent ev = FileWatcher.poll(w);
+ *     if (!Object.isNull(ev)) {
+ *         deconstruct(ev);
+ *     }
+ * }
+ * FileWatcher.close(w);
+ * deconstruct(w);
+ * FileWatchProps.close(props);
+ * deconstruct(props);
+ * ```
+ *
+ * @field handle         opaque OS watcher handle (`0` when invalid or closed)
+ * @field rootPath       normalized root directory path being watched
+ * @field props          owned `FileWatchProps` configuration clone
+ * @field lastEventMs    per-relative-path last delivery timestamp for debouncing
+ * @see core.io.FileWatchEvent
+ * @see core.io.FileWatchProps
+ */
+class FileWatcher {
+    #extern "shim/watch_os.h" {
+        u64 vex_watch_create(string rootPath, u32 latencyMs, bool recursive);
+        bool vex_watch_start(u64 handle);
+        fn vex_watch_stop(u64 handle);
+        fn vex_watch_destroy(u64 handle);
+        bool vex_watch_is_running(u64 handle);
+        u64 vex_watch_pending_count(u64 handle);
+        u64 vex_watch_dropped_count(u64 handle);
+        bool vex_watch_poll(u64 handle);
+        i32 vex_watch_event_kind(u64 handle);
+        string vex_watch_event_path(u64 handle);
+        bool vex_watch_event_is_dir(u64 handle);
+        i64 vex_watch_event_timestamp_ms(u64 handle);
+        u64 vex_watch_event_inode(u64 handle);
+        string vex_watch_last_error(u64 handle);
+    }
+
+    struct {
+        u64 handle,
+        string rootPath,
+        FileWatchProps props,
+        StringMap<i64> lastEventMs
+    }
+
+    /**
+     * Strips trailing `/` or `\` separators (except a root `"/"`) for consistent prefix math.
+     *
+     * @param self watcher instance
+     * @param p    input path
+     * @return normalized path without trailing slash
+     */
+    private string trimTrailingSlash(self, string p) {
+        bytes n = p.len;
+        while (n > 1 && ((u8) p[n - 1] == 47 || (u8) p[n - 1] == 92)) {
+            n = n - 1;
+        }
+        if (n == p.len) {
+            return p;
+        }
+        return String.substring(p, 0, n);
+    }
+
+    /**
+     * Constructs a `FileWatcher` on `rootPath` with default `FileWatchProps`.
+     *
+     * Does not start watching until `start(watcher)` is called. Check `isValid(watcher)`
+     * to verify `rootPath` was an accessible directory.
+     *
+     * @param rootPath existing directory path to watch
+     */
+    construct(string rootPath) {
+        FileWatchProps def = FileWatchProps();
+        construct(rootPath, def);
+        FileWatchProps.close(def);
+        deconstruct(def);
+    }
+
+    /**
+     * Constructs a `FileWatcher` on `rootPath` using a deep copy of `props`.
+     *
+     * Does not start watching until `start(watcher)` is called. Caller retains ownership
+     * of the passed `props` handle.
+     *
+     * @param rootPath existing directory path to watch
+     * @param props    configuration and ignore rules (cloned internally)
+     */
+    construct(string rootPath, FileWatchProps props) {
+        string cleanRoot = self.trimTrailingSlash(rootPath);
+        FileWatchProps ownedProps = Object.isNull(props) ? FileWatchProps() : FileWatchProps.clone(props);
+        self.rootPath = cleanRoot;
+        self.props = ownedProps;
+        StringMap<i64> lastMs = StringMap(64);
+        self.lastEventMs = lastMs;
+        self.handle = vex_watch_create(
+            cleanRoot,
+            FileWatchProps.latencyMs(ownedProps),
+            FileWatchProps.isRecursive(ownedProps)
+        );
+    }
+
+    /**
+     * Reports whether the underlying OS watcher handle was created successfully.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self watcher instance
+     * @return true when valid and open
+     */
+    bool isValid(self) {
+        return self.handle != (u64) 0;
+    }
+
+    /**
+     * Starts OS event delivery. Idempotent if already running.
+     *
+     * @param self watcher instance
+     * @return true if running, false if invalid or OS stream startup failed
+     */
+    bool start(self) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        return vex_watch_start(self.handle);
+    }
+
+    /**
+     * Stops OS event delivery without destroying the watcher handle.
+     *
+     * @param self watcher instance
+     */
+    fn stop(self) {
+        if (self.handle != (u64) 0) {
+            vex_watch_stop(self.handle);
+        }
+    }
+
+    /**
+     * Stops and recreates the underlying OS watcher stream with current `props`, then starts it.
+     *
+     * Clears per-path debounce history.
+     *
+     * @param self watcher instance
+     * @return true if restarted cleanly
+     */
+    bool restart(self) {
+        if (self.handle != (u64) 0) {
+            vex_watch_destroy(self.handle);
+            self.handle = (u64) 0;
+        }
+        StringMap.clear(self.lastEventMs);
+        self.handle = vex_watch_create(
+            self.rootPath,
+            FileWatchProps.latencyMs(self.props),
+            FileWatchProps.isRecursive(self.props)
+        );
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        return vex_watch_start(self.handle);
+    }
+
+    /**
+     * Reports whether the OS event stream is currently active.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self watcher instance
+     * @return true when actively watching
+     */
+    bool isRunning(self) {
+        if (self.handle == (u64) 0) {
+            return false;
+        }
+        return vex_watch_is_running(self.handle);
+    }
+
+    /**
+     * Returns the normalized root directory path bound to this watcher.
+     *
+     * @param self watcher instance
+     * @return root directory path
+     */
+    string rootPath(self) {
+        return self.rootPath;
+    }
+
+    /**
+     * Returns the internal `FileWatchProps` owned by this watcher (borrowed handle).
+     *
+     * @param self watcher instance
+     * @return borrowed `FileWatchProps` handle
+     */
+    FileWatchProps props(self) {
+        return self.props;
+    }
+
+    /**
+     * Replaces the watcher's configuration with a clone of `nextProps`.
+     *
+     * If `latencyMs` or `recursive` changed while running, restarts the OS stream
+     * automatically so the new settings take effect immediately.
+     *
+     * @param self      watcher instance
+     * @param nextProps new configuration (cloned internally)
+     */
+    fn setProps(self, FileWatchProps nextProps) {
+        if (Object.isNull(nextProps)) {
+            return;
+        }
+        bool wasRunning = self.isRunning();
+        bool needRestart = FileWatchProps.latencyMs(self.props) != FileWatchProps.latencyMs(nextProps) ||
+                           FileWatchProps.isRecursive(self.props) != FileWatchProps.isRecursive(nextProps);
+        FileWatchProps.close(self.props);
+        deconstruct(self.props);
+        self.props = FileWatchProps.clone(nextProps);
+        StringMap.clear(self.lastEventMs);
+        if (needRestart && wasRunning) {
+            (fn) self.restart();
+        }
+    }
+
+    /**
+     * Converts an absolute OS path inside `rootPath` into a clean relative path
+     * without a leading slash.
+     *
+     * Handles macOS `/private/var` vs `/var` symlink normalization automatically by
+     * matching against `rootPath` (and `/private` + `rootPath`).
+     *
+     * @param self    watcher instance
+     * @param absPath absolute path reported by the OS
+     * @return root-relative path, or `absPath` if outside root
+     */
+    string toRelativePath(self, string absPath) {
+        string root = self.rootPath;
+        bytes rLen = root.len;
+        if (rLen > 0 && String.startsWith(absPath, root)) {
+            if (absPath.len == rLen) {
+                return "";
+            }
+            if (absPath.len > rLen && ((u8) absPath[rLen] == 47 || (u8) absPath[rLen] == 92)) {
+                return String.substring(absPath, rLen + 1, absPath.len);
+            }
+        }
+        if (String.startsWith(absPath, "/private") && absPath.len > 8) {
+            string stripped = String.substring(absPath, 8, absPath.len);
+            if (rLen > 0 && String.startsWith(stripped, root)) {
+                if (stripped.len == rLen) {
+                    return "";
+                }
+                if (stripped.len > rLen && ((u8) stripped[rLen] == 47 || (u8) stripped[rLen] == 92)) {
+                    return String.substring(stripped, rLen + 1, stripped.len);
+                }
+            }
+        }
+        return absPath;
+    }
+
+    /**
+     * Reports whether at least one raw OS event is currently queued.
+     *
+     * @param self watcher instance
+     * @return true when raw queue is non-empty
+     */
+    bool hasPending(self) {
+        return self.pendingCount() > (u64) 0;
+    }
+
+    /**
+     * Returns the number of raw OS events currently queued in the ring buffer.
+     *
+     * @param self watcher instance
+     * @return queued raw event count
+     */
+    u64 pendingCount(self) {
+        if (self.handle == (u64) 0) {
+            return (u64) 0;
+        }
+        return vex_watch_pending_count(self.handle);
+    }
+
+    /**
+     * Returns the total number of OS events dropped due to ring overflow since creation.
+     *
+     * @param self watcher instance
+     * @return dropped event count
+     */
+    u64 droppedCount(self) {
+        if (self.handle == (u64) 0) {
+            return (u64) 0;
+        }
+        return vex_watch_dropped_count(self.handle);
+    }
+
+    /**
+     * Returns the last OS error message recorded by the watcher, or `""` if none.
+     *
+     * @param self watcher instance
+     * @return error message string
+     */
+    string lastError(self) {
+        if (self.handle == (u64) 0) {
+            return "";
+        }
+        return vex_watch_last_error(self.handle);
+    }
+
+    /**
+     * Polls and returns the next filtered, debounced `FileWatchEvent`, or `null` if
+     * no qualifying event is currently available.
+     *
+     * Never blocks. Skips directory events when `!emitDirectories`, skips ignored paths
+     * via `FileWatchProps.matchesIgnore`, and suppresses rapid duplicate events on the
+     * same path within `debounceMs` (deletes and overflows are never debounced away).
+     *
+     * Caller owns the returned `FileWatchEvent` and must `deconstruct(...)` it.
+     *
+     * @param self watcher instance
+     * @return next `FileWatchEvent`, or `null` when queue has no qualifying events
+     */
+    FileWatchEvent poll(self) {
+        FileWatchEvent empty;
+        if (self.handle == (u64) 0) {
+            return empty;
+        }
+        u32 debounce = FileWatchProps.debounceMs(self.props);
+        bool emitDirs = FileWatchProps.emitDirectories(self.props);
+
+        while (vex_watch_poll(self.handle)) {
+            i32 rawKind = vex_watch_event_kind(self.handle);
+            FileWatchKind kind = FileWatchEvent.kindFromCode(rawKind);
+            string absPath = vex_watch_event_path(self.handle);
+            bool isDir = vex_watch_event_is_dir(self.handle);
+            i64 tsMs = vex_watch_event_timestamp_ms(self.handle);
+            u64 ino = vex_watch_event_inode(self.handle);
+
+            if (kind == FileWatchKind.OVERFLOW) {
+                return FileWatchEvent(kind, absPath, "", true, tsMs, (u64) 0);
+            }
+            if (isDir && !emitDirs) {
+                continue;
+            }
+            string relPath = self.toRelativePath(absPath);
+            if (relPath.len == 0) {
+                continue;
+            }
+            if (FileWatchProps.matchesIgnore(self.props, relPath)) {
+                continue;
+            }
+            if (debounce > (u32) 0 && kind != FileWatchKind.DELETED && kind != FileWatchKind.RENAMED) {
+                i64 prevMs = StringMap.getOr(self.lastEventMs, relPath, (i64) -1);
+                if (prevMs >= (i64) 0 && (tsMs - prevMs) < (i64) debounce) {
+                    continue;
+                }
+            }
+            StringMap.put(self.lastEventMs, relPath, tsMs);
+            return FileWatchEvent(kind, absPath, relPath, isDir, tsMs, ino);
+        }
+        return empty;
+    }
+
+    /**
+     * Drains up to `maxEvents` filtered, debounced `FileWatchEvent`s into `out` without blocking.
+     *
+     * Caller owns every appended `FileWatchEvent` handle and must `deconstruct(...)` them.
+     *
+     * @param self      watcher instance
+     * @param out       destination list to append events to
+     * @param maxEvents maximum number of events to drain in this call (0 = unlimited)
+     * @return number of events appended to `out`
+     */
+    bytes drain(self, ArrayList<FileWatchEvent> out, bytes maxEvents) {
+        if (Object.isNull(out) || self.handle == (u64) 0) {
+            return 0;
+        }
+        bytes drained = 0;
+        while (maxEvents == 0 || drained < maxEvents) {
+            FileWatchEvent ev = self.poll();
+            if (Object.isNull(ev)) {
+                break;
+            }
+            ArrayList.add(out, ev);
+            drained = drained + 1;
+        }
+        return drained;
+    }
+
+    /**
+     * Stops the OS watcher stream and releases all native and arena resources idempotently.
+     *
+     * Invoked automatically by `deconstruct(watcher)`; safe to call explicitly beforehand.
+     *
+     * @param self watcher instance
+     */
+    fn close(self) {
+        if (self.handle != (u64) 0) {
+            vex_watch_destroy(self.handle);
+            self.handle = (u64) 0;
+        }
+        if (!Object.isNull(self.lastEventMs)) {
+            StringMap.close(self.lastEventMs);
+            deconstruct(self.lastEventMs);
+        }
+        if (!Object.isNull(self.props)) {
+            FileWatchProps.close(self.props);
+            deconstruct(self.props);
+        }
+    }
+}
