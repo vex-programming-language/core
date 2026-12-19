@@ -137,10 +137,10 @@ fn metal_device_destroy(u64 devHandle)
 string metal_device_name(u64 devHandle)
 {
     if (devHandle == 0u) {
-        return "none";
+        return VEX_STR_LIT("none");
     }
     MetalShimDevice *st = (MetalShimDevice*) (uintptr_t) devHandle;
-    return (*st).nameBuf;
+    return vex_str_from_cstr((*st).nameBuf);
 }
 
 u64 metal_device_max_buffer_bytes(u64 devHandle)
@@ -390,13 +390,13 @@ bool metal_texture_clear(u64 devHandle, u64 texHandle, u32 rgba)
 
 u64 metal_compute_pipeline_create(u64 devHandle, string mslSource, string entryName)
 {
-    if (devHandle == 0u || mslSource == NULL || entryName == NULL) {
+    if (devHandle == 0u || mslSource.ptr == NULL || entryName.ptr == NULL) {
         return 0u;
     }
     @autoreleasepool {
         MetalShimDevice *dev = (MetalShimDevice*) (uintptr_t) devHandle;
-        NSString *src = [NSString stringWithUTF8String:mslSource];
-        NSString *entry = [NSString stringWithUTF8String:entryName];
+        NSString *src = [[NSString alloc] initWithBytes:mslSource.ptr length:mslSource.len encoding:NSUTF8StringEncoding];
+        NSString *entry = [[NSString alloc] initWithBytes:entryName.ptr length:entryName.len encoding:NSUTF8StringEncoding];
         if (src == nil || entry == nil) {
             return 0u;
         }
@@ -494,7 +494,7 @@ bool metal_compute_dispatch_1d(u64 devHandle, u64 pipeHandle, u64 buf0, u64 buf1
 bool metal_is_available(void) { return false; }
 u64 metal_device_create(void) { return 0u; }
 fn metal_device_destroy(u64 devHandle) { (void) devHandle; }
-string metal_device_name(u64 devHandle) { (void) devHandle; return "none"; }
+string metal_device_name(u64 devHandle) { (void) devHandle; return VEX_STR_LIT("none"); }
 u64 metal_device_max_buffer_bytes(u64 devHandle) { (void) devHandle; return 0u; }
 bool metal_device_has_unified_memory(u64 devHandle) { (void) devHandle; return false; }
 bool metal_device_wait_idle(u64 devHandle) { (void) devHandle; return false; }
