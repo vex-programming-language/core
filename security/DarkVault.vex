@@ -19,14 +19,36 @@
 #package core.security
 
 /**
- * Isolated secret-memory vault for allocating and zero-scrubbing sensitive byte buffers.
+ * Lightweight secret-buffer allocator and deterministic zero-scrubber.
  *
- * Use `DarkVault` to allocate key material, tokens, or credentials via `allocSecret`
- * and wipe them deterministically via `scrub(buf)` before release.
+ * Use `DarkVault` to allocate zeroed `u8[]` secret buffers (`allocSecret`) and
+ * scrub them in place (`scrub`) before calling `deconstruct(...)`. Use
+ * `core.primitive.Secure` (`secure<T>`) or `core.primitive.Transient`
+ * (`transient<T>`) when you need OS `PROT_NONE` guard pages or `mlock` RAM
+ * pinning out of OS swap.
  *
- * Memory & `#hotcode`: `allocSecret` allocates in the active arena; `scrub` and
- * `isSealed` perform zero allocations (`#hotcode`-safe). Always call `close(self)` and
- * `deconstruct(v)` when done.
+ * How it works: wraps a `bool sealed` lifecycle flag around arena-allocated
+ * `u8[]` slices (`u8[count]`). `scrub(buf)` overwrites every element in place
+ * with `0` (`for (bytes i = 0; i < buf.len; ++i)`), and `close(self)` marks
+ * `self.sealed = true`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct()` allocates the `DarkVault`
+ * handle in the active arena, and `allocSecret(self, count)` allocates a new
+ * `u8[count]` slice in the active arena (neither is `#hotcode`-safe). `scrub`,
+ * `isSealed`, and `close` perform zero allocations. Caller owns every returned
+ * `u8[]` slice and must scrub and `deconstruct(buf)` each slice before calling
+ * `close(self)` and `deconstruct(vault)`.
+ *
+ * Scope and Limitations:
+ * - Arena-backed, NOT guard-paged or `mlock`-pinned: for hardware/OS page
+ *   isolation and swap exclusion, use `secure<T>` or `transient<T>`.
+ * - `allocSecret(self, count)` does NOT check `self.sealed` before
+ *   allocating, and `close(self)` only sets `self.sealed = true` -- it does
+ *   NOT track, scrub, or free previously returned `u8[]` slices.
+ * - `scrub(buf)` is a plain Vex loop rather than an explicit compiler memory
+ *   barrier (`explicit_bzero`); release builds at `-O2` may optimize dead stores
+ *   if `buf` is never read again before `deconstruct(buf)`.
+ * - Not thread-safe across concurrent `close` calls.
  *
  * Example:
  * ```vex
@@ -38,8 +60,10 @@
  * deconstruct(v);
  * ```
  *
- * @field sealed true once close(self) has sealed the vault
+ * @field sealed true once `close(self)` has been called
  * @see core.security.SecureThread
+ * @see core.primitive.Secure
+ * @see core.primitive.Transient
  */
 class DarkVault {
     struct {
