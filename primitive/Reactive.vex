@@ -19,16 +19,38 @@
 #package core.primitive
 
 /**
- * Atomic observable stack-value primitive wrapper with `onChange`, `onRemove`,
- * and `onSet` hooks.
+ * Atomic observable stack-value primitive wrapper with single-slot `onChange`,
+ * `onRemove`, and `onSet` callbacks.
  *
- * Use `reactive<T>` like a plain primitive (`rx = 32;`, `rx += 1;`, `rx = null;`):
- * storage is atomic by design, writes fire `onSet` and (when the value changes)
- * `onChange`, and assigning `null` fires `onRemove`. Use `core.primitive.lazy<T>`
- * for re-invoked pull-on-demand computation.
+ * Use `reactive<T>` when scalar state needs push-on-write observation with plain
+ * assignment syntax (`rx = 32;`, `rx += 1;`, `rx = null;`). Use
+ * `core.structures.ReactiveEngine` when you need multi-subscriber dependency
+ * graphs, `core.primitive.Atomic` (`atomic<T>`) when you do not need callbacks,
+ * and `core.primitive.Lazy` (`lazy<T>`) for pull-on-demand memoization.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe when hooks are `#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: stores `{ T value; fn(T) onChange; fn(T) onRemove; fn(T) onSet; }`
+ * on the stack. Reads lower to `atomic_load_explicit(..., memory_order_acquire)`.
+ * Plain writes (`rx = next;`) atomically exchange `value` (`memory_order_acq_rel`),
+ * invoke `onSet(next)` unconditionally, and invoke `onChange(next)` only when
+ * `old != next`. Compound updates (`+=`, `-=`, etc.) run a CAS loop
+ * (`memory_order_acq_rel`) and then fire `onSet` and (if changed) `onChange`.
+ * Assigning `null` exchanges `value` with `{0}` and invokes `onRemove(old)`
+ * (passing the previous value, without firing `onSet` or `onChange`).
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation (`#hotcode`-safe whenever attached callbacks are `#hotcode`-safe).
+ * Never requires `deconstruct(...)` for scalar payloads.
+ *
+ * Scope and Limitations:
+ * - Single listener per hook: calling `setOnChanged`, `setOnRemoved`, or
+ *   `setOnSet` overwrites the previous callback slot rather than appending to a
+ *   listener list.
+ * - Callbacks execute synchronously on the writing thread immediately after the
+ *   atomic exchange; re-entrant writes from inside a callback can cause infinite
+ *   recursion if unguarded.
+ * - Callback pointer fields (`onChange`, `onRemove`, `onSet`) are plain fields
+ *   (not atomic); attach or detach listeners before sharing across threads.
+ * - Restricted to scalar types supporting atomic exchange and `!=` comparison.
  *
  * Example:
  * ```vex
@@ -37,12 +59,13 @@
  * count = (u32) 32;
  * ```
  *
- * @field value    atomic observable payload
- * @field onChange callback invoked when the value changes
- * @field onRemove callback invoked when the value is cleared with `null`
- * @field onSet    callback invoked on every write
- * @see core.primitive.lazy
- * @see core.primitive.atomic
+ * @field value    atomic observable scalar payload
+ * @field onChange callback invoked with the new value when `old != new`
+ * @field onRemove callback invoked with the previous value when cleared via `null`
+ * @field onSet    callback invoked with the new value on every non-null write
+ * @see core.primitive.Lazy
+ * @see core.primitive.Atomic
+ * @see core.structures.ReactiveEngine
  */
 class Reactive<T> {
 
@@ -59,12 +82,14 @@ class Reactive<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Attaches or replaces the `onChange` listener callback.
+     * Attaches or replaces the single `onChange` listener callback.
      *
+     * Invoked synchronously with the new value whenever a non-null write or
+     * compound update changes `self.value`. Passing `null` detaches the listener.
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self     reactive instance
-     * @param callback listener invoked on change (or null to detach)
+     * @param callback listener invoked on value change, or `null` to detach
      */
     #hotcode
     fn setOnChanged(self, fn(T) callback) {
@@ -72,12 +97,14 @@ class Reactive<T> {
     }
 
     /**
-     * Attaches or replaces the `onRemove` listener callback.
+     * Attaches or replaces the single `onRemove` listener callback.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Invoked synchronously with the previous value when `self` is cleared by
+     * assigning `null`. Passing `null` detaches the listener. O(1) time, zero
+     * allocations (`#hotcode`-safe).
      *
      * @param self     reactive instance
-     * @param callback listener invoked on remove (or null to detach)
+     * @param callback listener invoked on `null` clear, or `null` to detach
      */
     #hotcode
     fn setOnRemoved(self, fn(T) callback) {
@@ -85,12 +112,14 @@ class Reactive<T> {
     }
 
     /**
-     * Attaches or replaces the `onSet` listener callback.
+     * Attaches or replaces the single `onSet` listener callback.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Invoked synchronously with the written value on every non-null assignment
+     * or compound update, even when the value did not change. Passing `null`
+     * detaches the listener. O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self     reactive instance
-     * @param callback listener invoked on every write (or null to detach)
+     * @param callback listener invoked on every non-null write, or `null` to detach
      */
     #hotcode
     fn setOnSet(self, fn(T) callback) {
