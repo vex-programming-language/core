@@ -20,19 +20,44 @@
 
 
 /**
- * Weighted directed/undirected shortest-path graph solver backed by `MinHeap`.
+ * Weighted directed/undirected shortest-path graph solver using a forward-star adjacency list.
  *
- * Use `Dijkstra` for non-negative edge-weight shortest-path queries on dense or sparse
- * node graphs (`0 .. nodeCount - 1`). Negative weights are not supported.
+ * Use `Dijkstra` for single-source shortest-path queries on graphs with fixed vertex count
+ * (`0 .. nodeCount - 1`) and non-negative `f32` edge weights.
  *
- * Memory & `#hotcode`: `construct` and `addEdge`/`addBiEdge` allocate adjacency storage;
- * `shortestPath` allocates/reuses priority search buffers. Call `close(self)` and
- * `deconstruct(g)` when done.
+ * How it works:
+ * - Stores outgoing edges in parallel SoA slices (`edgeTarget`, `edgeWeight`, `edgeNext`) linked
+ *   from per-vertex `head` indices (`DIJKSTRA_NONE = 0xFFFFFFFF` terminates each list), doubling
+ *   edge pool capacity starting at 16 when full.
+ * - `shortestPath` runs Dijkstra's algorithm with an internal private binary min-heap over
+ *   `qNodes`/`qDists` slices of capacity `nodeCount * 4 + 16`, then walks `prev` backward to
+ *   reconstruct the start-to-goal path.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - `construct` allocates `head[nodeCount]`; `addEdge`/`addBiEdge` may reallocate edge slices via
+ *   `growEdges`; `shortestPath` allocates and frees transient `dist`, `prev`, `visited`, heap,
+ *   and `tempPath` (`u32[1024]`) slices on every call.
+ * - Only `getNodeCount` and `getEdgeCount` are `#hotcode`-safe. Call `close(self)` before
+ *   `deconstruct(g)` to release owned slices.
+ *
+ * Scope and Limitations:
+ * - Negative edge weights are not supported and will produce incorrect distances.
+ * - Reconstructed paths are capped at 1024 vertices (`tempPath = u32[1024]`); longer paths are
+ *   truncated from the start side.
+ * - The internal priority queue capacity is fixed at `nodeCount * 4 + 16`; extremely dense graphs
+ *   with many edge relaxations can drop pushes silently once full.
+ * - Unreachable distances use `DIJKSTRA_INFINITY = 1.0e30`. Single-threaded; no internal locking.
  *
  * Example:
  * ```vex
  * Dijkstra g = Dijkstra(4);
  * g.addBiEdge(0, 1, 2.5);
+ * g.addBiEdge(1, 3, 1.5);
+ * u32[] path = u32[4];
+ * f32[] dist = f32[1];
+ * bytes n = g.shortestPath(0, 3, path, 4, dist);
+ * deconstruct(path);
+ * deconstruct(dist);
  * g.close();
  * deconstruct(g);
  * ```
@@ -137,15 +162,16 @@ class Dijkstra {
     }
 
     /**
-     * Adds a directed weighted edge from -> to.
+     * Adds a directed weighted edge `from -> to`.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Amortized O(1) time; may double the edge pool via `growEdges` in the active arena
+     * (not `#hotcode`-safe). Returns `false` without crashing when `from` or `to` is
+     * out of range.
      *
      * @param self   graph instance
      * @param from   source node index
      * @param to     destination node index
-     * @param weight edge cost
+     * @param weight non-negative edge cost
      * @return true if added, false if node indices are out of range
      */
     bool addEdge(self, u32 from, u32 to, f32 weight) {
@@ -174,14 +200,14 @@ class Dijkstra {
     }
 
     /**
-     * Adds an undirected weighted edge between a and b.
+     * Adds an undirected weighted edge between `a` and `b` as two directed edges.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Amortized O(1) time; may reallocate the edge pool via `growEdges` (not `#hotcode`-safe).
      *
      * @param self   graph instance
      * @param a      first node index
      * @param b      second node index
-     * @param weight edge cost
+     * @param weight non-negative edge cost
      * @return true if both directed edges were added
      */
     bool addBiEdge(self, u32 a, u32 b, f32 weight) {
