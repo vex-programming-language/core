@@ -19,16 +19,29 @@
 #package core.re
 
 /**
- * Fair FIFO ticket spinlock built on `atomic u64` counters with bounded spin waits.
+ * Fair FIFO ticket spinlock built on `atomic<u64>` counters with bounded spin waits.
  *
  * Use `SpinLock` only for very short critical sections where OS mutex sleeping would
- * cost more than spinning. Every `tryLock` call uses a bounded spin budget (`maxSpins`,
- * defaulting to 1,000,000 when 0) so contention cannot livelock forever.
+ * cost more than busy-waiting. Prefer `core.primitive.Sync` (`sync<T>`) for simple
+ * per-field mutual exclusion or OS thread primitives for long/blocking sections.
  *
- * Memory & `#hotcode`: `tryLock` and `unlock` perform zero allocations (`#hotcode`-safe).
- * Note: because `tryLock` unconditionally increments `nextTicket` before spinning, a
- * caller that times out (`false`) still consumed a ticket; keep `maxSpins` generous
- * enough for short critical sections. Call `deconstruct(lock)` when done.
+ * How it works: maintains two `atomic<u64>` counters (`nextTicket` and `serving`).
+ * `tryLock` atomically increments `nextTicket` to claim a FIFO ticket and busy-waits up
+ * to `maxSpins` iterations until `serving == ticket`. `unlock` increments `serving` by 1.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the lock handle in the active
+ * arena (not `#hotcode`-safe). `tryLock` and `unlock` perform zero allocations
+ * (`#hotcode`-safe). Call `deconstruct(lock)` when done.
+ *
+ * Scope and Limitations:
+ * - Busy-wait spinlock; burns 100% CPU while waiting and is vulnerable to OS preemption
+ *   delays if the holder is descheduled.
+ * - `tryLock` consumes a ticket on entry even if it times out and returns `false`; a
+ *   timed-out `tryLock` leaves a gap in `serving` unless `maxSpins` is sized so holders
+ *   always finish within the budget.
+ * - `maxSpins == 0` defaults to `1_000_000` iterations.
+ * - Non-reentrant; calling `tryLock` twice on the same thread without `unlock` deadlocks
+ *   until `maxSpins` expires.
  *
  * Example:
  * ```vex
@@ -42,11 +55,12 @@
  * @field nextTicket monotonically increasing atomic ticket counter
  * @field serving    atomic ticket currently permitted to hold the lock
  * @see core.concurrent.Thread
+ * @see core.primitive.Sync
  */
 class SpinLock {
     struct {
-        atomic u64 nextTicket,
-        atomic u64 serving
+        atomic<u64> nextTicket,
+        atomic<u64> serving
     }
 
     /**
@@ -55,8 +69,8 @@ class SpinLock {
      * Allocates the lock handle in the active arena; not `#hotcode`-safe.
      */
     construct() {
-        self.nextTicket = (atomic) 0;
-        self.serving = (atomic) 0;
+        self.nextTicket = 0;
+        self.serving = 0;
     }
 
     /**
