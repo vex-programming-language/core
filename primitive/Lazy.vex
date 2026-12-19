@@ -21,16 +21,32 @@
 /**
  * Deferred, memoized stack-value primitive wrapper with explicit revalidation.
  *
- * `lazy<T>` defers running `get` until the first read, caches `value` on the
- * stack (`ready = true`), and serves subsequent reads directly from the cached
- * slot with zero atomics and zero spinlocks. Replacing `get` or calling
- * `Lazy.revalidate(self)` resets `ready = false` so the next read recomputes
- * and caches the updated result. For cross-thread shared lazy state, wrap in
- * `sync<lazy<T>>`. Use `T()` for uncached call-by-name evaluation and
- * `core.primitive.reactive<T>` for push-on-write observable state.
+ * Use `lazy<T>` to defer an expensive calculation until first read and cache its
+ * result on the stack without locks or atomics. Use `T()` for uncached
+ * call-by-name thunks, `core.primitive.Reactive` (`reactive<T>`) for push-on-write
+ * observable state, and `sync<lazy<T>>` when multiple threads share one lazy cell.
  *
- * Memory & `#hotcode`: `#primitive` stack value -- zero heap or arena allocation
- * (`#hotcode`-safe when `get` is `#hotcode`-safe). No `deconstruct(...)` needed.
+ * How it works: stores `{ T() get; T value; bool ready; }` on the stack. On a
+ * read (`T v = x;`), if `ready` is false, `vexc` invokes `get()` (or yields
+ * zero-initialized `{0}` when `get == null`), caches the result in `value`, and
+ * sets `ready = true`. Subsequent reads return `value` directly without calling
+ * `get` again. Assigning a new producer (`x = newFn;`) or calling
+ * `Lazy.revalidate(x)` resets `ready = false` so the next read recomputes.
+ *
+ * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
+ * allocation by the wrapper itself (`#hotcode`-safe whenever the bound `get`
+ * producer is `#hotcode`-safe). Does not require `deconstruct(...)` for scalar
+ * payloads.
+ *
+ * Scope and Limitations:
+ * - Strictly single-threaded: `ready` is a plain `bool` with no atomic guard;
+ *   wrap in `sync<lazy<T>>` before sharing across threads.
+ * - Producer `get` must be a captureless `T()` function pointer (no closure
+ *   captures).
+ * - If `get` is `null` on a cold read, `value` is cached as zero-initialized
+ *   `{0}` and `ready` becomes `true`.
+ * - Calling `revalidate(self)` or replacing `get` does NOT call `deconstruct(...)`
+ *   on a previously cached owned handle; release owned payloads before invalidating.
  *
  * Example:
  * ```vex
@@ -40,12 +56,12 @@
  * Lazy.revalidate(x);
  * ```
  *
- * @field get   captureless producer invoked on cold read (`!ready`)
+ * @field get   captureless `T()` producer invoked on cold read (`!ready`)
  * @field value cached payload populated on first read
  * @field ready true when `value` holds a valid cached result
- * @see core.primitive.sync
- * @see core.primitive.reactive
- * @see core.primitive.future
+ * @see core.primitive.Sync
+ * @see core.primitive.Reactive
+ * @see core.primitive.Future
  */
 class Lazy<T> {
 
@@ -61,12 +77,13 @@ class Lazy<T> {
     #primitive #intrinsic private T call(self);
 
     /**
-     * Reports whether this lazy cell currently holds a cached value (`ready == true`).
+     * Reports whether this lazy cell currently holds a cached value (`self.ready == true`).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Does not trigger evaluation of `self.get`. O(1) time, zero allocations
+     * (`#hotcode`-safe).
      *
      * @param self lazy instance
-     * @return true when cached
+     * @return true when a cached result is stored, or false when cold/invalidated
      */
     #hotcode
     bool isReady(self) {
@@ -74,9 +91,11 @@ class Lazy<T> {
     }
 
     /**
-     * Invalidates the cached value (`ready = false`) so the next read re-invokes `get`.
+     * Invalidates the cached value (`self.ready = false`) so the next read re-invokes `self.get`.
      *
-     * O(1) time, zero allocations, zero spinlocks (`#hotcode`-safe).
+     * Does not eagerly recompute `self.get` and does not call `deconstruct(...)`
+     * on any previously cached owned handle. O(1) time, zero allocations, zero
+     * locks (`#hotcode`-safe).
      *
      * @param self lazy instance
      */
