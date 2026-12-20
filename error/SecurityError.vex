@@ -1,0 +1,272 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+
+/**
+ * Value-returned cryptography, authentication, and policy failure carrying a
+ * typed kind code, message, optional context, and optional raw OS error code.
+ *
+ * Use `SecurityError` as the failure arm of `coexist<T, SecurityError>` (or
+ * upcast to `Error` inside `coexist<T, Error>`) in `core.security.*`, signing,
+ * verification, key management, and entropy-source APIs. Never embed raw key
+ * bytes or secret material inside `message` or `context`.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`INVALID_KEY` through `TAMPERED`) so subclass upcasting to `Error` works
+ * cleanly without top-level `enum` restrictions.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `SecurityError` objects. Doctor auto-drop frees non-escaping locals, while
+ * unpacked `coexist` arms should be released with `deconstruct(err)` when
+ * discarded. `kind`, `domain`, `name`, and all `is*` predicates are O(1) and
+ * `#hotcode`-safe. Constructing a `SecurityError` allocates and is not
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`SecurityError.message(err)`,
+ *   `SecurityError.toString(err)`) or an `Error`-typed handle when invoking
+ *   base methods inherited from `Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ * - Callers are responsible for keeping secret material out of diagnostic strings.
+ *
+ * Example:
+ * ```vex
+ * SecurityError err = SecurityError(SecurityError.SIGNATURE_INVALID, "signature mismatch", "app.vexc");
+ * if (err.isSignatureInvalid()) {
+ *     Console.println(SecurityError.toString(err));
+ * }
+ * deconstruct(err);
+ * ```
+ *
+ * @field kind security error discriminant matching one of `SecurityError.*` constants
+ * @see vex.error.Error
+ * @see vex.security.DarkVault
+ * @see vex.security.SecureRandom
+ */
+class SecurityError : Error {
+    /**
+     * Cryptographic key is missing, malformed, revoked, or the wrong length/type.
+     */
+    #final i32 INVALID_KEY = 1;
+
+    /**
+     * Authentication challenge, credential check, or capability assertion failed.
+     */
+    #final i32 AUTH_FAILED = 2;
+
+    /**
+     * Ciphertext decryption or AEAD tag verification failed.
+     */
+    #final i32 DECRYPT_FAILED = 3;
+
+    /**
+     * Digital signature did not verify against the payload and public key.
+     */
+    #final i32 SIGNATURE_INVALID = 4;
+
+    /**
+     * Host OS cryptographic randomness source failed or is unavailable.
+     */
+    #final i32 ENTROPY_UNAVAILABLE = 5;
+
+    /**
+     * Operation was blocked by sandbox, capability, or access-control policy.
+     */
+    #final i32 POLICY_DENIED = 6;
+
+    /**
+     * Artifact, header, or integrity check indicates unauthorized modification.
+     */
+    #final i32 TAMPERED = 7;
+
+    struct {
+        /**
+         * Numeric security error discriminant matching one of the `SecurityError.*` constants.
+         */
+        i32 kind
+    }
+
+    /**
+     * Constructs a `SecurityError` with no context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    security error constant (`SecurityError.AUTH_FAILED`, etc.)
+     * @param message human-readable non-secret failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `SecurityError` with a non-secret context label and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    security error constant (`SecurityError.AUTH_FAILED`, etc.)
+     * @param message human-readable non-secret failure description
+     * @param context non-secret artifact, key alias, or policy name
+     */
+    construct(i32 kind, string message, string context) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `SecurityError` with a non-secret context label and raw OS error code.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    security error constant (`SecurityError.AUTH_FAILED`, etc.)
+     * @param message human-readable non-secret failure description
+     * @param context non-secret artifact, key alias, or policy name
+     * @param osCode  raw OS error code, or `0` if unavailable
+     */
+    construct(i32 kind, string message, string context, i32 osCode) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = osCode;
+    }
+
+    /**
+     * Returns the security error kind discriminant (`SecurityError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self security error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the `"security"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self security error instance
+     * @return static literal `"security"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "security";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"POLICY_DENIED"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self security error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == INVALID_KEY) { return "INVALID_KEY"; }
+        if (k == AUTH_FAILED) { return "AUTH_FAILED"; }
+        if (k == DECRYPT_FAILED) { return "DECRYPT_FAILED"; }
+        if (k == SIGNATURE_INVALID) { return "SIGNATURE_INVALID"; }
+        if (k == ENTROPY_UNAVAILABLE) { return "ENTROPY_UNAVAILABLE"; }
+        if (k == POLICY_DENIED) { return "POLICY_DENIED"; }
+        if (k == TAMPERED) { return "TAMPERED"; }
+        return "POLICY_DENIED";
+    }
+
+    /**
+     * Reports whether `self.kind == SecurityError.INVALID_KEY`.
+     *
+     * @param self security error instance
+     * @return true when kind is `INVALID_KEY`
+     */
+    #hotcode
+    bool isInvalidKey(self) { return self.kind == INVALID_KEY; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.AUTH_FAILED`.
+     *
+     * @param self security error instance
+     * @return true when kind is `AUTH_FAILED`
+     */
+    #hotcode
+    bool isAuthFailed(self) { return self.kind == AUTH_FAILED; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.DECRYPT_FAILED`.
+     *
+     * @param self security error instance
+     * @return true when kind is `DECRYPT_FAILED`
+     */
+    #hotcode
+    bool isDecryptFailed(self) { return self.kind == DECRYPT_FAILED; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.SIGNATURE_INVALID`.
+     *
+     * @param self security error instance
+     * @return true when kind is `SIGNATURE_INVALID`
+     */
+    #hotcode
+    bool isSignatureInvalid(self) { return self.kind == SIGNATURE_INVALID; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.ENTROPY_UNAVAILABLE`.
+     *
+     * @param self security error instance
+     * @return true when kind is `ENTROPY_UNAVAILABLE`
+     */
+    #hotcode
+    bool isEntropyUnavailable(self) { return self.kind == ENTROPY_UNAVAILABLE; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.POLICY_DENIED`.
+     *
+     * @param self security error instance
+     * @return true when kind is `POLICY_DENIED`
+     */
+    #hotcode
+    bool isPolicyDenied(self) { return self.kind == POLICY_DENIED; }
+
+    /**
+     * Reports whether `self.kind == SecurityError.TAMPERED`.
+     *
+     * @param self security error instance
+     * @return true when kind is `TAMPERED`
+     */
+    #hotcode
+    bool isTampered(self) { return self.kind == TAMPERED; }
+}

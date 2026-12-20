@@ -1,0 +1,269 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.re.StringBuilder
+
+/**
+ * Shared abstract base class for value-returned domain errors used with
+ * `coexist<T, E>` (zero exceptions, no `try`/`catch`/`throw`, no unwinding).
+ *
+ * Use `Error` as the polymorphic error arm (`coexist<T, Error>`) when a caller
+ * handles failures from multiple domains uniformly, or use concrete subclasses
+ * such as `IoError`, `NetError`, `ParseError`, `SecurityError`, `GpuError`, and
+ * `StateError` when callers match a specific failure domain.
+ *
+ * How it works:
+ * Stores four common fields (`message`, `code`, `osCode`, `context`) in its base
+ * `struct` block embedded at offset 0 of every concrete subclass. Concrete
+ * `#getter` `#hotcode` methods expose those fields directly, while `domain(self)`
+ * and `name(self)` dispatch polymorphically through the compiler-emitted vtable.
+ * `format(self)` and `toString(self)` assemble `[<domain>:<name>] <message>`
+ * with optional ` (<context>)` and ` [os=<osCode>]` suffixes via `StringBuilder`.
+ *
+ * ## Domain Navigation Table
+ *
+ * | Domain | Subclass | Primary Callers | `osCode` Semantics | When to Use vs. `maybe<T>` |
+ * | --- | --- | --- | --- | --- |
+ * | `"io"` | `core.error.IoError` | `File`, `Directory`, `Manifest`, `VexHome` | POSIX `errno` or Win32 `GetLastError` (`0` if unavailable) | Use `IoError` when caller needs reason/path; `maybe<T>` for `#hotcode` lookup |
+ * | `"net"` | `core.error.NetError` | `Http`, `WebSocket`, `Tls`, sockets | POSIX `errno` or Winsock2 `WSAGetLastError` (`WSA*` +10000) | Use `NetError` for transport failures |
+ * | `"parse"` | `core.error.ParseError` | `Json`, `Manifest`, `Regex`, `Url`, CLI | Usually `0` (adds `line`/`col` coordinates) | Use `ParseError` when callers report location diagnostics |
+ * | `"security"` | `core.error.SecurityError` | `DarkVault`, `SecureRandom`, signature checks | OS CSPRNG error or `0` (never embed secret bytes) | Use `SecurityError` for crypto/auth/policy denials |
+ * | `"gpu"` | `core.error.GpuError` | `GpuCompute`, Metal/Vulkan backends | Backend status (for example `VkResult`) or `0` | Use `GpuError` for device/shader/pipeline failures |
+ * | `"state"` | `core.error.StateError` | Containers, lifecycle APIs, validation | Usually `0` | Use `StateError` for invalid args, closed handles, bounds/capacity |
+ *
+ * Memory, Ownership & `#hotcode`:
+ * `Error` instances are arena-allocated on the cold failure path only; happy
+ * paths allocate zero `Error` objects. Doctor auto-drop handles non-escaping
+ * local `Error` handles automatically, while unpacked `coexist` arms should be
+ * released with `deconstruct(err)` when discarded or when exiting a loop. All
+ * getters (`message`, `code`, `osCode`, `context`, `hasOsCode`, `hasContext`)
+ * are O(1) and `#hotcode`-safe; `format` and `toString` allocate a temporary
+ * `StringBuilder` and return a newly allocated `string`. `#hotcode` routines
+ * should keep returning plain enums or `maybe<T>` instead of constructing
+ * `Error` subclasses.
+ *
+ * Scope and Limitations:
+ * - Cannot be instantiated directly; construct a concrete subclass in `vex.error`.
+ * - Upcasting a subclass into a `coexist<T, Error>` arm currently requires
+ *   binding an `Error` handle first (`Error e = IoError(...); return e;`).
+ * - Calling inherited base methods (`message`, `code`, `osCode`, `context`,
+ *   `hasOsCode`, `hasContext`, `format`, `toString`) on a concrete subclass
+ *   variable should use class-qualified syntax (such as `IoError.message(err)` or
+ *   `IoError.toString(err)`) or an `Error`-typed handle (`Error e = err;`).
+ * - Single-threaded immutable payload after construction; never mutates fields.
+ *
+ * Example:
+ * ```vex
+ * Error e = IoError(IoError.NOT_FOUND, "file does not exist", "/tmp/a.txt");
+ * string text = e.toString();
+ * deconstruct(e);
+ * ```
+ *
+ * @field message human-readable failure description
+ * @field code    domain-specific numeric error code or discriminant
+ * @field osCode  raw OS `errno` / `GetLastError` value, or `0` when not OS-backed
+ * @field context optional failing path, host, key, or symbol (`""` when unused)
+ * @see vex.error.IoError
+ * @see vex.error.NetError
+ * @see vex.error.ParseError
+ * @see vex.error.SecurityError
+ * @see vex.error.GpuError
+ * @see vex.error.StateError
+ * @see vex.primitive.Coexist
+ */
+abstract class Error {
+    struct {
+        /**
+         * Human-readable description of the failure.
+         */
+        string message,
+
+        /**
+         * Domain-specific numeric error code or discriminant matching a subclass constant.
+         */
+        i32 code,
+
+        /**
+         * Raw OS `errno` / `GetLastError` / backend status code, or `0` when not OS-backed.
+         */
+        i32 osCode,
+
+        /**
+         * Optional failing path, host, key, source label, or symbol (`""` when unused).
+         */
+        string context
+    }
+
+    /**
+     * Returns the short lowercase domain identifier for this error
+     * (for example `"io"`, `"net"`, `"parse"`, `"security"`, `"gpu"`, or `"state"`).
+     *
+     * Must be O(1), non-allocating, and return a static string literal.
+     *
+     * @param self error instance
+     * @return lowercase error domain name
+     */
+    abstract string domain(self);
+
+    /**
+     * Returns the stable symbolic name of this error's numeric `code`
+     * (for example `"NOT_FOUND"` or `"UNEXPECTED_EOF"`).
+     *
+     * Must be O(1), non-allocating, and return a static string literal.
+     *
+     * @param self error instance
+     * @return uppercase symbolic error name
+     */
+    abstract string name(self);
+
+    /**
+     * Returns the human-readable description of the failure.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return failure message string
+     */
+    #getter
+    #hotcode
+    string message(self) {
+        return self.message;
+    }
+
+    /**
+     * Returns the domain-specific numeric error code or discriminant.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return numeric error code
+     */
+    #getter
+    #hotcode
+    i32 code(self) {
+        return self.code;
+    }
+
+    /**
+     * Returns the raw operating-system error code (`errno` / `GetLastError`),
+     * or `0` when this error is not backed by an OS error code.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return raw OS error code, or `0`
+     */
+    #getter
+    #hotcode
+    i32 osCode(self) {
+        return self.osCode;
+    }
+
+    /**
+     * Returns the optional contextual target string (path, host, key, source,
+     * or symbol), or `""` when no context was supplied.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return context string, or `""`
+     */
+    #getter
+    #hotcode
+    string context(self) {
+        return self.context;
+    }
+
+    /**
+     * Reports whether this error carries a non-zero raw OS error code.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return true when `osCode != 0`
+     */
+    #getter
+    #hotcode
+    bool hasOsCode(self) {
+        return self.osCode != 0;
+    }
+
+    /**
+     * Reports whether this error carries a non-empty context string.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return true when `context.len > 0`
+     */
+    #getter
+    #hotcode
+    bool hasContext(self) {
+        return self.context.len > 0;
+    }
+
+    /**
+     * Formats this error as `"[<domain>:<name>] <message>"`, appending
+     * `" (<context>)"` when `context` is non-empty and `" [os=<osCode>]"` when
+     * `osCode != 0`.
+     *
+     * Allocates a temporary `StringBuilder` (released before returning) and a
+     * fresh result `string`; not `#hotcode`-safe.
+     *
+     * @param self error instance
+     * @return formatted diagnostic string
+     */
+    string format(self) {
+        StringBuilder sb = StringBuilder(96);
+        StringBuilder.appendChar(sb, (utf8) '[');
+        StringBuilder.append(sb, self.domain());
+        StringBuilder.appendChar(sb, (utf8) ':');
+        StringBuilder.append(sb, self.name());
+        StringBuilder.append(sb, "] ");
+        StringBuilder.append(sb, self.message);
+        if (self.context.len > 0) {
+            StringBuilder.append(sb, " (");
+            StringBuilder.append(sb, self.context);
+            StringBuilder.appendChar(sb, (utf8) ')');
+        }
+        if (self.osCode != 0) {
+            StringBuilder.append(sb, " [os=");
+            StringBuilder.appendI64(sb, (i64) self.osCode);
+            StringBuilder.appendChar(sb, (utf8) ']');
+        }
+        string out = StringBuilder.toString(sb);
+        deconstruct(sb);
+        return out;
+    }
+
+    /**
+     * Returns the formatted string representation of this error via
+     * `Error.format(self)`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param self error instance
+     * @return formatted diagnostic string
+     * @see Error.format
+     */
+    string toString(self) {
+        return Error.format(self);
+    }
+}

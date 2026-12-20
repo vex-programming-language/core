@@ -1,0 +1,267 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+
+/**
+ * Value-returned graphics and GPU compute failure carrying a typed kind code,
+ * message, optional resource/kernel context, and optional raw backend code.
+ *
+ * Use `GpuError` as the failure arm of `coexist<T, GpuError>` (or upcast to
+ * `Error` inside `coexist<T, Error>`) for Metal, Vulkan, shader compilation,
+ * pipeline creation, and dispatch operations.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`DEVICE_UNAVAILABLE` through `UNSUPPORTED_FEATURE`) so subclass upcasting
+ * to `Error` works cleanly without top-level `enum` restrictions.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `GpuError` objects. Doctor auto-drop frees non-escaping locals, while
+ * unpacked `coexist` arms should be released with `deconstruct(err)` when
+ * discarded. `kind`, `domain`, `name`, and all `is*` predicates are O(1) and
+ * `#hotcode`-safe. Constructing a `GpuError` allocates and is not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`GpuError.message(err)`, `GpuError.toString(err)`)
+ *   or an `Error`-typed handle when invoking base methods inherited from `Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ *
+ * Example:
+ * ```vex
+ * GpuError err = GpuError(GpuError.SHADER_COMPILE_FAILED, "metal compile error", "particle_step");
+ * if (err.isShaderCompileFailed()) {
+ *     Console.println(GpuError.toString(err));
+ * }
+ * deconstruct(err);
+ * ```
+ *
+ * @field kind GPU error discriminant matching one of `GpuError.*` constants
+ * @see vex.error.Error
+ * @see vex.graphics.GpuCompute
+ */
+class GpuError : Error {
+    /**
+     * No compatible GPU device or backend driver is available on the host.
+     */
+    #final i32 DEVICE_UNAVAILABLE = 1;
+
+    /**
+     * GPU device or host-visible staging memory allocation failed.
+     */
+    #final i32 OUT_OF_MEMORY = 2;
+
+    /**
+     * Shader module or compute kernel failed to compile for the active backend.
+     */
+    #final i32 SHADER_COMPILE_FAILED = 3;
+
+    /**
+     * Render or compute pipeline descriptor was rejected during creation.
+     */
+    #final i32 PIPELINE_INVALID = 4;
+
+    /**
+     * Command buffer submission, draw, or compute dispatch failed at runtime.
+     */
+    #final i32 DISPATCH_FAILED = 5;
+
+    /**
+     * Presentation surface or swapchain became invalid and must be recreated.
+     */
+    #final i32 SURFACE_LOST = 6;
+
+    /**
+     * Requested GPU capability, format, or extension is unsupported on this device.
+     */
+    #final i32 UNSUPPORTED_FEATURE = 7;
+
+    struct {
+        /**
+         * Numeric GPU error discriminant matching one of the `GpuError.*` constants.
+         */
+        i32 kind
+    }
+
+    /**
+     * Constructs a `GpuError` with no context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    GPU error constant (`GpuError.OUT_OF_MEMORY`, etc.)
+     * @param message human-readable failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `GpuError` with a kernel, pipeline, or device context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    GPU error constant (`GpuError.SHADER_COMPILE_FAILED`, etc.)
+     * @param message human-readable failure description
+     * @param context failing device, shader, pipeline, or surface name
+     */
+    construct(i32 kind, string message, string context) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `GpuError` with a context label and raw backend error code.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    GPU error constant (`GpuError.DISPATCH_FAILED`, etc.)
+     * @param message human-readable failure description
+     * @param context failing device, shader, pipeline, or surface name
+     * @param osCode  raw backend/OS status code (for example `VkResult`), or `0`
+     */
+    construct(i32 kind, string message, string context, i32 osCode) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = osCode;
+    }
+
+    /**
+     * Returns the GPU error kind discriminant (`GpuError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self GPU error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the `"gpu"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self GPU error instance
+     * @return static literal `"gpu"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "gpu";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"DISPATCH_FAILED"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self GPU error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == DEVICE_UNAVAILABLE) { return "DEVICE_UNAVAILABLE"; }
+        if (k == OUT_OF_MEMORY) { return "OUT_OF_MEMORY"; }
+        if (k == SHADER_COMPILE_FAILED) { return "SHADER_COMPILE_FAILED"; }
+        if (k == PIPELINE_INVALID) { return "PIPELINE_INVALID"; }
+        if (k == DISPATCH_FAILED) { return "DISPATCH_FAILED"; }
+        if (k == SURFACE_LOST) { return "SURFACE_LOST"; }
+        if (k == UNSUPPORTED_FEATURE) { return "UNSUPPORTED_FEATURE"; }
+        return "DISPATCH_FAILED";
+    }
+
+    /**
+     * Reports whether `self.kind == GpuError.DEVICE_UNAVAILABLE`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `DEVICE_UNAVAILABLE`
+     */
+    #hotcode
+    bool isDeviceUnavailable(self) { return self.kind == DEVICE_UNAVAILABLE; }
+
+    /**
+     * Reports whether `self.kind == GpuError.OUT_OF_MEMORY`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `OUT_OF_MEMORY`
+     */
+    #hotcode
+    bool isOutOfMemory(self) { return self.kind == OUT_OF_MEMORY; }
+
+    /**
+     * Reports whether `self.kind == GpuError.SHADER_COMPILE_FAILED`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `SHADER_COMPILE_FAILED`
+     */
+    #hotcode
+    bool isShaderCompileFailed(self) { return self.kind == SHADER_COMPILE_FAILED; }
+
+    /**
+     * Reports whether `self.kind == GpuError.PIPELINE_INVALID`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `PIPELINE_INVALID`
+     */
+    #hotcode
+    bool isPipelineInvalid(self) { return self.kind == PIPELINE_INVALID; }
+
+    /**
+     * Reports whether `self.kind == GpuError.DISPATCH_FAILED`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `DISPATCH_FAILED`
+     */
+    #hotcode
+    bool isDispatchFailed(self) { return self.kind == DISPATCH_FAILED; }
+
+    /**
+     * Reports whether `self.kind == GpuError.SURFACE_LOST`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `SURFACE_LOST`
+     */
+    #hotcode
+    bool isSurfaceLost(self) { return self.kind == SURFACE_LOST; }
+
+    /**
+     * Reports whether `self.kind == GpuError.UNSUPPORTED_FEATURE`.
+     *
+     * @param self GPU error instance
+     * @return true when kind is `UNSUPPORTED_FEATURE`
+     */
+    #hotcode
+    bool isUnsupportedFeature(self) { return self.kind == UNSUPPORTED_FEATURE; }
+}

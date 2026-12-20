@@ -1,0 +1,323 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+
+/**
+ * Value-returned networking and transport failure carrying a typed kind code,
+ * message, optional host/endpoint context, and optional raw OS error code.
+ *
+ * Use `NetError` as the failure arm of `coexist<T, NetError>` (or upcast to
+ * `Error` inside `coexist<T, Error>`) for socket, DNS, HTTP, WebSocket, and
+ * TLS operations.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`CONNECTION_REFUSED` through `NET_FAULT`) so subclass upcasting to `Error`
+ * works cleanly without top-level `enum` restrictions.
+ *
+ * ## Cross-OS Socket Error Mapping Table
+ *
+ * | `NetError` Constant | macOS `errno` | Linux `errno` | Windows Winsock2 (`WSA*`) |
+ * | --- | --- | --- | --- |
+ * | `CONNECTION_REFUSED` (`1`) | `ECONNREFUSED` (`61`) | `ECONNREFUSED` (`111`) | `WSAECONNREFUSED` (`10061`) |
+ * | `CONNECTION_RESET` (`2`) | `ECONNRESET` (`54`) | `ECONNRESET` (`104`) | `WSAECONNRESET` (`10054`) |
+ * | `HOST_UNREACHABLE` (`3`) | `EHOSTUNREACH` (`65`) | `EHOSTUNREACH` (`113`) | `WSAEHOSTUNREACH` (`10065`) |
+ * | `TIMED_OUT` (`5`) | `ETIMEDOUT` (`60`) | `ETIMEDOUT` (`110`) | `WSAETIMEDOUT` (`10060`) |
+ * | `ADDR_IN_USE` (`8`) | `EADDRINUSE` (`48`) | `EADDRINUSE` (`98`) | `WSAEADDRINUSE` (`10048`) |
+ * | Non-blocking note (`EWOULDBLOCK`) | `EAGAIN`/`EWOULDBLOCK` (`35`) | `EAGAIN`/`EWOULDBLOCK` (`11`) | `WSAEWOULDBLOCK` (`10035`) |
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `NetError` objects. Doctor auto-drop frees non-escaping locals, while unpacked
+ * `coexist` arms should be released with `deconstruct(err)` when discarded.
+ * `kind`, `domain`, `name`, and all `is*` predicates are O(1) and
+ * `#hotcode`-safe. Constructing a `NetError` allocates and is not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`NetError.message(err)`, `NetError.toString(err)`)
+ *   or an `Error`-typed handle when invoking base methods inherited from `Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ *
+ * Example:
+ * ```vex
+ * NetError err = NetError(NetError.TIMED_OUT, "connect timed out", "127.0.0.1:443");
+ * if (err.isTimedOut()) {
+ *     Console.println(NetError.toString(err));
+ * }
+ * deconstruct(err);
+ * ```
+ *
+ * @field kind network error discriminant matching one of `NetError.*` constants
+ * @see vex.error.Error
+ * @see vex.error.IoError
+ * @see vex.primitive.Coexist
+ */
+class NetError : Error {
+    /**
+     * Remote endpoint actively rejected the connection attempt.
+     */
+    #final i32 CONNECTION_REFUSED = 1;
+
+    /**
+     * Active connection was forcibly reset by the remote peer or middlebox.
+     */
+    #final i32 CONNECTION_RESET = 2;
+
+    /**
+     * No route exists to reach the target host or network.
+     */
+    #final i32 HOST_UNREACHABLE = 3;
+
+    /**
+     * Domain-name lookup failed or returned no usable address records.
+     */
+    #final i32 DNS_FAILED = 4;
+
+    /**
+     * Network connect, read, write, or handshake operation timed out.
+     */
+    #final i32 TIMED_OUT = 5;
+
+    /**
+     * TLS negotiation, certificate validation, or protocol handshake failed.
+     */
+    #final i32 TLS_HANDSHAKE_FAILED = 6;
+
+    /**
+     * Supplied host, IP address, port, or URL endpoint is malformed.
+     */
+    #final i32 INVALID_ADDRESS = 7;
+
+    /**
+     * Requested local address or port is already bound by another socket.
+     */
+    #final i32 ADDR_IN_USE = 8;
+
+    /**
+     * Socket, stream, or connection was already closed before the operation.
+     */
+    #final i32 CLOSED = 9;
+
+    /**
+     * Unclassified networking or transport failure.
+     */
+    #final i32 NET_FAULT = 10;
+
+    struct {
+        /**
+         * Numeric network error discriminant matching one of the `NetError.*` constants.
+         */
+        i32 kind
+    }
+
+    /**
+     * Constructs a `NetError` with no host context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    network error constant (`NetError.TIMED_OUT`, etc.)
+     * @param message human-readable failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `NetError` with a host or endpoint context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    network error constant (`NetError.TIMED_OUT`, etc.)
+     * @param message human-readable failure description
+     * @param host    failing host name, IP address, or URL endpoint
+     */
+    construct(i32 kind, string message, string host) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = host;
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `NetError` with a host or endpoint context and raw OS error code.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    network error constant (`NetError.TIMED_OUT`, etc.)
+     * @param message human-readable failure description
+     * @param host    failing host name, IP address, or URL endpoint
+     * @param osCode  raw OS socket/system error code, or `0` if unavailable
+     */
+    construct(i32 kind, string message, string host, i32 osCode) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = host;
+        self.osCode = osCode;
+    }
+
+    /**
+     * Returns the network error kind discriminant (`NetError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self network error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the `"net"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self network error instance
+     * @return static literal `"net"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "net";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"NET_FAULT"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self network error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == CONNECTION_REFUSED) { return "CONNECTION_REFUSED"; }
+        if (k == CONNECTION_RESET) { return "CONNECTION_RESET"; }
+        if (k == HOST_UNREACHABLE) { return "HOST_UNREACHABLE"; }
+        if (k == DNS_FAILED) { return "DNS_FAILED"; }
+        if (k == TIMED_OUT) { return "TIMED_OUT"; }
+        if (k == TLS_HANDSHAKE_FAILED) { return "TLS_HANDSHAKE_FAILED"; }
+        if (k == INVALID_ADDRESS) { return "INVALID_ADDRESS"; }
+        if (k == ADDR_IN_USE) { return "ADDR_IN_USE"; }
+        if (k == CLOSED) { return "CLOSED"; }
+        return "NET_FAULT";
+    }
+
+    /**
+     * Reports whether `self.kind == NetError.CONNECTION_REFUSED`.
+     *
+     * @param self network error instance
+     * @return true when kind is `CONNECTION_REFUSED`
+     */
+    #hotcode
+    bool isConnectionRefused(self) { return self.kind == CONNECTION_REFUSED; }
+
+    /**
+     * Reports whether `self.kind == NetError.CONNECTION_RESET`.
+     *
+     * @param self network error instance
+     * @return true when kind is `CONNECTION_RESET`
+     */
+    #hotcode
+    bool isConnectionReset(self) { return self.kind == CONNECTION_RESET; }
+
+    /**
+     * Reports whether `self.kind == NetError.HOST_UNREACHABLE`.
+     *
+     * @param self network error instance
+     * @return true when kind is `HOST_UNREACHABLE`
+     */
+    #hotcode
+    bool isHostUnreachable(self) { return self.kind == HOST_UNREACHABLE; }
+
+    /**
+     * Reports whether `self.kind == NetError.DNS_FAILED`.
+     *
+     * @param self network error instance
+     * @return true when kind is `DNS_FAILED`
+     */
+    #hotcode
+    bool isDnsFailed(self) { return self.kind == DNS_FAILED; }
+
+    /**
+     * Reports whether `self.kind == NetError.TIMED_OUT`.
+     *
+     * @param self network error instance
+     * @return true when kind is `TIMED_OUT`
+     */
+    #hotcode
+    bool isTimedOut(self) { return self.kind == TIMED_OUT; }
+
+    /**
+     * Reports whether `self.kind == NetError.TLS_HANDSHAKE_FAILED`.
+     *
+     * @param self network error instance
+     * @return true when kind is `TLS_HANDSHAKE_FAILED`
+     */
+    #hotcode
+    bool isTlsHandshakeFailed(self) { return self.kind == TLS_HANDSHAKE_FAILED; }
+
+    /**
+     * Reports whether `self.kind == NetError.INVALID_ADDRESS`.
+     *
+     * @param self network error instance
+     * @return true when kind is `INVALID_ADDRESS`
+     */
+    #hotcode
+    bool isInvalidAddress(self) { return self.kind == INVALID_ADDRESS; }
+
+    /**
+     * Reports whether `self.kind == NetError.ADDR_IN_USE`.
+     *
+     * @param self network error instance
+     * @return true when kind is `ADDR_IN_USE`
+     */
+    #hotcode
+    bool isAddrInUse(self) { return self.kind == ADDR_IN_USE; }
+
+    /**
+     * Reports whether `self.kind == NetError.CLOSED`.
+     *
+     * @param self network error instance
+     * @return true when kind is `CLOSED`
+     */
+    #hotcode
+    bool isClosed(self) { return self.kind == CLOSED; }
+
+    /**
+     * Reports whether `self.kind == NetError.NET_FAULT`.
+     *
+     * @param self network error instance
+     * @return true when kind is `NET_FAULT`
+     */
+    #hotcode
+    bool isNetFault(self) { return self.kind == NET_FAULT; }
+}

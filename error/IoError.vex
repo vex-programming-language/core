@@ -1,0 +1,411 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+
+/**
+ * Value-returned I/O failure carrying a typed kind code, message, optional
+ * path context, and optional raw OS error code.
+ *
+ * Use `IoError` as the failure arm of `coexist<File, IoError>` (or upcast to
+ * `Error` inside `coexist<T, Error>`) for filesystem, descriptor, and stream
+ * operations instead of checking null handles or throwing exceptions.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`NOT_FOUND` through `IO_FAULT`) rather than a top-level `enum` so subclass
+ * upcasting to `Error` remains enabled. `fromSystemCode` and `fromSystemCodeWithOs`
+ * translate normalized `core.lang.System.lastErrorCode()` values (`0..5`) into
+ * populated `IoError` instances.
+ *
+ * ## Cross-OS Error Code Mapping Table
+ *
+ * | `IoError` Constant | `System.lastErrorCode()` | macOS `errno` | Linux `errno` | Windows `GetLastError` |
+ * | --- | --- | --- | --- | --- |
+ * | `NOT_FOUND` (`1`) | `0` | `ENOENT` (`2`) | `ENOENT` (`2`) | `ERROR_FILE_NOT_FOUND` (`2`), `ERROR_PATH_NOT_FOUND` (`3`) |
+ * | `PERMISSION_DENIED` (`2`) | `1` | `EPERM` (`1`), `EACCES` (`13`) | `EPERM` (`1`), `EACCES` (`13`) | `ERROR_ACCESS_DENIED` (`5`) |
+ * | `ALREADY_EXISTS` (`3`) | `2` | `EEXIST` (`17`) | `EEXIST` (`17`) | `ERROR_FILE_EXISTS` (`80`), `ERROR_ALREADY_EXISTS` (`183`) |
+ * | `IS_DIR` (`4`) | `3` | `EISDIR` (`21`) | `EISDIR` (`21`) | Not mapped in `lastErrorCode()` |
+ * | `INVALID_PATH` (`5`) | `5` | `EINVAL` (`22`), `ENAMETOOLONG` (`63`) | `EINVAL` (`22`), `ENAMETOOLONG` (`36`) | `ERROR_INVALID_NAME` (`123`), `ERROR_BAD_PATHNAME` (`161`) |
+ * | `WOULD_BLOCK` (`7`) | unmapped | `EAGAIN`/`EWOULDBLOCK` (`35`) | `EAGAIN`/`EWOULDBLOCK` (`11`) | `WSAEWOULDBLOCK` (`10035`, sockets) |
+ * | `INTERRUPTED` (`8`) | unmapped | `EINTR` (`4`) | `EINTR` (`4`) | N/A on synchronous Win32 file handles |
+ * | `BROKEN_PIPE` (`9`) | unmapped | `EPIPE` (`32`) | `EPIPE` (`32`) | `ERROR_BROKEN_PIPE` (`109`) |
+ * | `TIMED_OUT` (`10`) | unmapped | `ETIMEDOUT` (`60`) | `ETIMEDOUT` (`110`) | `WSAETIMEDOUT` (`10060`) |
+ * | `IO_FAULT` (`11`) | `4` (fallback) | Any other `errno` | Any other `errno` | Any other code |
+ *
+ * Notice the macOS vs. Linux numbering splits: `ENAMETOOLONG` (`63` vs. `36`),
+ * `EAGAIN`/`EWOULDBLOCK` (`35` vs. `11`), and `ETIMEDOUT` (`60` vs. `110`).
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `IoError` objects. Doctor auto-drop frees non-escaping locals, while unpacked
+ * `coexist` arms should be released with `deconstruct(err)` when discarded.
+ * `kind`, `domain`, `name`, and all `is*` predicates are O(1) and
+ * `#hotcode`-safe. Constructing an `IoError` allocates and is not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`IoError.message(err)`, `IoError.context(err)`,
+ *   `IoError.toString(err)`) or an `Error`-typed handle when invoking base
+ *   methods inherited from `core.error.Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ * - `fromSystemCode` maps `0..5` from `System.lastErrorCode()`; all other
+ *   values collapse to `IO_FAULT`.
+ *
+ * Example:
+ * ```vex
+ * coexist<File, IoError> res = File.openRead("config.toml");
+ * switch (res) {
+ *     case File f: {
+ *         File.close(f);
+ *         deconstruct(f);
+ *     }
+ *     case IoError err: {
+ *         if (err.isNotFound()) {
+ *             Console.println(IoError.toString(err));
+ *         }
+ *         deconstruct(err);
+ *     }
+ * }
+ * ```
+ *
+ * @field kind I/O error discriminant matching one of `IoError.*` constants
+ * @see vex.error.Error
+ * @see vex.io.File
+ * @see vex.lang.System
+ * @see vex.primitive.Coexist
+ */
+class IoError : Error {
+    /**
+     * Target file, directory, or path does not exist.
+     */
+    #final i32 NOT_FOUND = 1;
+
+    /**
+     * Caller lacks OS permissions required to complete the I/O operation.
+     */
+    #final i32 PERMISSION_DENIED = 2;
+
+    /**
+     * Creation failed because an entry already exists at the target path.
+     */
+    #final i32 ALREADY_EXISTS = 3;
+
+    /**
+     * Expected a regular file, but the target path refers to a directory.
+     */
+    #final i32 IS_DIR = 4;
+
+    /**
+     * Path syntax, length, or characters were rejected by the OS.
+     */
+    #final i32 INVALID_PATH = 5;
+
+    /**
+     * Reached unexpected end-of-file before the requested bytes were read.
+     */
+    #final i32 END_OF_FILE = 6;
+
+    /**
+     * Non-blocking I/O operation could not proceed without blocking.
+     */
+    #final i32 WOULD_BLOCK = 7;
+
+    /**
+     * Blocking OS I/O call was interrupted by a signal (`EINTR`).
+     */
+    #final i32 INTERRUPTED = 8;
+
+    /**
+     * Write failed because the peer closed the pipe, FIFO, or socket reader.
+     */
+    #final i32 BROKEN_PIPE = 9;
+
+    /**
+     * Blocking or bounded I/O operation expired before completion.
+     */
+    #final i32 TIMED_OUT = 10;
+
+    /**
+     * Unclassified or hardware/kernel-level I/O failure.
+     */
+    #final i32 IO_FAULT = 11;
+
+    struct {
+        /**
+         * Numeric I/O error discriminant matching one of the `IoError.*` constants.
+         */
+        i32 kind
+    }
+
+    /**
+     * Constructs an `IoError` with no path context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    I/O error constant (`IoError.NOT_FOUND`, etc.)
+     * @param message human-readable failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs an `IoError` with a failing path context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    I/O error constant (`IoError.NOT_FOUND`, etc.)
+     * @param message human-readable failure description
+     * @param path    failing filesystem path or target name
+     */
+    construct(i32 kind, string message, string path) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = path;
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs an `IoError` with a failing path context and raw OS error code.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    I/O error constant (`IoError.NOT_FOUND`, etc.)
+     * @param message human-readable failure description
+     * @param path    failing filesystem path or target name
+     * @param osCode  raw OS `errno` / `GetLastError` value, or `0` if unavailable
+     */
+    construct(i32 kind, string message, string path, i32 osCode) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = path;
+        self.osCode = osCode;
+    }
+
+    /**
+     * Converts a normalized `core.lang.System.lastErrorCode()` value (`0..5`)
+     * into an `IoError` carrying `path` as context and `osCode = 0`.
+     *
+     * See the Cross-OS Error Code Mapping Table on `IoError` for exact macOS,
+     * Linux, and Windows code mappings. Allocates on the cold failure path; not
+     * `#hotcode`-safe.
+     *
+     * @param systemCode normalized error code returned by `System.lastErrorCode()`
+     * @param path       failing filesystem path or target name
+     * @return newly constructed `IoError`
+     */
+    IoError fromSystemCode(i32 systemCode, string path) {
+        return IoError.fromSystemCodeWithOs(systemCode, path, 0);
+    }
+
+    /**
+     * Converts a normalized `core.lang.System.lastErrorCode()` value (`0..5`)
+     * and raw OS error code into an `IoError` carrying `path` as context.
+     *
+     * See the Cross-OS Error Code Mapping Table on `IoError` for exact macOS,
+     * Linux, and Windows code mappings. Allocates on the cold failure path; not
+     * `#hotcode`-safe.
+     *
+     * @param systemCode normalized error code returned by `System.lastErrorCode()`
+     * @param path       failing filesystem path or target name
+     * @param osCode     raw OS `errno` / `GetLastError` value, or `0` if unavailable
+     * @return newly constructed `IoError`
+     */
+    IoError fromSystemCodeWithOs(i32 systemCode, string path, i32 osCode) {
+        switch (systemCode) {
+            case 0: {
+                return IoError(NOT_FOUND, "path not found", path, osCode);
+            }
+            case 1: {
+                return IoError(PERMISSION_DENIED, "permission denied", path, osCode);
+            }
+            case 2: {
+                return IoError(ALREADY_EXISTS, "path already exists", path, osCode);
+            }
+            case 3: {
+                return IoError(IS_DIR, "path is a directory", path, osCode);
+            }
+            case 5: {
+                return IoError(INVALID_PATH, "invalid path", path, osCode);
+            }
+            else: {
+                return IoError(IO_FAULT, "i/o operation failed", path, osCode);
+            }
+        }
+    }
+
+    /**
+     * Returns the I/O error kind discriminant (`IoError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self I/O error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the `"io"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self I/O error instance
+     * @return static literal `"io"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "io";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"IO_FAULT"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self I/O error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == NOT_FOUND) { return "NOT_FOUND"; }
+        if (k == PERMISSION_DENIED) { return "PERMISSION_DENIED"; }
+        if (k == ALREADY_EXISTS) { return "ALREADY_EXISTS"; }
+        if (k == IS_DIR) { return "IS_DIR"; }
+        if (k == INVALID_PATH) { return "INVALID_PATH"; }
+        if (k == END_OF_FILE) { return "END_OF_FILE"; }
+        if (k == WOULD_BLOCK) { return "WOULD_BLOCK"; }
+        if (k == INTERRUPTED) { return "INTERRUPTED"; }
+        if (k == BROKEN_PIPE) { return "BROKEN_PIPE"; }
+        if (k == TIMED_OUT) { return "TIMED_OUT"; }
+        return "IO_FAULT";
+    }
+
+    /**
+     * Reports whether `self.kind == IoError.NOT_FOUND`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `NOT_FOUND`
+     */
+    #hotcode
+    bool isNotFound(self) { return self.kind == NOT_FOUND; }
+
+    /**
+     * Reports whether `self.kind == IoError.PERMISSION_DENIED`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `PERMISSION_DENIED`
+     */
+    #hotcode
+    bool isPermissionDenied(self) { return self.kind == PERMISSION_DENIED; }
+
+    /**
+     * Reports whether `self.kind == IoError.ALREADY_EXISTS`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `ALREADY_EXISTS`
+     */
+    #hotcode
+    bool isAlreadyExists(self) { return self.kind == ALREADY_EXISTS; }
+
+    /**
+     * Reports whether `self.kind == IoError.IS_DIR`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `IS_DIR`
+     */
+    #hotcode
+    bool isDir(self) { return self.kind == IS_DIR; }
+
+    /**
+     * Reports whether `self.kind == IoError.INVALID_PATH`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `INVALID_PATH`
+     */
+    #hotcode
+    bool isInvalidPath(self) { return self.kind == INVALID_PATH; }
+
+    /**
+     * Reports whether `self.kind == IoError.END_OF_FILE`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `END_OF_FILE`
+     */
+    #hotcode
+    bool isEndOfFile(self) { return self.kind == END_OF_FILE; }
+
+    /**
+     * Reports whether `self.kind == IoError.WOULD_BLOCK`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `WOULD_BLOCK`
+     */
+    #hotcode
+    bool isWouldBlock(self) { return self.kind == WOULD_BLOCK; }
+
+    /**
+     * Reports whether `self.kind == IoError.INTERRUPTED`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `INTERRUPTED`
+     */
+    #hotcode
+    bool isInterrupted(self) { return self.kind == INTERRUPTED; }
+
+    /**
+     * Reports whether `self.kind == IoError.BROKEN_PIPE`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `BROKEN_PIPE`
+     */
+    #hotcode
+    bool isBrokenPipe(self) { return self.kind == BROKEN_PIPE; }
+
+    /**
+     * Reports whether `self.kind == IoError.TIMED_OUT`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `TIMED_OUT`
+     */
+    #hotcode
+    bool isTimedOut(self) { return self.kind == TIMED_OUT; }
+
+    /**
+     * Reports whether `self.kind == IoError.IO_FAULT`.
+     *
+     * @param self I/O error instance
+     * @return true when kind is `IO_FAULT`
+     */
+    #hotcode
+    bool isIoFault(self) { return self.kind == IO_FAULT; }
+}

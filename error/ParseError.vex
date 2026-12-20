@@ -1,0 +1,372 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+#import vex.re.StringBuilder
+
+/**
+ * Value-returned parsing and decoding failure carrying a typed kind code,
+ * message, optional source name context, and 1-based `line`/`col` coordinates.
+ *
+ * Use `ParseError` as the failure arm of `coexist<T, ParseError>` (or upcast
+ * to `Error` inside `coexist<T, Error>`) in JSON, manifest, regex, URL, and
+ * CLI parsers that need structured location diagnostics.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`UNEXPECTED_TOKEN` through `TYPE_MISMATCH`) plus `u32 line` and `u32 col`
+ * fields (`0` when unspecified). `formatLocation(self)` formats
+ * `[parse:<name>] <message> (<source>:<line>:<col>)` using `StringBuilder`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `ParseError` objects. Doctor auto-drop frees non-escaping locals, while
+ * unpacked `coexist` arms should be released with `deconstruct(err)` when
+ * discarded. `kind`, `line`, `col`, `hasLocation`, `domain`, `name`, and all
+ * `is*` predicates are O(1) and `#hotcode`-safe. Constructing a `ParseError`
+ * or calling `formatLocation` allocates and is not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`ParseError.message(err)`, `ParseError.toString(err)`)
+ *   or an `Error`-typed handle when invoking base methods inherited from `Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ * - `line` and `col` are `0` when constructed without location coordinates.
+ *
+ * Example:
+ * ```vex
+ * ParseError err = ParseError(ParseError.UNEXPECTED_TOKEN, "expected '}'", "manifest.json", 12, 4);
+ * Console.println(err.formatLocation());
+ * deconstruct(err);
+ * ```
+ *
+ * @field kind parse error discriminant matching one of `ParseError.*` constants
+ * @field line 1-based line number, or `0` when unspecified
+ * @field col  1-based column number, or `0` when unspecified
+ * @see vex.error.Error
+ * @see vex.io.Json
+ * @see vex.io.Manifest
+ * @see vex.io.Regex
+ */
+class ParseError : Error {
+    /**
+     * Encountered a token or character that does not match the expected grammar rule.
+     */
+    #final i32 UNEXPECTED_TOKEN = 1;
+
+    /**
+     * Input ended prematurely before the current construct was completed.
+     */
+    #final i32 UNEXPECTED_EOF = 2;
+
+    /**
+     * Input violated structural or syntactic rules of the format.
+     */
+    #final i32 INVALID_SYNTAX = 3;
+
+    /**
+     * Input bytes are not valid under the required text or binary encoding (such as UTF-8).
+     */
+    #final i32 INVALID_ENCODING = 4;
+
+    /**
+     * Parsed numeric literal or value fell outside the target type's representable range.
+     */
+    #final i32 OUT_OF_RANGE = 5;
+
+    /**
+     * Required field, key, or element was absent from the decoded document.
+     */
+    #final i32 MISSING_FIELD = 6;
+
+    /**
+     * Decoded value had a different type than expected by the schema or caller.
+     */
+    #final i32 TYPE_MISMATCH = 7;
+
+    struct {
+        /**
+         * Numeric parse error discriminant matching one of the `ParseError.*` constants.
+         */
+        i32 kind,
+
+        /**
+         * 1-based source line number where parsing failed, or `0` when unspecified.
+         */
+        u32 line,
+
+        /**
+         * 1-based source column number where parsing failed, or `0` when unspecified.
+         */
+        u32 col
+    }
+
+    /**
+     * Constructs a `ParseError` with no source context and zero coordinates.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    parse error constant (`ParseError.INVALID_SYNTAX`, etc.)
+     * @param message human-readable failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+        self.line = 0;
+        self.col = 0;
+    }
+
+    /**
+     * Constructs a `ParseError` with `line` and `col` coordinates and no source name.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    parse error constant (`ParseError.UNEXPECTED_TOKEN`, etc.)
+     * @param message human-readable failure description
+     * @param line    1-based line number, or `0` when unspecified
+     * @param col     1-based column number, or `0` when unspecified
+     */
+    construct(i32 kind, string message, u32 line, u32 col) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+        self.line = line;
+        self.col = col;
+    }
+
+    /**
+     * Constructs a `ParseError` with a source label and `line`/`col` coordinates.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    parse error constant (`ParseError.UNEXPECTED_TOKEN`, etc.)
+     * @param message human-readable failure description
+     * @param source  input source name or file path
+     * @param line    1-based line number, or `0` when unspecified
+     * @param col     1-based column number, or `0` when unspecified
+     */
+    construct(i32 kind, string message, string source, u32 line, u32 col) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = source;
+        self.osCode = 0;
+        self.line = line;
+        self.col = col;
+    }
+
+    /**
+     * Returns the parse error kind discriminant (`ParseError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the 1-based line number, or `0` when no line was recorded.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return line number (`0` if unspecified)
+     */
+    #getter
+    #hotcode
+    u32 line(self) {
+        return self.line;
+    }
+
+    /**
+     * Returns the 1-based column number, or `0` when no column was recorded.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return column number (`0` if unspecified)
+     */
+    #getter
+    #hotcode
+    u32 col(self) {
+        return self.col;
+    }
+
+    /**
+     * Reports whether a non-zero `line` or `col` coordinate is attached.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return true when `line > 0 || col > 0`
+     */
+    #getter
+    #hotcode
+    bool hasLocation(self) {
+        return self.line > 0 || self.col > 0;
+    }
+
+    /**
+     * Returns the `"parse"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return static literal `"parse"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "parse";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"INVALID_SYNTAX"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self parse error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == UNEXPECTED_TOKEN) { return "UNEXPECTED_TOKEN"; }
+        if (k == UNEXPECTED_EOF) { return "UNEXPECTED_EOF"; }
+        if (k == INVALID_SYNTAX) { return "INVALID_SYNTAX"; }
+        if (k == INVALID_ENCODING) { return "INVALID_ENCODING"; }
+        if (k == OUT_OF_RANGE) { return "OUT_OF_RANGE"; }
+        if (k == MISSING_FIELD) { return "MISSING_FIELD"; }
+        if (k == TYPE_MISMATCH) { return "TYPE_MISMATCH"; }
+        return "INVALID_SYNTAX";
+    }
+
+    /**
+     * Formats this parse error including source coordinates as
+     * `"[parse:<name>] <message> (<source>:<line>:<col>)"` (omitting empty
+     * source or zero location coordinates cleanly).
+     *
+     * Allocates a temporary `StringBuilder` (released before returning) and a
+     * fresh result `string`; not `#hotcode`-safe.
+     *
+     * @param self parse error instance
+     * @return formatted diagnostic string with location when available
+     */
+    string formatLocation(self) {
+        StringBuilder sb = StringBuilder(96);
+        StringBuilder.append(sb, "[parse:");
+        StringBuilder.append(sb, self.name());
+        StringBuilder.append(sb, "] ");
+        StringBuilder.append(sb, self.message);
+        bool hasSrc = self.context.len > 0;
+        bool hasLoc = self.line > 0 || self.col > 0;
+        if (hasSrc || hasLoc) {
+            StringBuilder.append(sb, " (");
+            if (hasSrc) {
+                StringBuilder.append(sb, self.context);
+                if (hasLoc) {
+                    StringBuilder.appendChar(sb, (utf8) ':');
+                }
+            }
+            if (hasLoc) {
+                StringBuilder.appendU64(sb, (u64) self.line);
+                StringBuilder.appendChar(sb, (utf8) ':');
+                StringBuilder.appendU64(sb, (u64) self.col);
+            }
+            StringBuilder.appendChar(sb, (utf8) ')');
+        }
+        string out = StringBuilder.toString(sb);
+        deconstruct(sb);
+        return out;
+    }
+
+    /**
+     * Reports whether `self.kind == ParseError.UNEXPECTED_TOKEN`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `UNEXPECTED_TOKEN`
+     */
+    #hotcode
+    bool isUnexpectedToken(self) { return self.kind == UNEXPECTED_TOKEN; }
+
+    /**
+     * Reports whether `self.kind == ParseError.UNEXPECTED_EOF`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `UNEXPECTED_EOF`
+     */
+    #hotcode
+    bool isUnexpectedEof(self) { return self.kind == UNEXPECTED_EOF; }
+
+    /**
+     * Reports whether `self.kind == ParseError.INVALID_SYNTAX`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `INVALID_SYNTAX`
+     */
+    #hotcode
+    bool isInvalidSyntax(self) { return self.kind == INVALID_SYNTAX; }
+
+    /**
+     * Reports whether `self.kind == ParseError.INVALID_ENCODING`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `INVALID_ENCODING`
+     */
+    #hotcode
+    bool isInvalidEncoding(self) { return self.kind == INVALID_ENCODING; }
+
+    /**
+     * Reports whether `self.kind == ParseError.OUT_OF_RANGE`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `OUT_OF_RANGE`
+     */
+    #hotcode
+    bool isOutOfRange(self) { return self.kind == OUT_OF_RANGE; }
+
+    /**
+     * Reports whether `self.kind == ParseError.MISSING_FIELD`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `MISSING_FIELD`
+     */
+    #hotcode
+    bool isMissingField(self) { return self.kind == MISSING_FIELD; }
+
+    /**
+     * Reports whether `self.kind == ParseError.TYPE_MISMATCH`.
+     *
+     * @param self parse error instance
+     * @return true when kind is `TYPE_MISMATCH`
+     */
+    #hotcode
+    bool isTypeMismatch(self) { return self.kind == TYPE_MISMATCH; }
+}

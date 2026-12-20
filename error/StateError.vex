@@ -1,0 +1,270 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.error
+
+#import vex.error.Error
+
+/**
+ * Value-returned contract and lifecycle state failure carrying a typed kind
+ * code, message, optional subject context, and optional raw OS error code.
+ *
+ * Use `StateError` as the failure arm of `coexist<T, StateError>` (or upcast
+ * to `Error` inside `coexist<T, Error>`) for invalid arguments, bounds errors,
+ * closed handles, missing initialization, capacity limits, unsupported
+ * operations, and state conflicts.
+ *
+ * How it works:
+ * Extends `core.error.Error` with `#final i32` discriminant constants
+ * (`INVALID_ARGUMENT` through `CONFLICT`) so subclass upcasting to `Error`
+ * works cleanly without top-level `enum` restrictions.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Arena-allocated on the cold failure path only; happy paths allocate zero
+ * `StateError` objects. Doctor auto-drop frees non-escaping locals, while
+ * unpacked `coexist` arms should be released with `deconstruct(err)` when
+ * discarded. `kind`, `domain`, `name`, and all `is*` predicates are O(1) and
+ * `#hotcode`-safe. Constructing a `StateError` allocates and is not
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Use class-qualified syntax (`StateError.message(err)`,
+ *   `StateError.toString(err)`) or an `Error`-typed handle when invoking base
+ *   methods inherited from `Error`.
+ * - Upcasting into `coexist<T, Error>` requires binding `Error e = err;` first.
+ *
+ * Example:
+ * ```vex
+ * StateError err = StateError(StateError.ALREADY_CLOSED, "channel closed", "events");
+ * if (err.isAlreadyClosed()) {
+ *     Console.println(StateError.toString(err));
+ * }
+ * deconstruct(err);
+ * ```
+ *
+ * @field kind state error discriminant matching one of `StateError.*` constants
+ * @see vex.error.Error
+ * @see vex.primitive.Coexist
+ */
+class StateError : Error {
+    /**
+     * Caller passed an argument that violates the callee's input contract.
+     */
+    #final i32 INVALID_ARGUMENT = 1;
+
+    /**
+     * Supplied index, offset, or range lies outside the valid bounds.
+     */
+    #final i32 OUT_OF_BOUNDS = 2;
+
+    /**
+     * Operation was invoked on a handle or resource that has already been closed.
+     */
+    #final i32 ALREADY_CLOSED = 3;
+
+    /**
+     * Subsystem or object was used before required initialization completed.
+     */
+    #final i32 NOT_INITIALIZED = 4;
+
+    /**
+     * Bounded container, buffer, or quota cannot accept additional items.
+     */
+    #final i32 CAPACITY_EXCEEDED = 5;
+
+    /**
+     * Requested operation or mode is not supported by this implementation or target.
+     */
+    #final i32 UNSUPPORTED = 6;
+
+    /**
+     * Operation conflicts with the current lifecycle state or concurrent state.
+     */
+    #final i32 CONFLICT = 7;
+
+    struct {
+        /**
+         * Numeric state error discriminant matching one of the `StateError.*` constants.
+         */
+        i32 kind
+    }
+
+    /**
+     * Constructs a `StateError` with no context and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    state error constant (`StateError.INVALID_ARGUMENT`, etc.)
+     * @param message human-readable failure description
+     */
+    construct(i32 kind, string message) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = "";
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `StateError` with a subject context label and `osCode = 0`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    state error constant (`StateError.ALREADY_CLOSED`, etc.)
+     * @param message human-readable failure description
+     * @param context failing argument, field, component, or resource name
+     */
+    construct(i32 kind, string message, string context) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = 0;
+    }
+
+    /**
+     * Constructs a `StateError` with a subject context label and raw OS error code.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param kind    state error constant (`StateError.CONFLICT`, etc.)
+     * @param message human-readable failure description
+     * @param context failing argument, field, component, or resource name
+     * @param osCode  raw OS error code, or `0` if unavailable
+     */
+    construct(i32 kind, string message, string context, i32 osCode) {
+        self.kind = kind;
+        self.code = kind;
+        self.message = message;
+        self.context = context;
+        self.osCode = osCode;
+    }
+
+    /**
+     * Returns the state error kind discriminant (`StateError.*`).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self state error instance
+     * @return numeric kind constant
+     */
+    #getter
+    #hotcode
+    i32 kind(self) {
+        return self.kind;
+    }
+
+    /**
+     * Returns the `"state"` error domain identifier.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self state error instance
+     * @return static literal `"state"`
+     */
+    #override
+    #hotcode
+    string domain(self) {
+        return "state";
+    }
+
+    /**
+     * Returns the symbolic name of `self.kind` (or `"INVALID_ARGUMENT"` if unknown).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self state error instance
+     * @return static uppercase error variant name
+     */
+    #override
+    #hotcode
+    string name(self) {
+        i32 k = self.kind;
+        if (k == INVALID_ARGUMENT) { return "INVALID_ARGUMENT"; }
+        if (k == OUT_OF_BOUNDS) { return "OUT_OF_BOUNDS"; }
+        if (k == ALREADY_CLOSED) { return "ALREADY_CLOSED"; }
+        if (k == NOT_INITIALIZED) { return "NOT_INITIALIZED"; }
+        if (k == CAPACITY_EXCEEDED) { return "CAPACITY_EXCEEDED"; }
+        if (k == UNSUPPORTED) { return "UNSUPPORTED"; }
+        if (k == CONFLICT) { return "CONFLICT"; }
+        return "INVALID_ARGUMENT";
+    }
+
+    /**
+     * Reports whether `self.kind == StateError.INVALID_ARGUMENT`.
+     *
+     * @param self state error instance
+     * @return true when kind is `INVALID_ARGUMENT`
+     */
+    #hotcode
+    bool isInvalidArgument(self) { return self.kind == INVALID_ARGUMENT; }
+
+    /**
+     * Reports whether `self.kind == StateError.OUT_OF_BOUNDS`.
+     *
+     * @param self state error instance
+     * @return true when kind is `OUT_OF_BOUNDS`
+     */
+    #hotcode
+    bool isOutOfBounds(self) { return self.kind == OUT_OF_BOUNDS; }
+
+    /**
+     * Reports whether `self.kind == StateError.ALREADY_CLOSED`.
+     *
+     * @param self state error instance
+     * @return true when kind is `ALREADY_CLOSED`
+     */
+    #hotcode
+    bool isAlreadyClosed(self) { return self.kind == ALREADY_CLOSED; }
+
+    /**
+     * Reports whether `self.kind == StateError.NOT_INITIALIZED`.
+     *
+     * @param self state error instance
+     * @return true when kind is `NOT_INITIALIZED`
+     */
+    #hotcode
+    bool isNotInitialized(self) { return self.kind == NOT_INITIALIZED; }
+
+    /**
+     * Reports whether `self.kind == StateError.CAPACITY_EXCEEDED`.
+     *
+     * @param self state error instance
+     * @return true when kind is `CAPACITY_EXCEEDED`
+     */
+    #hotcode
+    bool isCapacityExceeded(self) { return self.kind == CAPACITY_EXCEEDED; }
+
+    /**
+     * Reports whether `self.kind == StateError.UNSUPPORTED`.
+     *
+     * @param self state error instance
+     * @return true when kind is `UNSUPPORTED`
+     */
+    #hotcode
+    bool isUnsupported(self) { return self.kind == UNSUPPORTED; }
+
+    /**
+     * Reports whether `self.kind == StateError.CONFLICT`.
+     *
+     * @param self state error instance
+     * @return true when kind is `CONFLICT`
+     */
+    #hotcode
+    bool isConflict(self) { return self.kind == CONFLICT; }
+}
