@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Atomic observable stack-value primitive wrapper with single-slot `onChange`,
@@ -24,8 +24,7 @@
  *
  * Use `reactive<T>` when scalar state needs push-on-write observation with plain
  * assignment syntax (`rx = 32;`, `rx += 1;`, `rx = null;`). Use
- * `core.structures.ReactiveEngine` when you need multi-subscriber dependency
- * graphs, `core.primitive.Atomic` (`atomic<T>`) when you do not need callbacks,
+ * `core.primitive.Atomic` (`atomic<T>`) when you do not need callbacks,
  * and `core.primitive.Lazy` (`lazy<T>`) for pull-on-demand memoization.
  *
  * How it works: stores `{ T value; fn(T) onChange; fn(T) onRemove; fn(T) onSet; }`
@@ -63,11 +62,10 @@
  * @field onChange callback invoked with the new value when `old != new`
  * @field onRemove callback invoked with the previous value when cleared via `null`
  * @field onSet    callback invoked with the new value on every non-null write
- * @see core.primitive.Lazy
- * @see core.primitive.Atomic
- * @see core.structures.ReactiveEngine
+ * @see vex.primitive.Lazy
+ * @see vex.primitive.Atomic
  */
-class Reactive<T> {
+#primitive class Reactive<T> {
 
     #primitive reactive<T> {
         T value

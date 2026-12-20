@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Bitmask target constants defining where an `Annotation` may legally be placed.
@@ -44,8 +44,8 @@
  * Annotation #myTag() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD, AnnotationRetention.RUNTIME, false, false);
  * ```
  *
- * @see core.primitive.Annotation
- * @see core.primitive.AnnotationRetention
+ * @see vex.primitive.Annotation
+ * @see vex.primitive.AnnotationRetention
  */
 class AnnotationTarget {
     #final u32 NONE = (u32) 0;

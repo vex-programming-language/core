@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Deferred, memoized stack-value primitive wrapper with explicit revalidation.
@@ -59,11 +59,11 @@
  * @field get   captureless `T()` producer invoked on cold read (`!ready`)
  * @field value cached payload populated on first read
  * @field ready true when `value` holds a valid cached result
- * @see core.primitive.Sync
- * @see core.primitive.Reactive
- * @see core.primitive.Future
+ * @see vex.primitive.Sync
+ * @see vex.primitive.Reactive
+ * @see vex.primitive.Future
  */
-class Lazy<T> {
+#primitive class Lazy<T> {
 
     #primitive lazy<T> {
         T() get

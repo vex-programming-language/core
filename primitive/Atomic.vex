@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Lock-free stack-value primitive wrapper for single-value cross-thread scalar state.
@@ -56,11 +56,11 @@
  * ```
  *
  * @field value underlying C11 atomic scalar storage
- * @see core.primitive.Sync
- * @see core.primitive.Reactive
- * @see core.primitive.Mail
+ * @see vex.primitive.Sync
+ * @see vex.primitive.Reactive
+ * @see vex.primitive.Mail
  */
-class Atomic<T> {
+#primitive class Atomic<T> {
 
     #primitive atomic<T> {
         T value

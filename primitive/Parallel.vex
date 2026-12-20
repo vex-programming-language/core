@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * GPU-pure compute kernel value type wrapping a statically typed `#discrete fn(T...)` kernel.
@@ -61,11 +61,11 @@
  *
  * @field kernel captureless `#discrete` compute kernel taking typed `T...` parameters
  * @field count  optional invocation count (`0` defaults to `1` invocation)
- * @see core.primitive.Future
- * @see core.primitive.Sync
- * @see core.graphics.GpuCompute
+ * @see vex.primitive.Future
+ * @see vex.primitive.Sync
+ * @see vex.graphics.GpuCompute
  */
-class Parallel<T...> {
+#primitive class Parallel<T...> {
 
     #primitive parallel<T...> {
         #discrete fn(T...) kernel

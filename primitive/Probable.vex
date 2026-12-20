@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Call-by-name probabilistic stack-value primitive wrapper.
@@ -61,11 +61,11 @@
  * @field seed   deterministic 64-bit PRNG state mutated on every read
  * @field weight numerator of hit probability (`0..total`)
  * @field total  denominator of hit probability (`0` defaults to 50/50)
- * @see core.primitive.Maybe
- * @see core.primitive.Lazy
- * @see core.security.SecureRandom
+ * @see vex.primitive.Maybe
+ * @see vex.primitive.Lazy
+ * @see vex.security.SecureRandom
  */
-class Probable<T> {
+#primitive class Probable<T> {
 
     #primitive probable<T> {
         T value

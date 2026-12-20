@@ -16,23 +16,24 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Authoritative compiler-reflected registry of every built-in value primitive in vexlang.
  *
- * Use these built-in scalar, vector, matrix, color, bit-container, and core
- * language types (`bool`, `i8..i128`, `u8..u128`, `b16`/`f16`/`f32`/`f64`,
- * `bytes`, `utf8`, `enum`, `string`, `any`, `fn`, `vec*`, `mat*`, `rgba8`,
- * `color`, `bit8..bit64`, plus `true`, `false`, `null`, and `deconstruct(any)`)
- * directly in any `.vex` file without `#import`. Use sibling `core.primitive.*`
- * classes (`Atomic`, `Final`, `Maybe`, `Coexist`, `Probable`, `Future`, `Sync`,
- * `Reactive`, `Lazy`, `Mail`, `Secure`, `Transient`, `Virtual`, `Array`,
- * `Parallel`) for generic primitive wrappers.
+ * Use these built-in scalar, color, bit-container, and core language types
+ * (`bool`, `i8..i128`, `u8..u128`, `b16`/`f16`/`f32`/`f64`, `fix64`/`fix128`,
+ * `bytes`, `utf8`, `enum`, `string`, `any`, `fn`, `rgba8`, `color`,
+ * `bit1..bit64`, plus `true`, `false`, `null`, and `deconstruct(any)`)
+ * directly in any `.vex` file without `#import`. Use sibling `vex.primitive.*`
+ * classes (`Vec2`, `Vec3`, `Vec4`, `Mat2`, `Mat3`, `Mat4`, `Rect`, `Atomic`,
+ * `Final`, `Maybe`, `Coexist`, `Probable`, `Future`, `Sync`, `Reactive`,
+ * `Lazy`, `Mail`, `Secure`, `Transient`, `Virtual`, `Array`, `Parallel`) for
+ * generic value and wrapper primitives.
  *
  * How it works: `vexc` reflects `#primitive` declarations directly from this
  * file into the Overseer, Doctor, semantic checker, and C23 emitter. Every type
- * in `core.primitive` is preloaded into every compilation unit automatically.
+ * in `vex.primitive` is preloaded into every compilation unit automatically.
  * Nested namespaces `F16`, `F32`, and `F64` expose UB-free IEEE-754 bit-casts
  * (`toBits`/`fromBits`) lowered directly to `memcpy` register moves.
  *
@@ -61,11 +62,11 @@
  * u32 bits = F32.toBits(1.0f);
  * ```
  *
- * @see core.primitive.Annotation
- * @see core.primitive.Atomic
- * @see core.primitive.Final
- * @see core.primitive.Maybe
- * @see core.primitive.Reactive
+ * @see vex.primitive.Annotation
+ * @see vex.primitive.Atomic
+ * @see vex.primitive.Final
+ * @see vex.primitive.Maybe
+ * @see vex.primitive.Reactive
  */
 class Primitive {
     /**
@@ -228,81 +229,6 @@ class Primitive {
     #primitive #final #intrinsic fn deconstruct(any target);
 
     /**
-     * 2-lane 32-bit floating-point SIMD vector (`f32 x 2`).
-     */
-    #primitive vec2f
-
-    /**
-     * 3-lane 32-bit floating-point SIMD vector (`f32 x 3`).
-     */
-    #primitive vec3f
-
-    /**
-     * 4-lane 32-bit floating-point SIMD vector (`f32 x 4`).
-     */
-    #primitive vec4f
-
-    /**
-     * 2-lane 64-bit floating-point SIMD vector (`f64 x 2`).
-     */
-    #primitive vec2d
-
-    /**
-     * 3-lane 64-bit floating-point SIMD vector (`f64 x 3`).
-     */
-    #primitive vec3d
-
-    /**
-     * 4-lane 64-bit floating-point SIMD vector (`f64 x 4`).
-     */
-    #primitive vec4d
-
-    /**
-     * 2-lane 32-bit signed integer SIMD vector (`i32 x 2`).
-     */
-    #primitive vec2i
-
-    /**
-     * 3-lane 32-bit signed integer SIMD vector (`i32 x 3`).
-     */
-    #primitive vec3i
-
-    /**
-     * 4-lane 32-bit signed integer SIMD vector (`i32 x 4`).
-     */
-    #primitive vec4i
-
-    /**
-     * 2-lane 32-bit unsigned integer SIMD vector (`u32 x 2`).
-     */
-    #primitive vec2u
-
-    /**
-     * 3-lane 32-bit unsigned integer SIMD vector (`u32 x 3`).
-     */
-    #primitive vec3u
-
-    /**
-     * 4-lane 32-bit unsigned integer SIMD vector (`u32 x 4`).
-     */
-    #primitive vec4u
-
-    /**
-     * 2-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 2`).
-     */
-    #primitive vec2q
-
-    /**
-     * 3-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 3`).
-     */
-    #primitive vec3q
-
-    /**
-     * 4-lane 64-bit Q32.32 fixed-point SIMD vector (`fix64 x 4`).
-     */
-    #primitive vec4q
-
-    /**
      * 4-byte packed unsigned RGBA pixel (`0xRRGGBBAA`, 8 bits per channel).
      */
     #primitive rgba8
@@ -348,36 +274,6 @@ class Primitive {
     #primitive bit64
 
     /**
-     * 2x2 single-precision floating-point matrix (`f32[4]`).
-     */
-    #primitive mat2f
-
-    /**
-     * 3x3 single-precision floating-point matrix (`f32[9]`).
-     */
-    #primitive mat3f
-
-    /**
-     * 4x4 single-precision floating-point matrix (`f32[16]`).
-     */
-    #primitive mat4f
-
-    /**
-     * 2x2 double-precision floating-point matrix (`f64[4]`).
-     */
-    #primitive mat2d
-
-    /**
-     * 3x3 double-precision floating-point matrix (`f64[9]`).
-     */
-    #primitive mat3d
-
-    /**
-     * 4x4 double-precision floating-point matrix (`f64[16]`).
-     */
-    #primitive mat4d
-
-    /**
      * Bit-level IEEE-754 binary16 helpers for `f16`.
      *
      * Use `F16.toBits` and `F16.fromBits` to reinterpret between `f16` and `u16`
@@ -392,7 +288,7 @@ class Primitive {
      * f16 back = F16.fromBits(bits);
      * ```
      *
-     * @see core.primitive.Primitive
+     * @see vex.primitive.Primitive
      */
     class F16 {
         /**
@@ -439,7 +335,7 @@ class Primitive {
      * f32 back = F32.fromBits(bits);
      * ```
      *
-     * @see core.primitive.Primitive
+     * @see vex.primitive.Primitive
      */
     class F32 {
         /**
@@ -486,7 +382,7 @@ class Primitive {
      * f64 back = F64.fromBits(bits);
      * ```
      *
-     * @see core.primitive.Primitive
+     * @see vex.primitive.Primitive
      */
     class F64 {
         /**

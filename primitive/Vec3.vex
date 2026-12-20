@@ -1,0 +1,318 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+/**
+ * Generic 3D vector value primitive (`vec3<T>`).
+ *
+ * Use `vec3<T>` (where `T` is any numeric `#scalar`: `i8..i128`, `u8..u128`,
+ * `bytes`, `b16`, `f16`, `f32`, `f64`, `fix64`, `fix128`) for 3D positions,
+ * directions, surface normals, and RGB channels.
+ *
+ * How it works: monomorphizes directly to Clang `ext_vector_type(3)` in C23
+ * (with `fix64` Q32.32 multiply scaling preserved on `vec3<fix64>`) and native
+ * 3-lane GPU vector types (`float3` / `vec3`) on `#discrete` targets.
+ *
+ * Memory, Ownership & `#hotcode`: stack-allocated value primitive (zero heap
+ * allocation, no `deconstruct` needed). All methods are `#discrete` and
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `T` must be a numeric `#scalar` type (`string`, `bool`, and handles are
+ *   rejected at compile time with `[GENERIC-BOUND]`).
+ * - Arithmetic operators (`+`, `-`, `*`, `/`) require matching dimension and
+ *   matching scalar type (or matching scalar broadcast); mixed-dimension or
+ *   mixed-scalar expressions are compile-time errors (`[OP-MATH]`).
+ * - Multi-field `#primitive class` with zero auto-wrapping or auto-unwrapping.
+ *
+ * Example:
+ * ```vex
+ * vec3<f32> right = Vec3<f32>(1.0f, 0.0f, 0.0f);
+ * vec3<f32> up = Vec3<f32>(0.0f, 1.0f, 0.0f);
+ * vec3<f32> fwd = right.cross(up);
+ * ```
+ *
+ * @field x X component
+ * @field y Y component
+ * @field z Z component
+ * @see vex.primitive.Vec2
+ * @see vex.primitive.Vec4
+ */
+#primitive class Vec3<#scalar T> {
+
+    #primitive vec3<T> {
+        T x,
+        T y,
+        T z
+    }
+
+    /**
+     * Newton-Raphson square root over `f64` for `#discrete` length/normalize.
+     *
+     * @param v non-negative radicand
+     * @return square root of `v`, or `0.0` when `v <= 0.0`
+     */
+    #discrete
+    #hotcode
+    private f64 sqrtF64(f64 v) {
+        if (v <= 0.0) {
+            return 0.0;
+        }
+        f64 g = v;
+        if (g < 1.0) {
+            g = 1.0;
+        }
+        u32 i = 0;
+        while (i < 24) {
+            g = 0.5 * (g + v / g);
+            i = i + 1;
+        }
+        return g;
+    }
+
+    /**
+     * Constructs a 3D vector from `(x, y, z)` components.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param x X component
+     * @param y Y component
+     * @param z Z component
+     */
+    #discrete
+    #hotcode
+    construct(T x, T y, T z) {
+        self.x = x;
+        self.y = y;
+        self.z = z;
+    }
+
+    /**
+     * Constructs a 3D vector with all components set to `v`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param v scalar splat value
+     */
+    #discrete
+    #hotcode
+    construct(T v) {
+        self.x = v;
+        self.y = v;
+        self.z = v;
+    }
+
+    /**
+     * Returns the 3D dot product `x*x + y*y + z*z`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left vector
+     * @param other right vector
+     * @return scalar dot product
+     */
+    #discrete
+    #hotcode
+    T dot(self, vec3<T> other) {
+        return self.x * other.x + self.y * other.y + self.z * other.z;
+    }
+
+    /**
+     * Returns the 3D right-handed cross product `self x other`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left vector
+     * @param other right vector
+     * @return orthogonal cross-product vector
+     */
+    #discrete
+    #hotcode
+    vec3<T> cross(self, vec3<T> other) {
+        return Vec3<T>(
+            self.y * other.z - self.z * other.y,
+            self.z * other.x - self.x * other.z,
+            self.x * other.y - self.y * other.x
+        );
+    }
+
+    /**
+     * Returns the squared Euclidean length of this vector.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self vector instance
+     * @return squared length
+     */
+    #discrete
+    #hotcode
+    T lengthSquared(self) {
+        return self.x * self.x + self.y * self.y + self.z * self.z;
+    }
+
+    /**
+     * Returns the Euclidean length of this vector as `f64`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self vector instance
+     * @return Euclidean length
+     */
+    #discrete
+    #hotcode
+    f64 length(self) {
+        f64 dx = (f64) self.x;
+        f64 dy = (f64) self.y;
+        f64 dz = (f64) self.z;
+        return sqrtF64(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Returns the Euclidean distance between `self` and `other` as `f64`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  first point
+     * @param other second point
+     * @return Euclidean distance
+     */
+    #discrete
+    #hotcode
+    f64 distance(self, vec3<T> other) {
+        f64 dx = (f64) self.x - (f64) other.x;
+        f64 dy = (f64) self.y - (f64) other.y;
+        f64 dz = (f64) self.z - (f64) other.z;
+        return sqrtF64(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Returns a unit-length copy of this vector, or `(0, 0, 0)` when length is zero.
+     *
+     * @param self vector instance
+     * @return normalized vector or zero vector
+     */
+    #discrete
+    #hotcode
+    vec3<T> normalize(self) {
+        f64 len = self.length();
+        if (len == 0.0) {
+            return Vec3<T>((T) 0, (T) 0, (T) 0);
+        }
+        f64 inv = 1.0 / len;
+        return Vec3<T>((T) ((f64) self.x * inv),
+                       (T) ((f64) self.y * inv),
+                       (T) ((f64) self.z * inv));
+    }
+
+    /**
+     * Returns the component-wise minimum of `self` and `other`.
+     *
+     * @param self  first vector
+     * @param other second vector
+     * @return component-wise minimum
+     */
+    #discrete
+    #hotcode
+    vec3<T> min(self, vec3<T> other) {
+        T mx = self.x < other.x ? self.x : other.x;
+        T my = self.y < other.y ? self.y : other.y;
+        T mz = self.z < other.z ? self.z : other.z;
+        return Vec3<T>(mx, my, mz);
+    }
+
+    /**
+     * Returns the component-wise maximum of `self` and `other`.
+     *
+     * @param self  first vector
+     * @param other second vector
+     * @return component-wise maximum
+     */
+    #discrete
+    #hotcode
+    vec3<T> max(self, vec3<T> other) {
+        T mx = self.x > other.x ? self.x : other.x;
+        T my = self.y > other.y ? self.y : other.y;
+        T mz = self.z > other.z ? self.z : other.z;
+        return Vec3<T>(mx, my, mz);
+    }
+
+    /**
+     * Clamps each component of `self` into `[lo, hi]`.
+     *
+     * @param self vector instance
+     * @param lo   component-wise lower bound
+     * @param hi   component-wise upper bound
+     * @return clamped vector
+     */
+    #discrete
+    #hotcode
+    vec3<T> clamp(self, vec3<T> lo, vec3<T> hi) {
+        T cx = self.x < lo.x ? lo.x : (self.x > hi.x ? hi.x : self.x);
+        T cy = self.y < lo.y ? lo.y : (self.y > hi.y ? hi.y : self.y);
+        T cz = self.z < lo.z ? lo.z : (self.z > hi.z ? hi.z : self.z);
+        return Vec3<T>(cx, cy, cz);
+    }
+
+    /**
+     * Linearly interpolates between `self` and `other` by factor `t`.
+     *
+     * @param self  start vector (`t = 0`)
+     * @param other end vector (`t = 1`)
+     * @param t     interpolation factor
+     * @return interpolated vector
+     */
+    #discrete
+    #hotcode
+    vec3<T> lerp(self, vec3<T> other, f64 t) {
+        f64 rx = (f64) self.x + ((f64) other.x - (f64) self.x) * t;
+        f64 ry = (f64) self.y + ((f64) other.y - (f64) self.y) * t;
+        f64 rz = (f64) self.z + ((f64) other.z - (f64) self.z) * t;
+        return Vec3<T>((T) rx, (T) ry, (T) rz);
+    }
+
+    /**
+     * Reflects `self` across unit normal `normal`.
+     *
+     * @param self   incident vector
+     * @param normal surface normal
+     * @return reflected vector
+     */
+    #discrete
+    #hotcode
+    vec3<T> reflect(self, vec3<T> normal) {
+        f64 d = (f64) self.dot(normal);
+        f64 k = 2.0 * d;
+        return Vec3<T>((T) ((f64) self.x - k * (f64) normal.x),
+                       (T) ((f64) self.y - k * (f64) normal.y),
+                       (T) ((f64) self.z - k * (f64) normal.z));
+    }
+
+    /**
+     * Returns `true` when all three components of `self` equal `other`.
+     *
+     * @param self  first vector
+     * @param other second vector
+     * @return true when equal component-wise
+     */
+    #discrete
+    #hotcode
+    bool equals(self, vec3<T> other) {
+        return self.x == other.x && self.y == other.y && self.z == other.z;
+    }
+}

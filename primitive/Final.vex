@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Immutable stack-value primitive wrapper that binds a value once at initialization.
@@ -52,10 +52,10 @@
  * ```
  *
  * @field value immutable bound payload
- * @see core.primitive.Maybe
- * @see core.primitive.Lazy
+ * @see vex.primitive.Maybe
+ * @see vex.primitive.Lazy
  */
-class Final<T> {
+#primitive class Final<T> {
 
     #primitive final<T> {
         #final T value

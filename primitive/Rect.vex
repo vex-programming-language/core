@@ -1,0 +1,407 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+/**
+ * Generic axis-aligned 2D rectangle value primitive (`rect<T>`).
+ *
+ * Use `rect<T>` for viewports, scissor regions, UI layout boxes, texture
+ * sub-rects, and 2D AABB bounds (e.g., `rect<u32>(0, 0, 1280, 720)`).
+ *
+ * How it works: stores origin `(x, y)` and extent `(w, h)` as four contiguous
+ * numeric `#scalar` fields `{ T x; T y; T w; T h; }`. Containment uses
+ * half-open intervals `[x, x + w) x [y, y + h)` by default (`contains`), with
+ * an explicit closed-interval variant (`containsInclusive`). Shrinking
+ * operations (`inset`, `fromBounds`, `intersect`) clamp widths and heights to
+ * `0` so unsigned rectangles (`rect<u32>`, `rect<u64>`) never underflow.
+ *
+ * Memory, Ownership & `#hotcode`: stack-allocated value type passed by value;
+ * zero heap allocation; no `deconstruct(...)` needed. Every method is
+ * `#discrete` and `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `T` is constrained to numeric `#scalar` primitives (`i8..i128`, `u8..u128`,
+ *   `bytes`, `f16`, `b16`, `f32`, `f64`, `fix64`, `fix128`).
+ * - Raw arithmetic operators (`+`, `-`, `*`, `/`) are deliberately disallowed
+ *   on `rect<T>` because rectangle addition/multiplication is geometrically
+ *   ambiguous. Use explicit methods (`translate`, `scale`, `inset`, `expand`,
+ *   `intersect`, `unite`) instead.
+ * - `Rect` is a multi-field `#primitive class` with zero implicit wrapping or
+ *   unwrapping.
+ * - `isEmpty()` returns `true` whenever `w <= 0` or `h <= 0`.
+ *
+ * Example:
+ * ```vex
+ * rect<u32> viewport = rect<u32>(0, 0, 1280, 720);
+ * rect<u32> safe = viewport.inset(16, 16);
+ * bool inside = safe.contains(vec2<u32>(640, 360));
+ * ```
+ *
+ * @field x left origin coordinate
+ * @field y top origin coordinate
+ * @field w width extent
+ * @field h height extent
+ * @see vex.primitive.Vec2
+ * @see vex.primitive.Mat2
+ */
+#primitive class Rect<#scalar T> {
+
+    #primitive rect<T> {
+        T x;
+        T y;
+        T w;
+        T h;
+    }
+
+    /**
+     * Constructs a rectangle from origin `(x, y)` and extent `(w, h)`.
+     *
+     * @param x left origin coordinate
+     * @param y top origin coordinate
+     * @param w width extent
+     * @param h height extent
+     */
+    #discrete
+    #hotcode
+    construct(T x, T y, T w, T h) {
+        self.x = x;
+        self.y = y;
+        self.w = w;
+        self.h = h;
+    }
+
+    /**
+     * Constructs a rectangle from opposite corner bounds `[minX, maxX) x [minY, maxY)`.
+     *
+     * Clamps width to `0` when `maxX <= minX` and height to `0` when
+     * `maxY <= minY`, preventing unsigned underflow on `rect<u32>` / `rect<u64>`.
+     *
+     * @param minX left bound
+     * @param minY top bound
+     * @param maxX right bound
+     * @param maxY bottom bound
+     * @return rectangle spanning the clamped bounds
+     */
+    #discrete
+    #hotcode
+    rect<T> fromBounds(T minX, T minY, T maxX, T maxY) {
+        T rw = maxX > minX ? maxX - minX : (T) 0;
+        T rh = maxY > minY ? maxY - minY : (T) 0;
+        return rect<T>(minX, minY, rw, rh);
+    }
+
+    /**
+     * Returns the right edge coordinate `self.x + self.w`.
+     *
+     * @param self rectangle operand
+     * @return right edge coordinate
+     */
+    #discrete
+    #hotcode
+    T right(self) {
+        return self.x + self.w;
+    }
+
+    /**
+     * Returns the bottom edge coordinate `self.y + self.h`.
+     *
+     * @param self rectangle operand
+     * @return bottom edge coordinate
+     */
+    #discrete
+    #hotcode
+    T bottom(self) {
+        return self.y + self.h;
+    }
+
+    /**
+     * Returns the top-left origin `(self.x, self.y)` as a `vec2<T>`.
+     *
+     * @param self rectangle operand
+     * @return origin vector
+     */
+    #discrete
+    #hotcode
+    vec2<T> origin(self) {
+        return vec2<T>(self.x, self.y);
+    }
+
+    /**
+     * Returns the extent `(self.w, self.h)` as a `vec2<T>`.
+     *
+     * @param self rectangle operand
+     * @return size vector
+     */
+    #discrete
+    #hotcode
+    vec2<T> size(self) {
+        return vec2<T>(self.w, self.h);
+    }
+
+    /**
+     * Returns the center point `(self.x + self.w / 2, self.y + self.h / 2)`.
+     *
+     * For integer `T`, division truncates toward zero.
+     *
+     * @param self rectangle operand
+     * @return center point vector
+     */
+    #discrete
+    #hotcode
+    vec2<T> center(self) {
+        return vec2<T>(self.x + self.w / (T) 2, self.y + self.h / (T) 2);
+    }
+
+    /**
+     * Returns the area `self.w * self.h` (or `0` when empty).
+     *
+     * @param self rectangle operand
+     * @return non-negative area
+     */
+    #discrete
+    #hotcode
+    T area(self) {
+        if (self.isEmpty()) {
+            return (T) 0;
+        }
+        return self.w * self.h;
+    }
+
+    /**
+     * Reports whether this rectangle has non-positive width or height.
+     *
+     * @param self rectangle operand
+     * @return true when `w <= 0` or `h <= 0`
+     */
+    #discrete
+    #hotcode
+    bool isEmpty(self) {
+        return self.w <= (T) 0 || self.h <= (T) 0;
+    }
+
+    /**
+     * Tests half-open point containment: `p.x in [x, x + w)` and `p.y in [y, y + h)`.
+     *
+     * Always returns `false` when `self.isEmpty()`.
+     *
+     * @param self rectangle operand
+     * @param p    query point
+     * @return true when `p` lies strictly inside the half-open box
+     */
+    #discrete
+    #hotcode
+    bool contains(self, vec2<T> p) {
+        if (self.isEmpty()) {
+            return false;
+        }
+        return p.x >= self.x && p.x < self.x + self.w &&
+               p.y >= self.y && p.y < self.y + self.h;
+    }
+
+    /**
+     * Tests closed-interval point containment: `p.x in [x, x + w]` and `p.y in [y, y + h]`.
+     *
+     * Always returns `false` when `self.isEmpty()`.
+     *
+     * @param self rectangle operand
+     * @param p    query point
+     * @return true when `p` lies inside or on the boundary
+     */
+    #discrete
+    #hotcode
+    bool containsInclusive(self, vec2<T> p) {
+        if (self.isEmpty()) {
+            return false;
+        }
+        return p.x >= self.x && p.x <= self.x + self.w &&
+               p.y >= self.y && p.y <= self.y + self.h;
+    }
+
+    /**
+     * Tests whether two rectangles have a non-empty overlapping interior.
+     *
+     * Adjacent rectangles that share only an edge do not intersect.
+     *
+     * @param self  first rectangle
+     * @param other second rectangle
+     * @return true when the intersection has positive width and height
+     */
+    #discrete
+    #hotcode
+    bool intersects(self, rect<T> other) {
+        if (self.isEmpty() || other.isEmpty()) {
+            return false;
+        }
+        return self.x < other.x + other.w && self.x + self.w > other.x &&
+               self.y < other.y + other.h && self.y + self.h > other.y;
+    }
+
+    /**
+     * Returns a copy of `self` shifted by `(dx, dy)` while preserving `(w, h)`.
+     *
+     * @param self rectangle operand
+     * @param dx   horizontal offset
+     * @param dy   vertical offset
+     * @return translated rectangle
+     */
+    #discrete
+    #hotcode
+    rect<T> translate(self, T dx, T dy) {
+        return rect<T>(self.x + dx, self.y + dy, self.w, self.h);
+    }
+
+    /**
+     * Scales origin and extent by `(sx, sy)`.
+     *
+     * @param self rectangle operand
+     * @param sx   horizontal scale factor
+     * @param sy   vertical scale factor
+     * @return scaled rectangle
+     */
+    #discrete
+    #hotcode
+    rect<T> scale(self, T sx, T sy) {
+        return rect<T>(self.x * sx, self.y * sy, self.w * sx, self.h * sy);
+    }
+
+    /**
+     * Insets (shrinks) each edge inward by `(dx, dy)`, clamping extents to `0`.
+     *
+     * When `2 * dx >= self.w`, clamps width to `0` and centers `x` at
+     * `self.x + self.w / 2` (and analogously for `dy` / `h`), guaranteeing zero
+     * underflow on unsigned types such as `rect<u32>`.
+     *
+     * @param self rectangle operand
+     * @param dx   horizontal inset per side
+     * @param dy   vertical inset per side
+     * @return inset rectangle with non-negative extents
+     */
+    #discrete
+    #hotcode
+    rect<T> inset(self, T dx, T dy) {
+        T twoDx = dx + dx;
+        T twoDy = dy + dy;
+        T nx = self.x;
+        T nw = (T) 0;
+        if (self.w > twoDx) {
+            nx = self.x + dx;
+            nw = self.w - twoDx;
+        } else {
+            nx = self.x + self.w / (T) 2;
+            nw = (T) 0;
+        }
+        T ny = self.y;
+        T nh = (T) 0;
+        if (self.h > twoDy) {
+            ny = self.y + dy;
+            nh = self.h - twoDy;
+        } else {
+            ny = self.y + self.h / (T) 2;
+            nh = (T) 0;
+        }
+        return rect<T>(nx, ny, nw, nh);
+    }
+
+    /**
+     * Expands each edge outward by `(dx, dy)`.
+     *
+     * Shifts origin by `(-dx, -dy)` and increases width by `2 * dx` and height
+     * by `2 * dy`.
+     *
+     * @param self rectangle operand
+     * @param dx   horizontal expansion per side
+     * @param dy   vertical expansion per side
+     * @return expanded rectangle
+     */
+    #discrete
+    #hotcode
+    rect<T> expand(self, T dx, T dy) {
+        return rect<T>(self.x - dx, self.y - dy, self.w + dx + dx, self.h + dy + dy);
+    }
+
+    /**
+     * Returns the overlapping intersection of `self` and `other`.
+     *
+     * Returns an empty rectangle `rect<T>(0, 0, 0, 0)` when the two rectangles
+     * do not intersect.
+     *
+     * @param self  first rectangle
+     * @param other second rectangle
+     * @return overlapping intersection or empty rectangle
+     */
+    #discrete
+    #hotcode
+    rect<T> intersect(self, rect<T> other) {
+        if (!self.intersects(other)) {
+            return rect<T>((T) 0, (T) 0, (T) 0, (T) 0);
+        }
+        T minX = self.x > other.x ? self.x : other.x;
+        T minY = self.y > other.y ? self.y : other.y;
+        T sRight = self.x + self.w;
+        T oRight = other.x + other.w;
+        T maxX = sRight < oRight ? sRight : oRight;
+        T sBottom = self.y + self.h;
+        T oBottom = other.y + other.h;
+        T maxY = sBottom < oBottom ? sBottom : oBottom;
+        return fromBounds(minX, minY, maxX, maxY);
+    }
+
+    /**
+     * Returns the smallest axis-aligned bounding rectangle enclosing both
+     * `self` and `other`.
+     *
+     * If one rectangle is empty, returns the other.
+     *
+     * @param self  first rectangle
+     * @param other second rectangle
+     * @return enclosing union rectangle
+     */
+    #discrete
+    #hotcode
+    rect<T> unite(self, rect<T> other) {
+        if (self.isEmpty()) {
+            return other;
+        }
+        if (other.isEmpty()) {
+            return self;
+        }
+        T minX = self.x < other.x ? self.x : other.x;
+        T minY = self.y < other.y ? self.y : other.y;
+        T sRight = self.x + self.w;
+        T oRight = other.x + other.w;
+        T maxX = sRight > oRight ? sRight : oRight;
+        T sBottom = self.y + self.h;
+        T oBottom = other.y + other.h;
+        T maxY = sBottom > oBottom ? sBottom : oBottom;
+        return fromBounds(minX, minY, maxX, maxY);
+    }
+
+    /**
+     * Checks exact component-by-component equality between `self` and `other`.
+     *
+     * @param self  left rectangle
+     * @param other right rectangle
+     * @return true when `x`, `y`, `w`, and `h` are all equal
+     */
+    #discrete
+    #hotcode
+    bool equals(self, rect<T> other) {
+        return self.x == other.x && self.y == other.y && self.w == other.w && self.h == other.h;
+    }
+}

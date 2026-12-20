@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Memory-isolated, guard-paged primitive wrapper for boundary-sensitive data.
@@ -66,11 +66,11 @@
  * @field value    compile-time typed payload mirror for `T`
  * @field box      opaque native guard-paged secure box handle (`0` when unallocated/released)
  * @field elemSize size in bytes of the isolated `T` payload
- * @see core.primitive.Transient
- * @see core.primitive.Virtual
- * @see core.primitive.Mail
+ * @see vex.primitive.Transient
+ * @see vex.primitive.Virtual
+ * @see vex.primitive.Mail
  */
-class Secure<T> {
+#primitive class Secure<T> {
 
     #primitive secure<T> {
         T value

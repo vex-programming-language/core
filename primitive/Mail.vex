@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Lock-free, wait-free triple-buffered SPSC mailbox primitive wrapper.
@@ -69,12 +69,12 @@
  * @field value    compile-time typed payload mirror for `T`
  * @field box      opaque native triple-buffer mailbox handle (`0` when unallocated/released)
  * @field elemSize size in bytes of one `T` slot payload
- * @see core.primitive.Virtual
- * @see core.primitive.Sync
- * @see core.primitive.Atomic
- * @see core.primitive.Future
+ * @see vex.primitive.Virtual
+ * @see vex.primitive.Sync
+ * @see vex.primitive.Atomic
+ * @see vex.primitive.Future
  */
-class Mail<T> {
+#primitive class Mail<T> {
 
     #primitive mail<T> {
         T value

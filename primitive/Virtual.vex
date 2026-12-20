@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * GPU/VRAM-resident primitive wrapper that bridges transparently between VRAM and CPU RAM.
@@ -68,11 +68,11 @@
  * @field byteOffset byte offset within `gpuBuf` for sub-views
  * @field byteLen    byte length of the GPU-resident region
  * @field dirtyOnGpu true when GPU memory is newer than `value`
- * @see core.primitive.Array
- * @see core.primitive.Parallel
- * @see core.graphics.GpuBuffer
+ * @see vex.primitive.Array
+ * @see vex.primitive.Parallel
+ * @see vex.graphics.GpuBuffer
  */
-class Virtual<T> {
+#primitive class Virtual<T> {
 
     #extern "shim/metal.h" {
         bool metal_is_available();

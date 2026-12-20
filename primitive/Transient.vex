@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Ephemeral, non-swappable, burn-at-any-time secret primitive wrapper.
@@ -62,11 +62,11 @@
  * @field value    compile-time typed payload mirror for `T`
  * @field box      opaque native transient box handle (`0` when unallocated/released)
  * @field elemSize size in bytes of the ephemeral `T` payload
- * @see core.primitive.Secure
- * @see core.primitive.Virtual
- * @see core.primitive.Mail
+ * @see vex.primitive.Secure
+ * @see vex.primitive.Virtual
+ * @see vex.primitive.Mail
  */
-class Transient<T> {
+#primitive class Transient<T> {
 
     #primitive transient<T> {
         T value

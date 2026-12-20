@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Built-in compiler annotation registry, automatically loaded into every `.vex`
@@ -43,8 +43,9 @@
  * - Internal annotations (`#intrinsic`, `#primitive`) are restricted to
  *   `core.*` and compiler/runtime declarations; user packages cannot attach
  *   them to ordinary classes or methods.
- * - `#platform_*` annotations apply strictly to statement blocks (`STMT`) and
- *   compile out non-matching platform blocks before codegen.
+ * - `#platform_*` annotations apply to classes, methods, fields, constructors,
+ *   `#extern` blocks, and statement blocks, compiling out non-matching targets
+ *   before type checking and codegen.
  * - Placing any annotation on an unlisted `AnnotationTarget` or repeating a
  *   non-repeatable annotation is a hard compile error.
  *
@@ -62,9 +63,9 @@
  * @field retention  `AnnotationRetention` policy (`SOURCE`, `VEXC`, or `RUNTIME`)
  * @field repeatable true when the annotation may appear multiple times on one item
  * @field inherited  true when subclasses inherit this annotation from their parent
- * @see core.primitive.AnnotationTarget
- * @see core.primitive.AnnotationRetention
- * @see core.primitive.Primitive
+ * @see vex.primitive.AnnotationTarget
+ * @see vex.primitive.AnnotationRetention
+ * @see vex.primitive.Primitive
  */
 class Annotation {
 
@@ -148,7 +149,7 @@ class Annotation {
     /**
      * Declares a stack-value primitive type or generic primitive wrapper (`#primitive reactive<T> { T value }`).
      *
-     * Internal compiler annotation for `core.primitive` value types that live directly
+     * Internal compiler annotation for `vex.primitive` value types that live directly
      * on the stack with zero heap/arena allocation and read/write transparently like
      * built-in scalar primitives.
      */
@@ -316,32 +317,47 @@ class Annotation {
     Annotation #export() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.VEXC, false, false);
 
     /**
-     * Compiles the annotated statement block only on Apple Silicon (macOS ARM64).
+     * Compiles the annotated declaration or block only on Apple Silicon (macOS ARM64).
      */
-    Annotation #platform_apple_silicon() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_apple_silicon() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Compiles the annotated statement block only on macOS x86_64.
+     * Compiles the annotated declaration or block only on macOS x86_64.
      */
-    Annotation #platform_apple_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_apple_x86() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Compiles the annotated statement block only on Windows ARM64.
+     * Compiles the annotated declaration or block only on Windows ARM64.
      */
-    Annotation #platform_win_arm() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_win_arm() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Compiles the annotated statement block only on Windows x86_64.
+     * Compiles the annotated declaration or block only on Windows x86_64.
      */
-    Annotation #platform_win_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_win_x86() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Compiles the annotated statement block only on Linux x86_64.
+     * Compiles the annotated declaration or block only on Linux x86_64.
      */
-    Annotation #platform_linux_x86() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_linux_x86() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 
     /**
-     * Compiles the annotated statement block only on Linux ARM64.
+     * Compiles the annotated declaration or block only on Linux ARM64.
      */
-    Annotation #platform_linux_arm() = Annotation(AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+    Annotation #platform_linux_arm() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated declaration or block on any macOS target (ARM64 or x86_64).
+     */
+    Annotation #platform_macos() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated declaration or block on any Linux target (ARM64 or x86_64).
+     */
+    Annotation #platform_linux() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
+
+    /**
+     * Compiles the annotated declaration or block on any Windows target (ARM64 or x86_64).
+     */
+    Annotation #platform_windows() = Annotation(AnnotationTarget.CLASS | AnnotationTarget.METHOD | AnnotationTarget.FIELD | AnnotationTarget.CTOR | AnnotationTarget.STMT, AnnotationRetention.SOURCE, false, false);
 }

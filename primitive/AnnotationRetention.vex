@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Retention policy constants describing how far an `Annotation` survives past parsing.
@@ -45,8 +45,8 @@
  * Annotation #myTag() = Annotation(AnnotationTarget.CLASS, AnnotationRetention.RUNTIME, false, false);
  * ```
  *
- * @see core.primitive.Annotation
- * @see core.primitive.AnnotationTarget
+ * @see vex.primitive.Annotation
+ * @see vex.primitive.AnnotationTarget
  */
 class AnnotationRetention {
     #final u8 SOURCE = (u8) 0;

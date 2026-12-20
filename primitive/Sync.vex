@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Compiler-managed synchronized value wrapper for cross-thread shared state.
@@ -60,11 +60,11 @@
  * ```
  *
  * @field value protected payload managed under exclusive access
- * @see core.primitive.Atomic
- * @see core.primitive.Mail
- * @see core.primitive.Future
+ * @see vex.primitive.Atomic
+ * @see vex.primitive.Mail
+ * @see vex.primitive.Future
  */
-class Sync<T> {
+#primitive class Sync<T> {
 
     #primitive sync<T> {
         T value

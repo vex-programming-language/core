@@ -1,0 +1,300 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+/**
+ * Generic 4x4 column-major value matrix primitive (`mat4<T>`).
+ *
+ * Use `mat4<T>` (where `T` is any numeric `#scalar`: `i8..i128`, `u8..u128`,
+ * `bytes`, `b16`, `f16`, `f32`, `f64`, `fix64`, `fix128`) for 3D homogeneous
+ * transforms, view matrices, and perspective/orthographic projections.
+ *
+ * How it works: stores four column vectors `{ vec4<T> c0; vec4<T> c1;
+ * vec4<T> c2; vec4<T> c3; }` in column-major layout. Binary operators
+ * (`A + B`, `A - B`, `A * B`, `M * v`, `M * s`, `s * M`, `M / s`) lower
+ * directly to column-major operations with zero heap allocation.
+ *
+ * Memory, Ownership & `#hotcode`: stack-allocated value primitive (zero heap
+ * allocation, no `deconstruct` needed). Every method is `#discrete` and
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - `T` must be a numeric `#scalar` type (`string`, `bool`, and handles are
+ *   rejected at compile time with `[GENERIC-BOUND]`).
+ * - Arithmetic operators require matching dimensions and matching scalar types
+ *   (or matching scalar broadcast / `mat4<T> * vec4<T>`); mismatches fail at
+ *   compile time with `[OP-MATH]`.
+ * - Matrix division (`A / B`) is disallowed; only scalar division (`M / s`) is
+ *   permitted.
+ * - Multi-field `#primitive class` with zero auto-wrapping or auto-unwrapping.
+ *
+ * Example:
+ * ```vex
+ * mat4<f32> m = Mat4<f32>.translate(1.0f, 2.0f, 3.0f);
+ * vec4<f32> p = m * vec4<f32>(0.0f, 0.0f, 0.0f, 1.0f);
+ * f32 tr = m.trace();
+ * ```
+ *
+ * @field c0 first column vector
+ * @field c1 second column vector
+ * @field c2 third column vector
+ * @field c3 fourth column vector
+ * @see vex.primitive.Vec4
+ * @see vex.primitive.Mat2
+ * @see vex.primitive.Mat3
+ */
+#primitive class Mat4<#scalar T> {
+
+    #primitive mat4<T> {
+        vec4<T> c0;
+        vec4<T> c1;
+        vec4<T> c2;
+        vec4<T> c3;
+    }
+
+    /**
+     * Constructs a 4x4 matrix from four column vectors.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param c0 first column vector
+     * @param c1 second column vector
+     * @param c2 third column vector
+     * @param c3 fourth column vector
+     */
+    #discrete
+    #hotcode
+    construct(vec4<T> c0, vec4<T> c1, vec4<T> c2, vec4<T> c3) {
+        self.c0 = c0;
+        self.c1 = c1;
+        self.c2 = c2;
+        self.c3 = c3;
+    }
+
+    /**
+     * Returns the 4x4 identity matrix.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @return identity `mat4<T>`
+     */
+    #discrete
+    #hotcode
+    mat4<T> identity() {
+        return mat4<T>(
+            vec4<T>((T) 1, (T) 0, (T) 0, (T) 0),
+            vec4<T>((T) 0, (T) 1, (T) 0, (T) 0),
+            vec4<T>((T) 0, (T) 0, (T) 1, (T) 0),
+            vec4<T>((T) 0, (T) 0, (T) 0, (T) 1)
+        );
+    }
+
+    /**
+     * Builds a 4x4 translation matrix from explicit `(tx, ty, tz)` offsets.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param tx X translation
+     * @param ty Y translation
+     * @param tz Z translation
+     * @return translation `mat4<T>`
+     */
+    #discrete
+    #hotcode
+    mat4<T> translate(T tx, T ty, T tz) {
+        return mat4<T>(
+            vec4<T>((T) 1, (T) 0, (T) 0, (T) 0),
+            vec4<T>((T) 0, (T) 1, (T) 0, (T) 0),
+            vec4<T>((T) 0, (T) 0, (T) 1, (T) 0),
+            vec4<T>(tx, ty, tz, (T) 1)
+        );
+    }
+
+    /**
+     * Builds a 4x4 diagonal scale matrix from explicit `(sx, sy, sz)` factors.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param sx X scale factor
+     * @param sy Y scale factor
+     * @param sz Z scale factor
+     * @return scale `mat4<T>`
+     */
+    #discrete
+    #hotcode
+    mat4<T> scaling(T sx, T sy, T sz) {
+        return mat4<T>(
+            vec4<T>(sx, (T) 0, (T) 0, (T) 0),
+            vec4<T>((T) 0, sy, (T) 0, (T) 0),
+            vec4<T>((T) 0, (T) 0, sz, (T) 0),
+            vec4<T>((T) 0, (T) 0, (T) 0, (T) 1)
+        );
+    }
+
+    /**
+     * Returns the transpose of `self`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self matrix operand
+     * @return transposed 4x4 matrix
+     */
+    #discrete
+    #hotcode
+    mat4<T> transpose(self) {
+        return mat4<T>(
+            vec4<T>(self.c0.x, self.c1.x, self.c2.x, self.c3.x),
+            vec4<T>(self.c0.y, self.c1.y, self.c2.y, self.c3.y),
+            vec4<T>(self.c0.z, self.c1.z, self.c2.z, self.c3.z),
+            vec4<T>(self.c0.w, self.c1.w, self.c2.w, self.c3.w)
+        );
+    }
+
+    /**
+     * Returns the trace (sum of main diagonal entries) of `self`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self matrix operand
+     * @return scalar trace
+     */
+    #discrete
+    #hotcode
+    T trace(self) {
+        return self.c0.x + self.c1.y + self.c2.z + self.c3.w;
+    }
+
+    /**
+     * Multiplies this 4x4 matrix by column vector `v`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self matrix operand
+     * @param v    input vector
+     * @return transformed vector
+     */
+    #discrete
+    #hotcode
+    vec4<T> mulVec(self, vec4<T> v) {
+        return vec4<T>(
+            self.c0.x * v.x + self.c1.x * v.y + self.c2.x * v.z + self.c3.x * v.w,
+            self.c0.y * v.x + self.c1.y * v.y + self.c2.y * v.z + self.c3.y * v.w,
+            self.c0.z * v.x + self.c1.z * v.y + self.c2.z * v.z + self.c3.z * v.w,
+            self.c0.w * v.x + self.c1.w * v.y + self.c2.w * v.z + self.c3.w * v.w
+        );
+    }
+
+    /**
+     * Returns the matrix product `self * other`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left matrix
+     * @param other right matrix
+     * @return 4x4 matrix product
+     */
+    #discrete
+    #hotcode
+    mat4<T> mul(self, mat4<T> other) {
+        return mat4<T>(
+            self.mulVec(other.c0),
+            self.mulVec(other.c1),
+            self.mulVec(other.c2),
+            self.mulVec(other.c3)
+        );
+    }
+
+    /**
+     * Returns the entry-wise sum `self + other`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left matrix
+     * @param other right matrix
+     * @return entry-wise sum
+     */
+    #discrete
+    #hotcode
+    mat4<T> add(self, mat4<T> other) {
+        return mat4<T>(
+            self.c0 + other.c0,
+            self.c1 + other.c1,
+            self.c2 + other.c2,
+            self.c3 + other.c3
+        );
+    }
+
+    /**
+     * Returns the entry-wise difference `self - other`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left matrix
+     * @param other right matrix
+     * @return entry-wise difference
+     */
+    #discrete
+    #hotcode
+    mat4<T> sub(self, mat4<T> other) {
+        return mat4<T>(
+            self.c0 - other.c0,
+            self.c1 - other.c1,
+            self.c2 - other.c2,
+            self.c3 - other.c3
+        );
+    }
+
+    /**
+     * Scales every entry of `self` by `factor`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self   matrix operand
+     * @param factor scalar multiplier
+     * @return scaled matrix
+     */
+    #discrete
+    #hotcode
+    mat4<T> scale(self, T factor) {
+        return mat4<T>(
+            self.c0 * factor,
+            self.c1 * factor,
+            self.c2 * factor,
+            self.c3 * factor
+        );
+    }
+
+    /**
+     * Checks exact entry-by-entry equality between `self` and `other`.
+     *
+     * O(1), zero allocation (`#discrete`, `#hotcode`).
+     *
+     * @param self  left matrix
+     * @param other right matrix
+     * @return true when all four columns are equal
+     */
+    #discrete
+    #hotcode
+    bool equals(self, mat4<T> other) {
+        return self.c0.equals(other.c0) &&
+               self.c1.equals(other.c1) &&
+               self.c2.equals(other.c2) &&
+               self.c3.equals(other.c3);
+    }
+}

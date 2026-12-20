@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Unified owned contiguous buffer primitive (`array<T>`) and in-place slice
@@ -25,37 +25,37 @@
  * Use `array<T>` to allocate a fixed-length, lifetime-tracked contiguous buffer
  * of `count` elements in RAM (`array<i32> arr = Array(1024);`). You can index
  * (`arr[34]`) and sub-slice (`arr[16, 64]`) an `array<T>` directly without
- * needing an extra `Array.view(arr)` step, and you can also pass slices to
- * `Array.sort`, `Array.binarySearch`, `Array.fill`, `Array.reverse`,
- * `Array.indexOf`, `Array.equals`, `Array.copy`, `Array.filter`, `Array.forEach`,
- * `Array.any`, `Array.all`, `Array.count`, `Array.isEmpty`, `Array.hasItems`,
+ * needing an extra `Array.view(arr)` step, iterate or query with `arr.forEach`
+ * and `arr.contains`, and pass slices to `Array.sort`, `Array.binarySearch`,
+ * `Array.fill`, `Array.reverse`, `Array.indexOf`, `Array.equals`, `Array.copy`,
+ * `Array.filter`, `Array.all`, `Array.count`, `Array.isEmpty`, `Array.hasItems`,
  * and `Array.has`. Use `core.structures.ArrayList<T>` when the element count
  * must grow dynamically, `core.structures.Sort` for O(n log n) worst-case
  * `pdqSort*` / stable `driftSort*`, and `core.primitive.Virtual`
  * (`virtual<array<T>>`) when the buffer should reside in GPU VRAM.
  *
  * How it works:
- * - Wraps a single arena-allocated contiguous `T[] data` slice
- *   (`self.data = T[count]`) inside a `#primitive` value struct (`array<T>`).
- *   Raw `T[n]` allocation is restricted outside `core.*` because `T[]` is a
- *   non-owning view; `array<T>` is the owning lifetime handle paired with
- *   `deconstruct(arr)`.
+ * - Wraps a single arena-allocated contiguous `T[] data` slice inside a
+ *   `#primitive` value struct (`array<T>`). `Array(count)` is the sole owning
+ *   slice allocator in the language -- raw `T[n]` allocation is forbidden
+ *   everywhere (including `core.*`) because `T[]` is a non-owning view;
+ *   `array<T>` is the owning lifetime handle paired with `deconstruct(arr)`.
  * - Implements slice algorithms (`sort`, `binarySearch`, `fill`, `reverse`,
  *   `indexOf`, `equals`, `copy(u8[], u8[], bytes)`, `has`) directly in Vex over
  *   typed slice overloads.
- * - Exposes compiler `#intrinsic` combinators (`copy(any)`, `filter`, `forEach`,
- *   `any`, `all`, `count`, `isEmpty`, `hasItems`) that specialize at compile
- *   time for any slice type `T[]` and accept inline `(param) { ... }` lambdas.
+ * - Provides pure-Vex generic instance methods `forEach(self, fn(T value))` and
+ *   `contains(self, bool(T value))`, plus compiler `#intrinsic` slice helpers
+ *   (`copy(any)`, `filter`, `all`, `count`, `isEmpty`, `hasItems`).
  *
  * Memory, Ownership & `#hotcode`:
- * - `Array(count)`, `Array.copy(src)`, and `Array.filter(src, pred)` allocate
+ * - `Array(indices)`, `Array.copy(src)`, and `Array.filter(src, pred)` allocate
  *   in the active arena (not `#hotcode`-safe); the caller owns the returned
  *   `array<T>` or slice and must release it once with `deconstruct(...)`.
  * - Indexing (`arr[i]`), slicing (`arr[a, b]`), `length(self)`, `view(self)`,
- *   and all in-place utilities (`sort`, `binarySearch`, `fill`, `reverse`,
- *   `indexOf`, `equals`, `copy(u8[], u8[], bytes)`, `has`, `isEmpty`,
- *   `hasItems`, `forEach`/`any`/`all`/`count` with `#hotcode` callbacks) do
- *   zero allocations (`#hotcode`-safe).
+ *   `forEach(self, action)`, `contains(self, pred)`, and all in-place utilities
+ *   (`sort`, `binarySearch`, `fill`, `reverse`, `indexOf`, `equals`,
+ *   `copy(u8[], u8[], bytes)`, `has`, `isEmpty`, `hasItems`, `all`/`count` with
+ *   `#hotcode` callbacks) do zero allocations (`#hotcode`-safe).
  *
  * Scope and Limitations:
  * - Fixed length set at construction; `array<T>` never resizes or reallocates.
@@ -82,30 +82,28 @@
  * ```
  *
  * @field data owned backing contiguous element slice (`T[]`)
- * @see core.primitive.Virtual
- * @see core.primitive.Parallel
- * @see core.structures.ArrayList
- * @see core.structures.List
- * @see core.structures.Sort
+ * @see vex.primitive.Virtual
+ * @see vex.primitive.Parallel
+ * @see vex.structures.ArrayList
+ * @see vex.structures.List
+ * @see vex.structures.Sort
  */
-class Array<T> {
+#primitive class Array<T> {
 
     #primitive array<T> {
         T[] data
     }
 
     /**
-     * Allocates an owned zero-initialized contiguous buffer of `count` elements.
+     * Allocates an owned zero-initialized contiguous buffer of `indices` elements.
      *
-     * Allocates `count * sizeof(T)` bytes in the active arena (not `#hotcode`-safe).
+     * Allocates `indices * sizeof(T)` bytes in the active arena (not `#hotcode`-safe).
      * Caller owns the returned `array<T>` and must release it once with
      * `deconstruct(arr)`.
      *
-     * @param count number of elements to allocate
+     * @param indices number of elements to allocate
      */
-    construct(bytes count) {
-        self.data = T[count];
-    }
+    #intrinsic construct(u64 indices);
 
     /**
      * Returns the fixed element count of this array (`self.data.len`).
@@ -273,6 +271,7 @@ class Array<T> {
      * @param data slice to sort in place
      * @see Array.binarySearch
      */
+    #overload
     fn sort(i64[] data) {
         if (data.len <= 1) {
             return;
@@ -289,6 +288,7 @@ class Array<T> {
      *
      * @param data slice to sort in place
      */
+    #overload
     fn sort(f64[] data) {
         if (data.len <= 1) {
             return;
@@ -346,6 +346,7 @@ class Array<T> {
      * @see Array.sort
      * @see Array.indexOf
      */
+    #overload
     i64 binarySearch(i64[] data, i64 key) {
         bytes low = 0;
         bytes high = data.len;
@@ -388,6 +389,7 @@ class Array<T> {
      * @param data  target i32[] slice
      * @param value fill value
      */
+    #overload
     fn fill(i32[] data, i32 value) {
         for (bytes i = 0; i < data.len; i++) {
             data[i] = value;
@@ -402,6 +404,7 @@ class Array<T> {
      * @param data  target i64[] slice
      * @param value fill value
      */
+    #overload
     fn fill(i64[] data, i64 value) {
         for (bytes i = 0; i < data.len; i++) {
             data[i] = value;
@@ -416,6 +419,7 @@ class Array<T> {
      * @param data  target utf8[] slice
      * @param value fill byte
      */
+    #overload
     fn fill(utf8[] data, utf8 value) {
         for (bytes i = 0; i < data.len; i++) {
             data[i] = value;
@@ -449,6 +453,7 @@ class Array<T> {
      *
      * @param data i64[] slice to reverse in place
      */
+    #overload
     fn reverse(i64[] data) {
         if (data.len <= 1) {
             return;
@@ -493,6 +498,7 @@ class Array<T> {
      * @return first matching 0-based index, or -1 if absent
      * @see Array.binarySearch
      */
+    #overload
     i64 indexOf(i64[] data, i64 value) {
         for (bytes i = 0; i < data.len; i++) {
             if (data[i] == value) {
@@ -534,6 +540,7 @@ class Array<T> {
      * @param b second u8[] slice
      * @return true when lengths and all bytes match
      */
+    #overload
     bool equals(u8[] a, u8[] b) {
         if (a.len != b.len) {
             return false;
@@ -585,6 +592,7 @@ class Array<T> {
      * @return newly allocated independent copy with the same length and elements
      */
     #intrinsic
+    #overload
     any copy(any src);
 
     /**
@@ -602,29 +610,40 @@ class Array<T> {
     any filter(any src, any pred);
 
     /**
-     * Invokes `action(el)` for every element of `src` in index order.
+     * Invokes `action(value)` for every element of this array in index order.
      *
      * Runs in O(n) time with zero allocations (`#hotcode`-safe when `action` is
      * `#hotcode`-safe).
      *
-     * @param src    source slice block `T[]`
-     * @param action callback function `fn(T)` (supports inline `(param) { ... }` lambdas)
+     * @param self   array instance
+     * @param action callback `fn(T value)` invoked once per element
      */
-    #intrinsic
-    fn forEach(any src, any action);
+    fn forEach(self, fn(T value) action) {
+        for (bytes i = 0; i < self.data.len; i++) {
+            action(self.data[i]);
+        }
+    }
 
     /**
-     * Returns `true` if `pred(el)` returns `true` for at least one element of `src`.
+     * Returns `true` if `pred(value)` returns `true` for at least one element
+     * of this array.
      *
-     * Short-circuits on the first match. Returns `false` for empty slices.
-     * O(n) worst-case time, zero allocations (`#hotcode`-safe).
+     * Short-circuits on the first match. Returns `false` for empty arrays.
+     * O(n) worst-case time, zero allocations (`#hotcode`-safe when `pred` is
+     * `#hotcode`-safe).
      *
-     * @param src  source slice block `T[]`
-     * @param pred predicate function `bool(T)` (supports inline `(param) { ... }` lambdas)
+     * @param self array instance
+     * @param pred predicate `bool(T value)` tested against each element
      * @return true when at least one element satisfies `pred`
      */
-    #intrinsic
-    bool any(any src, any pred);
+    bool contains(self, bool(T value) pred) {
+        for (bytes i = 0; i < self.data.len; i++) {
+            if (pred(self.data[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /**
      * Returns `true` if `pred(el)` returns `true` for every element of `src`.
@@ -708,6 +727,7 @@ class Array<T> {
      * @see Array.indexOf
      */
     #hotcode
+    #overload
     bool has(i64[] data, i64 value) {
         for (bytes i = 0; i < data.len; i++) {
             if (data[i] == value) {
@@ -727,6 +747,7 @@ class Array<T> {
      * @return true when `value` is present
      */
     #hotcode
+    #overload
     bool has(u32[] data, u32 value) {
         for (bytes i = 0; i < data.len; i++) {
             if (data[i] == value) {
@@ -746,6 +767,7 @@ class Array<T> {
      * @return true when `value` is present
      */
     #hotcode
+    #overload
     bool has(string[] data, string value) {
         for (bytes i = 0; i < data.len; i++) {
             if (data[i] == value) {

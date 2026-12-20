@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Stack-allocated structural tagged union holding exactly one active value
@@ -62,11 +62,11 @@
  * ```
  *
  * @field tag zero-based discriminant index of the currently active arm
- * @see core.lang.Type
- * @see core.io.IoError
- * @see core.primitive.Maybe
+ * @see vex.lang.Type
+ * @see vex.error.IoError
+ * @see vex.primitive.Maybe
  */
-class Coexist<T...> {
+#primitive class Coexist<T...> {
 
     #primitive coexist<T...> {
         u8 tag

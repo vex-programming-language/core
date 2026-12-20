@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Stack-value single-resolution asynchronous result cell for one-shot values.
@@ -58,12 +58,12 @@
  *
  * @field value resolved payload (zero-initialized until `ready` becomes true)
  * @field ready atomic acquire/release completion flag
- * @see core.primitive.Maybe
- * @see core.primitive.Lazy
- * @see core.primitive.Mail
- * @see core.primitive.Sync
+ * @see vex.primitive.Maybe
+ * @see vex.primitive.Lazy
+ * @see vex.primitive.Mail
+ * @see vex.primitive.Sync
  */
-class Future<T> {
+#primitive class Future<T> {
 
     #primitive future<T> {
         T value

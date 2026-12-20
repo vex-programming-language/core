@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.primitive
+#package vex.primitive
 
 /**
  * Deterministic optional stack-value wrapper representing presence or absence of `T`.
@@ -55,11 +55,11 @@
  *
  * @field value   payload when `present` is true (zeroed when absent)
  * @field present true when `value` holds a valid payload
- * @see core.primitive.Coexist
- * @see core.primitive.Probable
- * @see core.primitive.Future
+ * @see vex.primitive.Coexist
+ * @see vex.primitive.Probable
+ * @see vex.primitive.Future
  */
-class Maybe<T> {
+#primitive class Maybe<T> {
 
     #primitive maybe<T> {
         T value
