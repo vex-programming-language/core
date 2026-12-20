@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -63,18 +63,18 @@
  * @field nodeRight   right child node index (-1 if none)
  * @field nodeCount   number of nodes in the tree
  * @field root        root node index (-1 if empty)
- * @see core.structures.Octree
- * @see core.structures.Bvh
+ * @see vex.structures.Octree
+ * @see vex.structures.Bvh
  */
 class KdTree {
     struct {
-        f32[] nodeX,
-        f32[] nodeY,
-        f32[] nodeZ,
-        u64[] nodePayload,
-        u8[] nodeAxis,
-        i32[] nodeLeft,
-        i32[] nodeRight,
+        array<f32> nodeX,
+        array<f32> nodeY,
+        array<f32> nodeZ,
+        array<u64> nodePayload,
+        array<u8> nodeAxis,
+        array<i32> nodeLeft,
+        array<i32> nodeRight,
         bytes nodeCount,
         i32 root
     }
@@ -86,13 +86,13 @@ class KdTree {
      * `deconstruct(...)` (and `close(...)` if provided).
      */
     construct() {
-        self.nodeX = f32[0];
-        self.nodeY = f32[0];
-        self.nodeZ = f32[0];
-        self.nodePayload = u64[0];
-        self.nodeAxis = u8[0];
-        self.nodeLeft = i32[0];
-        self.nodeRight = i32[0];
+        self.nodeX = Array(0);
+        self.nodeY = Array(0);
+        self.nodeZ = Array(0);
+        self.nodePayload = Array(0);
+        self.nodeAxis = Array(0);
+        self.nodeLeft = Array(0);
+        self.nodeRight = Array(0);
         self.nodeCount = 0;
         self.root = -1;
     }
@@ -111,32 +111,32 @@ class KdTree {
      */
     construct(f32[] xs, f32[] ys, f32[] zs, u64[] payloads, bytes count) {
         if (count == 0 || xs.len < count || ys.len < count || zs.len < count || payloads.len < count) {
-            self.nodeX = f32[0];
-            self.nodeY = f32[0];
-            self.nodeZ = f32[0];
-            self.nodePayload = u64[0];
-            self.nodeAxis = u8[0];
-            self.nodeLeft = i32[0];
-            self.nodeRight = i32[0];
+            self.nodeX = Array(0);
+            self.nodeY = Array(0);
+            self.nodeZ = Array(0);
+            self.nodePayload = Array(0);
+            self.nodeAxis = Array(0);
+            self.nodeLeft = Array(0);
+            self.nodeRight = Array(0);
             self.nodeCount = 0;
             self.root = -1;
             return;
         }
-        self.nodeX = f32[count];
-        self.nodeY = f32[count];
-        self.nodeZ = f32[count];
-        self.nodePayload = u64[count];
-        self.nodeAxis = u8[count];
-        self.nodeLeft = i32[count];
-        self.nodeRight = i32[count];
+        self.nodeX = Array(count);
+        self.nodeY = Array(count);
+        self.nodeZ = Array(count);
+        self.nodePayload = Array(count);
+        self.nodeAxis = Array(count);
+        self.nodeLeft = Array(count);
+        self.nodeRight = Array(count);
         self.nodeCount = 0;
         self.root = -1;
 
-        bytes[] order = bytes[count];
+        array<bytes> order = Array(count);
         for (bytes i = 0; i < count; i++) {
             order[i] = i;
         }
-        self.root = KdTree.buildRecursive(self, xs, ys, zs, payloads, order, 0, count - 1, 0);
+        self.root = KdTree.buildRecursive(self, xs, ys, zs, payloads, order.view(), 0, count - 1, 0);
         deconstruct(order);
     }
 
@@ -156,13 +156,13 @@ class KdTree {
         deconstruct(self.nodeAxis);
         deconstruct(self.nodeLeft);
         deconstruct(self.nodeRight);
-        self.nodeX = f32[0];
-        self.nodeY = f32[0];
-        self.nodeZ = f32[0];
-        self.nodePayload = u64[0];
-        self.nodeAxis = u8[0];
-        self.nodeLeft = i32[0];
-        self.nodeRight = i32[0];
+        self.nodeX = Array(0);
+        self.nodeY = Array(0);
+        self.nodeZ = Array(0);
+        self.nodePayload = Array(0);
+        self.nodeAxis = Array(0);
+        self.nodeLeft = Array(0);
+        self.nodeRight = Array(0);
         self.nodeCount = 0;
         self.root = -1;
     }
@@ -290,13 +290,13 @@ class KdTree {
 
         bytes nodeIdx = self.nodeCount;
         self.nodeCount = nodeIdx + 1;
-        f32[] lNodeX = self.nodeX;
-        f32[] lNodeY = self.nodeY;
-        f32[] lNodeZ = self.nodeZ;
-        u64[] lNodePayload = self.nodePayload;
-        u8[] lNodeAxis = self.nodeAxis;
-        i32[] lNodeLeft = self.nodeLeft;
-        i32[] lNodeRight = self.nodeRight;
+        f32[] lNodeX = self.nodeX.view();
+        f32[] lNodeY = self.nodeY.view();
+        f32[] lNodeZ = self.nodeZ.view();
+        u64[] lNodePayload = self.nodePayload.view();
+        u8[] lNodeAxis = self.nodeAxis.view();
+        i32[] lNodeLeft = self.nodeLeft.view();
+        i32[] lNodeRight = self.nodeRight.view();
         if (mid >= order.len || nodeIdx >= lNodeX.len || nodeIdx >= lNodeY.len || nodeIdx >= lNodeZ.len || nodeIdx >= lNodePayload.len || nodeIdx >= lNodeAxis.len || nodeIdx >= lNodeLeft.len || nodeIdx >= lNodeRight.len) {
             return -1;
         }
@@ -357,12 +357,12 @@ class KdTree {
             return;
         }
         bytes n = (bytes) nodeIdx;
-        f32[] lNodeX = self.nodeX;
-        f32[] lNodeY = self.nodeY;
-        f32[] lNodeZ = self.nodeZ;
-        u8[] lNodeAxis = self.nodeAxis;
-        i32[] lNodeLeft = self.nodeLeft;
-        i32[] lNodeRight = self.nodeRight;
+        f32[] lNodeX = self.nodeX.view();
+        f32[] lNodeY = self.nodeY.view();
+        f32[] lNodeZ = self.nodeZ.view();
+        u8[] lNodeAxis = self.nodeAxis.view();
+        i32[] lNodeLeft = self.nodeLeft.view();
+        i32[] lNodeRight = self.nodeRight.view();
         if (n >= lNodeX.len || n >= lNodeY.len || n >= lNodeZ.len || n >= lNodeAxis.len || n >= lNodeLeft.len || n >= lNodeRight.len) {
             return;
         }
@@ -417,12 +417,12 @@ class KdTree {
         if (self.root < 0) {
             return false;
         }
-        i32[] bestNode = i32[1];
-        f32[] bestDistSq = f32[1];
+        array<i32> bestNode = Array(1);
+        array<f32> bestDistSq = Array(1);
         bestNode[0] = self.root;
         bestDistSq[0] = 1.0e30;
 
-        KdTree.nearestRecursive(self, self.root, qx, qy, qz, bestNode, bestDistSq);
+        KdTree.nearestRecursive(self, self.root, qx, qy, qz, bestNode.view(), bestDistSq.view());
 
         i32 bnRaw = bestNode[0];
         f32 bDist = bestDistSq[0];
@@ -433,10 +433,10 @@ class KdTree {
             return false;
         }
         bytes bn = (bytes) bnRaw;
-        f32[] lNodeX = self.nodeX;
-        f32[] lNodeY = self.nodeY;
-        f32[] lNodeZ = self.nodeZ;
-        u64[] lNodePayload = self.nodePayload;
+        f32[] lNodeX = self.nodeX.view();
+        f32[] lNodeY = self.nodeY.view();
+        f32[] lNodeZ = self.nodeZ.view();
+        u64[] lNodePayload = self.nodePayload.view();
         if (bn >= lNodeX.len || bn >= lNodeY.len || bn >= lNodeZ.len || bn >= lNodePayload.len) {
             return false;
         }
@@ -481,13 +481,13 @@ class KdTree {
             return count;
         }
         bytes n = (bytes) nodeIdx;
-        f32[] lNodeX = self.nodeX;
-        f32[] lNodeY = self.nodeY;
-        f32[] lNodeZ = self.nodeZ;
-        u64[] lNodePayload = self.nodePayload;
-        u8[] lNodeAxis = self.nodeAxis;
-        i32[] lNodeLeft = self.nodeLeft;
-        i32[] lNodeRight = self.nodeRight;
+        f32[] lNodeX = self.nodeX.view();
+        f32[] lNodeY = self.nodeY.view();
+        f32[] lNodeZ = self.nodeZ.view();
+        u64[] lNodePayload = self.nodePayload.view();
+        u8[] lNodeAxis = self.nodeAxis.view();
+        i32[] lNodeLeft = self.nodeLeft.view();
+        i32[] lNodeRight = self.nodeRight.view();
         if (n >= lNodeX.len || n >= lNodeY.len || n >= lNodeZ.len || n >= lNodePayload.len || n >= lNodeAxis.len || n >= lNodeLeft.len || n >= lNodeRight.len) {
             return count;
         }

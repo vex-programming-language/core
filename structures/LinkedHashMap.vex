@@ -16,12 +16,12 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.lang.Object
-#import core.lang.System
-#import core.re.Hash
-#import core.structures.Map
+#import vex.lang.Object
+#import vex.lang.System
+#import vex.re.Hash
+#import vex.structures.Map
 
 /**
  * Insertion-ordered open-addressing hash map (`LinkedHashMap<K, V>`) with O(1) lookup,
@@ -84,17 +84,17 @@
  * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
  * @field count      number of currently occupied entries
  * @field tombstones number of tombstone slots currently in the table
- * @see core.structures.Map
- * @see core.structures.HashMap
+ * @see vex.structures.Map
+ * @see vex.structures.HashMap
  */
 class LinkedHashMap : Map {
     struct<K, V> {
-        K[] keys,
-        V[] vals,
-        u8[] states,
-        u64[] hashes,
-        i64[] prevOrder,
-        i64[] nextOrder,
+        array<K> keys,
+        array<V> vals,
+        array<u8> states,
+        array<u64> hashes,
+        array<i64> prevOrder,
+        array<i64> nextOrder,
         i64 head,
         i64 tail,
         bytes cap,
@@ -125,8 +125,8 @@ class LinkedHashMap : Map {
      * @param slotIdx occupied slot index to append
      */
     private fn linkTail(self, bytes slotIdx) {
-        i64[] prevs = self.prevOrder;
-        i64[] nexts = self.nextOrder;
+        i64[] prevs = self.prevOrder.view();
+        i64[] nexts = self.nextOrder.view();
         if (slotIdx >= prevs.len || slotIdx >= nexts.len) {
             return;
         }
@@ -148,8 +148,8 @@ class LinkedHashMap : Map {
      * @param slotIdx occupied slot index to prepend
      */
     private fn linkHead(self, bytes slotIdx) {
-        i64[] prevs = self.prevOrder;
-        i64[] nexts = self.nextOrder;
+        i64[] prevs = self.prevOrder.view();
+        i64[] nexts = self.nextOrder.view();
         if (slotIdx >= prevs.len || slotIdx >= nexts.len) {
             return;
         }
@@ -171,8 +171,8 @@ class LinkedHashMap : Map {
      * @param slotIdx occupied slot index to unlink
      */
     private fn unlinkSlot(self, bytes slotIdx) {
-        i64[] prevs = self.prevOrder;
-        i64[] nexts = self.nextOrder;
+        i64[] prevs = self.prevOrder.view();
+        i64[] nexts = self.nextOrder.view();
         if (slotIdx >= prevs.len || slotIdx >= nexts.len) {
             return;
         }
@@ -200,9 +200,9 @@ class LinkedHashMap : Map {
      * @return slot index (>= 0) or -1 when absent
      */
     private i64 findSlot(self, K key) {
-        K[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        K[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return -1;
@@ -245,12 +245,12 @@ class LinkedHashMap : Map {
      */
     construct(bytes initialCap) {
         bytes c = self.nextPow2(initialCap);
-        self.keys = K[c];
-        self.vals = V[c];
-        self.states = u8[c];
-        self.hashes = u64[c];
-        i64[] prevs = i64[c];
-        i64[] nexts = i64[c];
+        self.keys = Array(c);
+        self.vals = Array(c);
+        self.states = Array(c);
+        self.hashes = Array(c);
+        array<i64> prevs = Array(c);
+        array<i64> nexts = Array(c);
         for (bytes i = 0; i < c; i++) {
             prevs[i] = -1;
             nexts[i] = -1;
@@ -278,20 +278,20 @@ class LinkedHashMap : Map {
         while (target <= self.count && target < 4611686018427387904) {
             target = target * 2;
         }
-        K[] oldKeys = self.keys;
-        V[] oldVals = self.vals;
-        u8[] oldStates = self.states;
-        u64[] oldHashes = self.hashes;
-        i64[] oldPrevs = self.prevOrder;
-        i64[] oldNexts = self.nextOrder;
+        K[] oldKeys = self.keys.view();
+        V[] oldVals = self.vals.view();
+        u8[] oldStates = self.states.view();
+        u64[] oldHashes = self.hashes.view();
+        i64[] oldPrevs = self.prevOrder.view();
+        i64[] oldNexts = self.nextOrder.view();
         i64 cur = self.head;
 
-        K[] newKeys = K[target];
-        V[] newVals = V[target];
-        u8[] newStates = u8[target];
-        u64[] newHashes = u64[target];
-        i64[] newPrevs = i64[target];
-        i64[] newNexts = i64[target];
+        array<K> newKeys = Array(target);
+        array<V> newVals = Array(target);
+        array<u8> newStates = Array(target);
+        array<u64> newHashes = Array(target);
+        array<i64> newPrevs = Array(target);
+        array<i64> newNexts = Array(target);
         for (bytes i = 0; i < target; i++) {
             newPrevs[i] = -1;
             newNexts[i] = -1;
@@ -490,10 +490,10 @@ class LinkedHashMap : Map {
     #override
     fn put(self, K key, V value) {
         self.ensureCapacity();
-        K[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        K[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
             return;
@@ -569,7 +569,7 @@ class LinkedHashMap : Map {
      */
     bool replace(self, K key, V value) {
         i64 slot = self.findSlot(key);
-        V[] vs = self.vals;
+        V[] vs = self.vals.view();
         if (slot < 0 || (bytes) slot >= vs.len) {
             return false;
         }
@@ -601,8 +601,8 @@ class LinkedHashMap : Map {
      * @return true if found, false otherwise
      */
     bool containsValue(self, V value) {
-        V[] vs = self.vals;
-        i64[] nexts = self.nextOrder;
+        V[] vs = self.vals.view();
+        i64[] nexts = self.nextOrder.view();
         i64 cur = self.head;
         while (cur >= 0) {
             bytes idx = (bytes) cur;
@@ -627,7 +627,7 @@ class LinkedHashMap : Map {
     #override
     V get(self, K key) {
         i64 slot = self.findSlot(key);
-        V[] vs = self.vals;
+        V[] vs = self.vals.view();
         if (slot >= 0 && (bytes) slot < vs.len) {
             return vs[(bytes) slot];
         }
@@ -647,7 +647,7 @@ class LinkedHashMap : Map {
     #override
     V getOr(self, K key, V fallback) {
         i64 slot = self.findSlot(key);
-        V[] vs = self.vals;
+        V[] vs = self.vals.view();
         if (slot >= 0 && (bytes) slot < vs.len) {
             return vs[(bytes) slot];
         }
@@ -666,7 +666,7 @@ class LinkedHashMap : Map {
     #override
     bool remove(self, K key) {
         i64 slot = self.findSlot(key);
-        u8[] sts = self.states;
+        u8[] sts = self.states.view();
         if (slot < 0 || (bytes) slot >= sts.len) {
             return false;
         }
@@ -689,7 +689,7 @@ class LinkedHashMap : Map {
      * @return head key
      */
     K firstKey(self) {
-        K[] ks = self.keys;
+        K[] ks = self.keys.view();
         if (self.head >= 0 && (bytes) self.head < ks.len) {
             return ks[(bytes) self.head];
         }
@@ -705,7 +705,7 @@ class LinkedHashMap : Map {
      * @return tail key
      */
     K lastKey(self) {
-        K[] ks = self.keys;
+        K[] ks = self.keys.view();
         if (self.tail >= 0 && (bytes) self.tail < ks.len) {
             return ks[(bytes) self.tail];
         }
@@ -721,7 +721,7 @@ class LinkedHashMap : Map {
      * @return head value
      */
     V firstValue(self) {
-        V[] vs = self.vals;
+        V[] vs = self.vals.view();
         if (self.head >= 0 && (bytes) self.head < vs.len) {
             return vs[(bytes) self.head];
         }
@@ -737,7 +737,7 @@ class LinkedHashMap : Map {
      * @return tail value
      */
     V lastValue(self) {
-        V[] vs = self.vals;
+        V[] vs = self.vals.view();
         if (self.tail >= 0 && (bytes) self.tail < vs.len) {
             return vs[(bytes) self.tail];
         }
@@ -753,8 +753,8 @@ class LinkedHashMap : Map {
      * @return removed head key
      */
     K popFirstKey(self) {
-        K[] ks = self.keys;
-        u8[] sts = self.states;
+        K[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         if (self.head >= 0 && (bytes) self.head < ks.len && (bytes) self.head < sts.len) {
             bytes idx = (bytes) self.head;
             K out = ks[idx];
@@ -778,8 +778,8 @@ class LinkedHashMap : Map {
      * @return removed tail key
      */
     K popLastKey(self) {
-        K[] ks = self.keys;
-        u8[] sts = self.states;
+        K[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         if (self.tail >= 0 && (bytes) self.tail < ks.len && (bytes) self.tail < sts.len) {
             bytes idx = (bytes) self.tail;
             K out = ks[idx];
@@ -846,11 +846,11 @@ class LinkedHashMap : Map {
      * @param self map instance
      * @return newly allocated insertion-ordered slice of keys
      */
-    K[] keys(self) {
+    array<K> keys(self) {
         bytes n = self.count;
-        K[] out = K[n];
-        K[] ks = self.keys;
-        i64[] nexts = self.nextOrder;
+        array<K> out = Array(n);
+        K[] ks = self.keys.view();
+        i64[] nexts = self.nextOrder.view();
         i64 cur = self.head;
         bytes w = 0;
         while (cur >= 0 && w < out.len) {
@@ -873,11 +873,11 @@ class LinkedHashMap : Map {
      * @param self map instance
      * @return newly allocated insertion-ordered slice of values
      */
-    V[] values(self) {
+    array<V> values(self) {
         bytes n = self.count;
-        V[] out = V[n];
-        V[] vs = self.vals;
-        i64[] nexts = self.nextOrder;
+        array<V> out = Array(n);
+        V[] vs = self.vals.view();
+        i64[] nexts = self.nextOrder.view();
         i64 cur = self.head;
         bytes w = 0;
         while (cur >= 0 && w < out.len) {
@@ -903,9 +903,9 @@ class LinkedHashMap : Map {
             return;
         }
         self.reserve(other.count);
-        K[] ks = other.keys;
-        V[] vs = other.vals;
-        i64[] nexts = other.nextOrder;
+        K[] ks = other.keys.view();
+        V[] vs = other.vals.view();
+        i64[] nexts = other.nextOrder.view();
         i64 cur = other.head;
         while (cur >= 0) {
             bytes idx = (bytes) cur;
@@ -926,9 +926,9 @@ class LinkedHashMap : Map {
      */
     #override
     fn clear(self) {
-        u8[] sts = self.states;
-        i64[] prevs = self.prevOrder;
-        i64[] nexts = self.nextOrder;
+        u8[] sts = self.states.view();
+        i64[] prevs = self.prevOrder.view();
+        i64[] nexts = self.nextOrder.view();
         for (bytes i = 0; i < sts.len; i++) {
             sts[i] = 0;
             if (i < prevs.len) {
@@ -955,27 +955,27 @@ class LinkedHashMap : Map {
     fn close(self) {
         if (self.keys.len > 0) {
             deconstruct(self.keys);
-            self.keys = {};
+            self.keys = Array(0);
         }
         if (self.vals.len > 0) {
             deconstruct(self.vals);
-            self.vals = {};
+            self.vals = Array(0);
         }
         if (self.states.len > 0) {
             deconstruct(self.states);
-            self.states = {};
+            self.states = Array(0);
         }
         if (self.hashes.len > 0) {
             deconstruct(self.hashes);
-            self.hashes = {};
+            self.hashes = Array(0);
         }
         if (self.prevOrder.len > 0) {
             deconstruct(self.prevOrder);
-            self.prevOrder = {};
+            self.prevOrder = Array(0);
         }
         if (self.nextOrder.len > 0) {
             deconstruct(self.nextOrder);
-            self.nextOrder = {};
+            self.nextOrder = Array(0);
         }
         self.head = -1;
         self.tail = -1;

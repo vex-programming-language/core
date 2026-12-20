@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -76,25 +76,25 @@
  * @field nodeCount       number of allocated nodes
  * @field nodeCapacity    allocated node slice capacity
  * @field root            root node index (-1 if empty)
- * @see core.structures.SegmentIndex
+ * @see vex.structures.SegmentIndex
  */
 class TreeSit {
     struct {
-        u32[] nodeId,
-        u16[] nodeKind,
-        string[] nodeSymbolName,
-        u32[] spanStartByte,
-        u32[] spanEndByte,
-        u32[] spanStartRow,
-        u32[] spanStartCol,
-        u32[] spanEndRow,
-        u32[] spanEndCol,
-        i32[] nodeParent,
-        i32[] nodeFirstChild,
-        i32[] nodeNextSibling,
-        i32[] nodePrevSibling,
-        u32[] nodeChildCount,
-        any[] nodePayload,
+        array<u32> nodeId,
+        array<u16> nodeKind,
+        array<string> nodeSymbolName,
+        array<u32> spanStartByte,
+        array<u32> spanEndByte,
+        array<u32> spanStartRow,
+        array<u32> spanStartCol,
+        array<u32> spanEndRow,
+        array<u32> spanEndCol,
+        array<i32> nodeParent,
+        array<i32> nodeFirstChild,
+        array<i32> nodeNextSibling,
+        array<i32> nodePrevSibling,
+        array<u32> nodeChildCount,
+        array<u64> nodePayload,
         u32 nodeCount,
         u32 nodeCapacity,
         i32 root
@@ -108,21 +108,21 @@ class TreeSit {
      */
     construct() {
         bytes cap = 16;
-        self.nodeId = u32[cap];
-        self.nodeKind = u16[cap];
-        self.nodeSymbolName = string[cap];
-        self.spanStartByte = u32[cap];
-        self.spanEndByte = u32[cap];
-        self.spanStartRow = u32[cap];
-        self.spanStartCol = u32[cap];
-        self.spanEndRow = u32[cap];
-        self.spanEndCol = u32[cap];
-        self.nodeParent = i32[cap];
-        self.nodeFirstChild = i32[cap];
-        self.nodeNextSibling = i32[cap];
-        self.nodePrevSibling = i32[cap];
-        self.nodeChildCount = u32[cap];
-        self.nodePayload = any[cap];
+        self.nodeId = Array(cap);
+        self.nodeKind = Array(cap);
+        self.nodeSymbolName = Array(cap);
+        self.spanStartByte = Array(cap);
+        self.spanEndByte = Array(cap);
+        self.spanStartRow = Array(cap);
+        self.spanStartCol = Array(cap);
+        self.spanEndRow = Array(cap);
+        self.spanEndCol = Array(cap);
+        self.nodeParent = Array(cap);
+        self.nodeFirstChild = Array(cap);
+        self.nodeNextSibling = Array(cap);
+        self.nodePrevSibling = Array(cap);
+        self.nodeChildCount = Array(cap);
+        self.nodePayload = Array(cap);
         self.nodeCount = 0;
         self.nodeCapacity = 16;
         self.root = -1;
@@ -139,21 +139,21 @@ class TreeSit {
     construct(u32 initialCapacity) {
         u32 c = (initialCapacity < 16) ? 16 : initialCapacity;
         bytes cap = (bytes) c;
-        self.nodeId = u32[cap];
-        self.nodeKind = u16[cap];
-        self.nodeSymbolName = string[cap];
-        self.spanStartByte = u32[cap];
-        self.spanEndByte = u32[cap];
-        self.spanStartRow = u32[cap];
-        self.spanStartCol = u32[cap];
-        self.spanEndRow = u32[cap];
-        self.spanEndCol = u32[cap];
-        self.nodeParent = i32[cap];
-        self.nodeFirstChild = i32[cap];
-        self.nodeNextSibling = i32[cap];
-        self.nodePrevSibling = i32[cap];
-        self.nodeChildCount = u32[cap];
-        self.nodePayload = any[cap];
+        self.nodeId = Array(cap);
+        self.nodeKind = Array(cap);
+        self.nodeSymbolName = Array(cap);
+        self.spanStartByte = Array(cap);
+        self.spanEndByte = Array(cap);
+        self.spanStartRow = Array(cap);
+        self.spanStartCol = Array(cap);
+        self.spanEndRow = Array(cap);
+        self.spanEndCol = Array(cap);
+        self.nodeParent = Array(cap);
+        self.nodeFirstChild = Array(cap);
+        self.nodeNextSibling = Array(cap);
+        self.nodePrevSibling = Array(cap);
+        self.nodeChildCount = Array(cap);
+        self.nodePayload = Array(cap);
         self.nodeCount = 0;
         self.nodeCapacity = c;
         self.root = -1;
@@ -183,21 +183,21 @@ class TreeSit {
         deconstruct(self.nodePrevSibling);
         deconstruct(self.nodeChildCount);
         deconstruct(self.nodePayload);
-        self.nodeId = u32[0];
-        self.nodeKind = u16[0];
-        self.nodeSymbolName = string[0];
-        self.spanStartByte = u32[0];
-        self.spanEndByte = u32[0];
-        self.spanStartRow = u32[0];
-        self.spanStartCol = u32[0];
-        self.spanEndRow = u32[0];
-        self.spanEndCol = u32[0];
-        self.nodeParent = i32[0];
-        self.nodeFirstChild = i32[0];
-        self.nodeNextSibling = i32[0];
-        self.nodePrevSibling = i32[0];
-        self.nodeChildCount = u32[0];
-        self.nodePayload = any[0];
+        self.nodeId = Array(0);
+        self.nodeKind = Array(0);
+        self.nodeSymbolName = Array(0);
+        self.spanStartByte = Array(0);
+        self.spanEndByte = Array(0);
+        self.spanStartRow = Array(0);
+        self.spanStartCol = Array(0);
+        self.spanEndRow = Array(0);
+        self.spanEndCol = Array(0);
+        self.nodeParent = Array(0);
+        self.nodeFirstChild = Array(0);
+        self.nodeNextSibling = Array(0);
+        self.nodePrevSibling = Array(0);
+        self.nodeChildCount = Array(0);
+        self.nodePayload = Array(0);
         self.nodeCount = 0;
         self.nodeCapacity = 0;
         self.root = -1;
@@ -211,37 +211,37 @@ class TreeSit {
     private fn growNodes(self) {
         u32 newCap = (self.nodeCapacity == 0) ? 16 : self.nodeCapacity * 2;
         bytes nCap = (bytes) newCap;
-        u32[] nId = u32[nCap];
-        u16[] nKind = u16[nCap];
-        string[] nSym = string[nCap];
-        u32[] nSB = u32[nCap];
-        u32[] nEB = u32[nCap];
-        u32[] nSR = u32[nCap];
-        u32[] nSC = u32[nCap];
-        u32[] nER = u32[nCap];
-        u32[] nEC = u32[nCap];
-        i32[] nPar = i32[nCap];
-        i32[] nFC = i32[nCap];
-        i32[] nNS = i32[nCap];
-        i32[] nPS = i32[nCap];
-        u32[] nCC = u32[nCap];
-        any[] nPay = any[nCap];
+        array<u32> nId = Array(nCap);
+        array<u16> nKind = Array(nCap);
+        array<string> nSym = Array(nCap);
+        array<u32> nSB = Array(nCap);
+        array<u32> nEB = Array(nCap);
+        array<u32> nSR = Array(nCap);
+        array<u32> nSC = Array(nCap);
+        array<u32> nER = Array(nCap);
+        array<u32> nEC = Array(nCap);
+        array<i32> nPar = Array(nCap);
+        array<i32> nFC = Array(nCap);
+        array<i32> nNS = Array(nCap);
+        array<i32> nPS = Array(nCap);
+        array<u32> nCC = Array(nCap);
+        array<u64> nPay = Array(nCap);
 
-        u32[] lId = self.nodeId;
-        u16[] lKind = self.nodeKind;
-        string[] lSym = self.nodeSymbolName;
-        u32[] lSB = self.spanStartByte;
-        u32[] lEB = self.spanEndByte;
-        u32[] lSR = self.spanStartRow;
-        u32[] lSC = self.spanStartCol;
-        u32[] lER = self.spanEndRow;
-        u32[] lEC = self.spanEndCol;
-        i32[] lPar = self.nodeParent;
-        i32[] lFC = self.nodeFirstChild;
-        i32[] lNS = self.nodeNextSibling;
-        i32[] lPS = self.nodePrevSibling;
-        u32[] lCC = self.nodeChildCount;
-        any[] lPay = self.nodePayload;
+        u32[] lId = self.nodeId.view();
+        u16[] lKind = self.nodeKind.view();
+        string[] lSym = self.nodeSymbolName.view();
+        u32[] lSB = self.spanStartByte.view();
+        u32[] lEB = self.spanEndByte.view();
+        u32[] lSR = self.spanStartRow.view();
+        u32[] lSC = self.spanStartCol.view();
+        u32[] lER = self.spanEndRow.view();
+        u32[] lEC = self.spanEndCol.view();
+        i32[] lPar = self.nodeParent.view();
+        i32[] lFC = self.nodeFirstChild.view();
+        i32[] lNS = self.nodeNextSibling.view();
+        i32[] lPS = self.nodePrevSibling.view();
+        u32[] lCC = self.nodeChildCount.view();
+        u64[] lPay = self.nodePayload.view();
 
         for (u32 i = 0; i < self.nodeCount; i++) {
             bytes idx = (bytes) i;
@@ -336,21 +336,21 @@ class TreeSit {
         self.nodeCount = self.nodeCount + 1;
         bytes n = (bytes) newIdx;
 
-        u32[] lId = self.nodeId;
-        u16[] lKind = self.nodeKind;
-        string[] lSym = self.nodeSymbolName;
-        u32[] lSB = self.spanStartByte;
-        u32[] lEB = self.spanEndByte;
-        u32[] lSR = self.spanStartRow;
-        u32[] lSC = self.spanStartCol;
-        u32[] lER = self.spanEndRow;
-        u32[] lEC = self.spanEndCol;
-        i32[] lPar = self.nodeParent;
-        i32[] lFC = self.nodeFirstChild;
-        i32[] lNS = self.nodeNextSibling;
-        i32[] lPS = self.nodePrevSibling;
-        u32[] lCC = self.nodeChildCount;
-        any[] lPay = self.nodePayload;
+        u32[] lId = self.nodeId.view();
+        u16[] lKind = self.nodeKind.view();
+        string[] lSym = self.nodeSymbolName.view();
+        u32[] lSB = self.spanStartByte.view();
+        u32[] lEB = self.spanEndByte.view();
+        u32[] lSR = self.spanStartRow.view();
+        u32[] lSC = self.spanStartCol.view();
+        u32[] lER = self.spanEndRow.view();
+        u32[] lEC = self.spanEndCol.view();
+        i32[] lPar = self.nodeParent.view();
+        i32[] lFC = self.nodeFirstChild.view();
+        i32[] lNS = self.nodeNextSibling.view();
+        i32[] lPS = self.nodePrevSibling.view();
+        u32[] lCC = self.nodeChildCount.view();
+        u64[] lPay = self.nodePayload.view();
 
         if (n >= lId.len || n >= lKind.len || n >= lSym.len || n >= lSB.len || n >= lEB.len || n >= lSR.len || n >= lSC.len || n >= lER.len || n >= lEC.len || n >= lPar.len || n >= lFC.len || n >= lNS.len || n >= lPS.len || n >= lCC.len || n >= lPay.len) {
             return -1;
@@ -370,7 +370,7 @@ class TreeSit {
         lNS[n] = -1;
         lPS[n] = -1;
         lCC[n] = 0;
-        lPay[n] = (any) 0;
+        lPay[n] = (u64) 0;
 
         if (parentIdx < 0) {
             if (self.root < 0) {
@@ -411,11 +411,11 @@ class TreeSit {
         self,
         i32 nodeIdx,
         i32 depth,
-        bool fn(TreeSit, i32, i32, any) visitor,
+        bool(TreeSit, i32, i32, any) visitor,
         any userData
     ) {
-        i32[] lFC = self.nodeFirstChild;
-        i32[] lNS = self.nodeNextSibling;
+        i32[] lFC = self.nodeFirstChild.view();
+        i32[] lNS = self.nodeNextSibling.view();
         if (nodeIdx < 0 || (u32) nodeIdx >= self.nodeCount || (bytes) nodeIdx >= lFC.len) {
             return true;
         }
@@ -443,7 +443,7 @@ class TreeSit {
      * @param userData caller context passed to visitor
      * @return true if traversal completed, false if empty, null visitor, or stopped
      */
-    bool walkPreorder(self, bool fn(TreeSit, i32, i32, any) visitor, any userData) {
+    bool walkPreorder(self, bool(TreeSit, i32, i32, any) visitor, any userData) {
         if (visitor == null || self.root < 0) {
             return false;
         }
@@ -464,11 +464,11 @@ class TreeSit {
         self,
         i32 nodeIdx,
         i32 depth,
-        bool fn(TreeSit, i32, i32, any) visitor,
+        bool(TreeSit, i32, i32, any) visitor,
         any userData
     ) {
-        i32[] lFC = self.nodeFirstChild;
-        i32[] lNS = self.nodeNextSibling;
+        i32[] lFC = self.nodeFirstChild.view();
+        i32[] lNS = self.nodeNextSibling.view();
         if (nodeIdx < 0 || (u32) nodeIdx >= self.nodeCount || (bytes) nodeIdx >= lFC.len) {
             return true;
         }
@@ -493,7 +493,7 @@ class TreeSit {
      * @param userData caller context passed to visitor
      * @return true if traversal completed, false if empty, null visitor, or stopped
      */
-    bool walkPostorder(self, bool fn(TreeSit, i32, i32, any) visitor, any userData) {
+    bool walkPostorder(self, bool(TreeSit, i32, i32, any) visitor, any userData) {
         if (visitor == null || self.root < 0) {
             return false;
         }
@@ -514,10 +514,10 @@ class TreeSit {
         if (self.root < 0) {
             return -1;
         }
-        u32[] lSB = self.spanStartByte;
-        u32[] lEB = self.spanEndByte;
-        i32[] lFC = self.nodeFirstChild;
-        i32[] lNS = self.nodeNextSibling;
+        u32[] lSB = self.spanStartByte.view();
+        u32[] lEB = self.spanEndByte.view();
+        i32[] lFC = self.nodeFirstChild.view();
+        i32[] lNS = self.nodeNextSibling.view();
         i32 curr = self.root;
         i32 bestMatch = -1;
         while (curr >= 0) {
@@ -546,7 +546,7 @@ class TreeSit {
      */
     u32 countKind(self, u16 kind) {
         u32 count = 0;
-        u16[] lKind = self.nodeKind;
+        u16[] lKind = self.nodeKind.view();
         for (u32 i = 0; i < self.nodeCount && (bytes) i < lKind.len; i++) {
             if (lKind[(bytes) i] == kind) {
                 count++;
@@ -588,8 +588,8 @@ class TreeSit {
      * @param idx     node index
      * @param payload caller payload
      */
-    fn setPayload(self, i32 idx, any payload) {
-        any[] lPay = self.nodePayload;
+    fn setPayload(self, i32 idx, u64 payload) {
+        u64[] lPay = self.nodePayload.view();
         if (idx >= 0 && (u32) idx < self.nodeCount && (bytes) idx < lPay.len) {
             lPay[(bytes) idx] = payload;
         }
@@ -604,11 +604,11 @@ class TreeSit {
      * @param idx  node index
      * @return stored payload
      */
-    any getPayload(self, i32 idx) {
-        any[] lPay = self.nodePayload;
+    u64 getPayload(self, i32 idx) {
+        u64[] lPay = self.nodePayload.view();
         if (idx >= 0 && (u32) idx < self.nodeCount && (bytes) idx < lPay.len) {
             return lPay[(bytes) idx];
         }
-        return (any) 0;
+        return (u64) 0;
     }
 }

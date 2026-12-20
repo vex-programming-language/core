@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Stateless substring, SQL-style wildcard (`like`), whole-word, and case-folded text search helpers.
@@ -25,10 +25,11 @@
  * compiling a full `core.io.Regex` state machine is unnecessary.
  *
  * How it works:
- * - Substring and whole-word searches scan `text` byte-by-byte in a nested loop with optional
- *   ASCII case folding (`A`..`Z` -> `a`..`z`) and ASCII word-boundary checks (`!isAlnum && != '_'`).
+ * - Substring and whole-word searches scan `text` code-unit-by-code-unit (`utf8`) in a nested
+ *   loop with optional ASCII case folding (`A`..`Z` -> `a`..`z`) and ASCII word-boundary checks
+ *   (`!isAlnum && != '_'`).
  * - Wildcard matching (`like` or `FIND_LIKE_WILDCARD`) runs a two-pointer backtracking scan over
- *   SQL-style `%` (any byte sequence) and `_` (any single byte) wildcards.
+ *   SQL-style `%` (any sequence) and `_` (any single `utf8` code unit) wildcards.
  *
  * Memory, Ownership & `#hotcode`:
  * - Stateless utility class with no `struct {}` and no heap or arena allocations.
@@ -37,8 +38,8 @@
  * Scope and Limitations:
  * - `like` uses SQL-style `%` and `_` wildcards, NOT shell glob `*`/`?`, and matches the entire
  *   string from start to end.
- * - Case folding and word-boundary detection are ASCII-only; non-ASCII UTF-8 bytes are compared
- *   verbatim and treated as word boundaries.
+ * - Case folding and word-boundary detection are ASCII-only; non-ASCII UTF-8 code units are
+ *   compared verbatim and treated as word boundaries.
  * - Worst-case time complexity is O(text.len * pattern.len).
  * - Null `text` or `pattern` inputs return `false` (or `-1` for `findFirst`) without crashing;
  *   an empty `pattern` matches at byte offset `0`.
@@ -49,9 +50,9 @@
  * bool ok = Find.like("main.vex", "%.vex", true);
  * ```
  *
- * @see core.io.Regex
- * @see core.lang.String
- * @see core.structures.Spotlight
+ * @see vex.io.Regex
+ * @see vex.lang.String
+ * @see vex.structures.Spotlight
  */
 class Find {
     #final u32 FIND_DEFAULT = 0;
@@ -60,49 +61,51 @@ class Find {
     #final u32 FIND_LIKE_WILDCARD = 4;
 
     /**
-     * Returns true if byte c is an ASCII alphanumeric character.
+     * Returns true if character c is an ASCII alphanumeric character.
      *
-     * @param c byte to test
+     * @param c UTF-8 code unit to test
      * @return true if ASCII letter or digit
      */
-    private bool isAlnum(u8 c) {
-        if (c >= (u8) '0' && c <= (u8) '9') {
+    private bool isAlnum(utf8 c) {
+        u8 b = (u8) c;
+        if (b >= (u8) '0' && b <= (u8) '9') {
             return true;
         }
-        if (c >= (u8) 'A' && c <= (u8) 'Z') {
+        if (b >= (u8) 'A' && b <= (u8) 'Z') {
             return true;
         }
-        if (c >= (u8) 'a' && c <= (u8) 'z') {
+        if (b >= (u8) 'a' && b <= (u8) 'z') {
             return true;
         }
         return false;
     }
 
     /**
-     * Returns byte c unchanged when caseSensitive is true, or ASCII-lowercased.
+     * Returns character c unchanged when caseSensitive is true, or ASCII-lowercased.
      *
-     * @param c             input byte
+     * @param c             input UTF-8 code unit
      * @param caseSensitive whether to preserve case
-     * @return normalized byte
+     * @return normalized UTF-8 code unit
      */
-    private u8 normalizeChar(u8 c, bool caseSensitive) {
+    private utf8 normalizeChar(utf8 c, bool caseSensitive) {
         if (caseSensitive) {
             return c;
         }
-        if (c >= (u8) 'A' && c <= (u8) 'Z') {
-            return c + (u8) 32;
+        u8 b = (u8) c;
+        if (b >= (u8) 'A' && b <= (u8) 'Z') {
+            return (utf8) (b + (u8) 32);
         }
         return c;
     }
 
     /**
-     * Returns whether a byte separates words for exact-word matching.
+     * Returns whether a character separates words for exact-word matching.
      *
-     * @param c byte to test
+     * @param c UTF-8 code unit to test
      * @return true if not alphanumeric and not underscore
      */
-    private bool isWordBoundary(u8 c) {
-        return !Find.isAlnum(c) && c != (u8) '_';
+    private bool isWordBoundary(utf8 c) {
+        return !Find.isAlnum(c) && c != '_';
     }
 
     /**
@@ -123,13 +126,13 @@ class Find {
         bool hasStar = false;
 
         while (ti < tlen) {
-            if (pi < plen && (u8) pattern[pi] == (u8) '%') {
+            if (pi < plen && pattern[pi] == '%') {
                 lastStar = pi;
                 hasStar = true;
                 pi = pi + 1;
                 lastMatch = ti;
-            } else if (pi < plen && ((u8) pattern[pi] == (u8) '_' ||
-                       Find.normalizeChar((u8) text[ti], caseSensitive) == Find.normalizeChar((u8) pattern[pi], caseSensitive))) {
+            } else if (pi < plen && (pattern[pi] == '_' ||
+                       Find.normalizeChar(text[ti], caseSensitive) == Find.normalizeChar(pattern[pi], caseSensitive))) {
                 ti = ti + 1;
                 pi = pi + 1;
             } else if (hasStar) {
@@ -141,7 +144,7 @@ class Find {
             }
         }
 
-        while (pi < plen && (u8) pattern[pi] == (u8) '%') {
+        while (pi < plen && pattern[pi] == '%') {
             pi = pi + 1;
         }
 
@@ -178,7 +181,7 @@ class Find {
                     matched = false;
                     break;
                 }
-                if (Find.normalizeChar((u8) text[tidx], caseSensitive) != Find.normalizeChar((u8) pattern[j], caseSensitive)) {
+                if (Find.normalizeChar(text[tidx], caseSensitive) != Find.normalizeChar(pattern[j], caseSensitive)) {
                     matched = false;
                     break;
                 }
@@ -189,13 +192,13 @@ class Find {
                     if (i > 0) {
                         bytes prev = i - 1;
                         if (prev < text.len) {
-                            leftOk = Find.isWordBoundary((u8) text[prev]);
+                            leftOk = Find.isWordBoundary(text[prev]);
                         }
                     }
                     bool rightOk = true;
                     bytes rightIdx = i + plen;
                     if (rightIdx < text.len) {
-                        rightOk = Find.isWordBoundary((u8) text[rightIdx]);
+                        rightOk = Find.isWordBoundary(text[rightIdx]);
                     }
                     if (!leftOk || !rightOk) {
                         continue;

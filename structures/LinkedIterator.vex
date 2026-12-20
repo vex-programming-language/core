@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Pointer- and cursor-based iteration contract for `for (T item : cursor)` loops.
@@ -80,9 +80,9 @@
  * }
  * ```
  *
- * @see core.structures.ArrayIterator
- * @see core.primitive.Maybe
- * @see core.structures.List
+ * @see vex.structures.ArrayIterator
+ * @see vex.primitive.Maybe
+ * @see vex.structures.List
  */
 abstract class LinkedIterator<T> {
 

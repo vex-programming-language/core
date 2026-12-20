@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -63,12 +63,12 @@
  * @field capacity           maximum number of entries
  * @field exhaustionCount    refused-insertion count since construction
  * @field exhaustionReported whether exhaustion has been reported
- * @see core.structures.Dijkstra
+ * @see vex.structures.Dijkstra
  */
 class MinHeap {
     struct {
-        i32[] items,
-        f32[] priorities,
+        array<i32> items,
+        array<f32> priorities,
         bytes size,
         bytes capacity,
         u64 exhaustionCount,
@@ -95,8 +95,8 @@ class MinHeap {
      */
     construct(bytes capacity) {
         bytes slots = capacity + 1;
-        self.items = i32[slots];
-        self.priorities = f32[slots];
+        self.items = Array(slots);
+        self.priorities = Array(slots);
         self.size = 0;
         self.capacity = capacity;
         self.exhaustionCount = (u64) 0;
@@ -110,8 +110,8 @@ class MinHeap {
      * @param index 1-based starting slot index
      */
     private fn siftUp(self, bytes index) {
-        i32[] it = self.items;
-        f32[] pr = self.priorities;
+        i32[] it = self.items.view();
+        f32[] pr = self.priorities.view();
         if (index >= it.len || index >= pr.len) {
             return;
         }
@@ -143,8 +143,8 @@ class MinHeap {
      * @param index 1-based starting slot index
      */
     private fn siftDown(self, bytes index) {
-        i32[] it = self.items;
-        f32[] pr = self.priorities;
+        i32[] it = self.items.view();
+        f32[] pr = self.priorities.view();
         bytes sz = self.size;
         if (index >= it.len || index >= pr.len) {
             return;
@@ -243,8 +243,8 @@ class MinHeap {
      * @return 1 if inserted, 0 if the heap is full
      */
     i32 push(self, i32 item, f32 priority) {
-        i32[] it = self.items;
-        f32[] pr = self.priorities;
+        i32[] it = self.items.view();
+        f32[] pr = self.priorities.view();
         if (self.size >= self.capacity) {
             self.exhaustionCount = self.exhaustionCount + (u64) 1;
             self.exhaustionReported = true;
@@ -273,8 +273,8 @@ class MinHeap {
      * @return lowest-priority item, or 0 if empty
      */
     i32 popItem(self) {
-        i32[] it = self.items;
-        f32[] pr = self.priorities;
+        i32[] it = self.items.view();
+        f32[] pr = self.priorities.view();
         bytes sz = self.size;
         if (sz < 1 || it.len < 2 || pr.len < 2 || sz >= it.len || sz >= pr.len) {
             return 0;
@@ -298,7 +298,7 @@ class MinHeap {
      * @return lowest-priority item, or 0 if empty
      */
     i32 peekItem(self) {
-        i32[] it = self.items;
+        i32[] it = self.items.view();
         if (self.size < 1 || it.len < 2) {
             return 0;
         }
@@ -316,8 +316,8 @@ class MinHeap {
     fn close(self) {
         deconstruct(self.items);
         deconstruct(self.priorities);
-        self.items = i32[0];
-        self.priorities = f32[0];
+        self.items = Array(0);
+        self.priorities = Array(0);
         self.size = 0;
         self.capacity = 0;
     }

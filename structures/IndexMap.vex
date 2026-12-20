@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.lang.Object
-#import core.lang.System
-#import core.re.Hash
+#import vex.lang.Object
+#import vex.lang.System
+#import vex.re.Hash
 
 /**
  * Specialized `u32`-keyed open-addressing hash map (`IndexMap<V>`) for fast integer-ID
@@ -72,15 +72,15 @@
  * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
  * @field count      number of currently occupied entries
  * @field tombstones number of tombstone slots currently in the table
- * @see core.structures.HashMap
- * @see core.structures.StringMap
- * @see core.structures.SparseSet
+ * @see vex.structures.HashMap
+ * @see vex.structures.StringMap
+ * @see vex.structures.SparseSet
  */
 class IndexMap {
     struct<V> {
-        u32[] keys,
-        V[] vals,
-        u8[] states,
+        array<u32> keys,
+        array<V> vals,
+        array<u8> states,
         bytes cap,
         bytes count,
         bytes tombstones
@@ -121,9 +121,9 @@ class IndexMap {
      */
     construct(bytes initialCap) {
         bytes c = self.nextPow2(initialCap);
-        self.keys = u32[c];
-        self.vals = V[c];
-        self.states = u8[c];
+        self.keys = Array(c);
+        self.vals = Array(c);
+        self.states = Array(c);
         self.cap = c;
         self.count = 0;
         self.tombstones = 0;
@@ -142,14 +142,14 @@ class IndexMap {
         while (target <= self.count && target < 4611686018427387904) {
             target = target * 2;
         }
-        u32[] oldKeys = self.keys;
-        V[] oldVals = self.vals;
-        u8[] oldStates = self.states;
+        u32[] oldKeys = self.keys.view();
+        V[] oldVals = self.vals.view();
+        u8[] oldStates = self.states.view();
         bytes oldCap = self.cap;
 
-        u32[] newKeys = u32[target];
-        V[] newVals = V[target];
-        u8[] newStates = u8[target];
+        array<u32> newKeys = Array(target);
+        array<V> newVals = Array(target);
+        array<u8> newStates = Array(target);
         self.keys = newKeys;
         self.vals = newVals;
         self.states = newStates;
@@ -319,9 +319,9 @@ class IndexMap {
      */
     fn put(self, u32 key, V value) {
         self.ensureCapacity();
-        u32[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c) {
             return;
@@ -394,9 +394,9 @@ class IndexMap {
      * @return true if present and updated, false otherwise
      */
     bool replace(self, u32 key, V value) {
-        u32[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c) {
             return false;
@@ -432,8 +432,8 @@ class IndexMap {
      * @return true when present, false otherwise
      */
     bool containsKey(self, u32 key) {
-        u32[] ks = self.keys;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c) {
             return false;
@@ -468,8 +468,8 @@ class IndexMap {
      * @return true if found, false otherwise
      */
     bool containsValue(self, V value) {
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         for (bytes i = 0; i < c && i < sts.len && i < vs.len; i++) {
             if (sts[i] == 1 && Object.equals(vs[i], value)) {
@@ -487,9 +487,9 @@ class IndexMap {
      * @return stored value for `key`
      */
     V get(self, u32 key) {
-        u32[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c >= 1 && sts.len >= c && ks.len >= c && vs.len >= c) {
             u64 h = Hash.mix64((u64) key);
@@ -523,9 +523,9 @@ class IndexMap {
      * @return stored value if found, otherwise `fallback`
      */
     V getOr(self, u32 key, V fallback) {
-        u32[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c) {
             return fallback;
@@ -560,8 +560,8 @@ class IndexMap {
      * @return true if present and removed, false otherwise
      */
     bool remove(self, u32 key) {
-        u32[] ks = self.keys;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c) {
             return false;
@@ -604,8 +604,8 @@ class IndexMap {
         if (self.count == 0) {
             return fallback;
         }
-        u32[] ks = self.keys;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bool has = false;
         u32 best = 0;
@@ -633,8 +633,8 @@ class IndexMap {
         if (self.count == 0) {
             return fallback;
         }
-        u32[] ks = self.keys;
-        u8[] sts = self.states;
+        u32[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bool has = false;
         u32 best = 0;
@@ -678,11 +678,11 @@ class IndexMap {
      * @param self map instance
      * @return newly allocated slice of live `u32` keys
      */
-    u32[] keys(self) {
+    array<u32> keys(self) {
         bytes n = self.count;
-        u32[] out = u32[n];
-        u32[] ks = self.keys;
-        u8[] sts = self.states;
+        array<u32> out = Array(n);
+        u32[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
@@ -702,11 +702,11 @@ class IndexMap {
      * @param self map instance
      * @return newly allocated slice of live values
      */
-    V[] values(self) {
+    array<V> values(self) {
         bytes n = self.count;
-        V[] out = V[n];
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        array<V> out = Array(n);
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < vs.len && w < out.len; i++) {
@@ -729,9 +729,9 @@ class IndexMap {
             return;
         }
         self.reserve(other.count);
-        u32[] ks = other.keys;
-        V[] vs = other.vals;
-        u8[] sts = other.states;
+        u32[] ks = other.keys.view();
+        V[] vs = other.vals.view();
+        u8[] sts = other.states.view();
         bytes c = other.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && i < vs.len; i++) {
             if (sts[i] == 1) {
@@ -748,7 +748,7 @@ class IndexMap {
      * @param self map instance
      */
     fn clear(self) {
-        u8[] sts = self.states;
+        u8[] sts = self.states.view();
         for (bytes i = 0; i < sts.len; i++) {
             sts[i] = 0;
         }
@@ -766,15 +766,15 @@ class IndexMap {
     fn close(self) {
         if (self.keys.len > 0) {
             deconstruct(self.keys);
-            self.keys = {};
+            self.keys = Array(0);
         }
         if (self.vals.len > 0) {
             deconstruct(self.vals);
-            self.vals = {};
+            self.vals = Array(0);
         }
         if (self.states.len > 0) {
             deconstruct(self.states);
-            self.states = {};
+            self.states = Array(0);
         }
         self.cap = 0;
         self.count = 0;

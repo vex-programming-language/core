@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -58,8 +58,8 @@
  * @field activeCount number of valid cells inside the circle
  * @field capacity    total bounding grid cells (diameter^2)
  * @field data        flat contiguous backing byte buffer
- * @see core.structures.SphereArray
- * @see core.structures.Spatial
+ * @see vex.structures.SphereArray
+ * @see vex.structures.Spatial
  */
 class CircleArray {
     struct {
@@ -68,7 +68,7 @@ class CircleArray {
         bytes stride,
         bytes activeCount,
         bytes capacity,
-        u8[] data
+        array<u8> data
     }
 
     /**
@@ -87,7 +87,7 @@ class CircleArray {
             self.stride = stride;
             self.activeCount = 0;
             self.capacity = 0;
-            self.data = u8[0];
+            self.data = Array(0);
         } else {
             i32 diam = 2 * radius + 1;
             bytes totalCells = (bytes) diam * (bytes) diam;
@@ -95,7 +95,7 @@ class CircleArray {
             self.diameter = diam;
             self.stride = stride;
             self.capacity = totalCells;
-            self.data = u8[totalCells * stride];
+            self.data = Array(totalCells * stride);
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
@@ -250,16 +250,16 @@ class CircleArray {
      * @return slice of length stride, or empty slice
      */
     u8[] slotGrid(self, i32 gridX, i32 gridY) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (!CircleArray.containsGrid(self, gridX, gridY) || s == 0) {
-            return u8[0];
+            return {};
         }
         bytes index = (bytes) gridY * (bytes) self.diameter + (bytes) gridX;
         bytes start = index * s;
         bytes end = start + s;
         if (start > end || end > buf.len) {
-            return u8[0];
+            return {};
         }
         return buf[start, end];
     }
@@ -276,7 +276,7 @@ class CircleArray {
      */
     u8[] slotOffset(self, i32 dx, i32 dy) {
         if (self.diameter <= 0) {
-            return u8[0];
+            return {};
         }
         return CircleArray.slotGrid(self, dx + self.radius, dy + self.radius);
     }
@@ -294,7 +294,7 @@ class CircleArray {
      * @return true if valid and copied
      */
     bool getGrid(self, i32 gridX, i32 gridY, u8[] dest) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (dest.len < s || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
@@ -323,7 +323,7 @@ class CircleArray {
      * @return true if valid and stored
      */
     bool setGrid(self, i32 gridX, i32 gridY, u8[] src) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (src.len < s || !CircleArray.containsGrid(self, gridX, gridY)) {
             return false;
@@ -417,7 +417,7 @@ class CircleArray {
      */
     fn close(self) {
         deconstruct(self.data);
-        self.data = u8[0];
+        self.data = Array(0);
         self.radius = 0;
         self.diameter = 0;
         self.activeCount = 0;

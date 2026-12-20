@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -69,7 +69,7 @@
  * @field edgeTarget   destination node index per edge
  * @field edgeWeight   edge traversal weight
  * @field edgeNext     next edge index in node adjacency list (0xFFFFFFFF if end)
- * @see core.structures.MinHeap
+ * @see vex.structures.MinHeap
  */
 class Dijkstra {
     #final f32 DIJKSTRA_INFINITY = 1.0e30;
@@ -79,10 +79,10 @@ class Dijkstra {
         u32 nodeCount,
         u32 edgeCount,
         u32 edgeCapacity,
-        u32[] head,
-        u32[] edgeTarget,
-        f32[] edgeWeight,
-        u32[] edgeNext
+        array<u32> head,
+        array<u32> edgeTarget,
+        array<f32> edgeWeight,
+        array<u32> edgeNext
     }
 
     /**
@@ -97,14 +97,14 @@ class Dijkstra {
         self.nodeCount = nodeCount;
         self.edgeCount = 0;
         self.edgeCapacity = 0;
-        u32[] lHead = u32[(bytes) nodeCount];
+        array<u32> lHead = Array((bytes) nodeCount);
         for (u32 i = 0; i < nodeCount && (bytes) i < lHead.len; i++) {
             lHead[(bytes) i] = DIJKSTRA_NONE;
         }
         self.head = lHead;
-        self.edgeTarget = u32[0];
-        self.edgeWeight = f32[0];
-        self.edgeNext = u32[0];
+        self.edgeTarget = Array(0);
+        self.edgeWeight = Array(0);
+        self.edgeNext = Array(0);
     }
 
     /**
@@ -120,10 +120,10 @@ class Dijkstra {
         deconstruct(self.edgeTarget);
         deconstruct(self.edgeWeight);
         deconstruct(self.edgeNext);
-        self.head = u32[0];
-        self.edgeTarget = u32[0];
-        self.edgeWeight = f32[0];
-        self.edgeNext = u32[0];
+        self.head = Array(0);
+        self.edgeTarget = Array(0);
+        self.edgeWeight = Array(0);
+        self.edgeNext = Array(0);
         self.nodeCount = 0;
         self.edgeCount = 0;
         self.edgeCapacity = 0;
@@ -137,12 +137,12 @@ class Dijkstra {
     private fn growEdges(self) {
         u32 newCap = (self.edgeCapacity == 0) ? 16 : self.edgeCapacity * 2;
         bytes nCap = (bytes) newCap;
-        u32[] nextTarget = u32[nCap];
-        f32[] nextWeight = f32[nCap];
-        u32[] nextNext = u32[nCap];
-        u32[] lTarget = self.edgeTarget;
-        f32[] lWeight = self.edgeWeight;
-        u32[] lNext = self.edgeNext;
+        array<u32> nextTarget = Array(nCap);
+        array<f32> nextWeight = Array(nCap);
+        array<u32> nextNext = Array(nCap);
+        u32[] lTarget = self.edgeTarget.view();
+        f32[] lWeight = self.edgeWeight.view();
+        u32[] lNext = self.edgeNext.view();
         for (u32 i = 0; i < self.edgeCount; i++) {
             bytes idx = (bytes) i;
             if (idx >= lTarget.len || idx >= lWeight.len || idx >= lNext.len || idx >= nextTarget.len || idx >= nextWeight.len || idx >= nextNext.len) {
@@ -184,10 +184,10 @@ class Dijkstra {
         u32 e = self.edgeCount;
         bytes eb = (bytes) e;
         bytes fb = (bytes) from;
-        u32[] lTarget = self.edgeTarget;
-        f32[] lWeight = self.edgeWeight;
-        u32[] lNext = self.edgeNext;
-        u32[] lHead = self.head;
+        u32[] lTarget = self.edgeTarget.view();
+        f32[] lWeight = self.edgeWeight.view();
+        u32[] lNext = self.edgeNext.view();
+        u32[] lHead = self.head.view();
         if (eb >= lTarget.len || eb >= lWeight.len || eb >= lNext.len || fb >= lHead.len) {
             return false;
         }
@@ -349,13 +349,13 @@ class Dijkstra {
 
         bytes nb = (bytes) n;
         u32 qCap = n * 4 + 16;
-        f32[] dist = f32[nb];
-        u32[] prev = u32[nb];
-        bool[] visited = bool[nb];
-        u32[] qNodes = u32[(bytes) qCap];
-        f32[] qDists = f32[(bytes) qCap];
-        u32[] qSize = u32[1];
-        u32[] popNode = u32[1];
+        array<f32> dist = Array(nb);
+        array<u32> prev = Array(nb);
+        array<bool> visited = Array(nb);
+        array<u32> qNodes = Array((bytes) qCap);
+        array<f32> qDists = Array((bytes) qCap);
+        array<u32> qSize = Array(1);
+        array<u32> popNode = Array(1);
 
         for (u32 i = 0; i < n && (bytes) i < dist.len && (bytes) i < prev.len && (bytes) i < visited.len; i++) {
             bytes ib = (bytes) i;
@@ -368,15 +368,15 @@ class Dijkstra {
             dist[(bytes) startNode] = 0.0;
         }
         qSize[0] = 0;
-        Dijkstra.minQPush(qNodes, qDists, qSize, qCap, startNode, 0.0);
+        Dijkstra.minQPush(qNodes.view(), qDists.view(), qSize.view(), qCap, startNode, 0.0);
 
-        u32[] lHead = self.head;
-        u32[] lTarget = self.edgeTarget;
-        f32[] lWeight = self.edgeWeight;
-        u32[] lNext = self.edgeNext;
+        u32[] lHead = self.head.view();
+        u32[] lTarget = self.edgeTarget.view();
+        f32[] lWeight = self.edgeWeight.view();
+        u32[] lNext = self.edgeNext.view();
 
         while (qSize[0] > 0) {
-            if (!Dijkstra.minQPop(qNodes, qDists, qSize, popNode)) {
+            if (!Dijkstra.minQPop(qNodes.view(), qDists.view(), qSize.view(), popNode.view())) {
                 break;
             }
             u32 u = popNode[0];
@@ -403,7 +403,7 @@ class Dijkstra {
                 if (vb < visited.len && vb < dist.len && vb < prev.len && !visited[vb] && dist[ub] + w < dist[vb]) {
                     dist[vb] = dist[ub] + w;
                     prev[vb] = u;
-                    Dijkstra.minQPush(qNodes, qDists, qSize, qCap, v, dist[vb]);
+                    Dijkstra.minQPush(qNodes.view(), qDists.view(), qSize.view(), qCap, v, dist[vb]);
                 }
                 e = lNext[eb];
             }
@@ -415,7 +415,7 @@ class Dijkstra {
             if (outTotalDistance.len >= 1) {
                 outTotalDistance[0] = dist[gb];
             }
-            u32[] tempPath = u32[1024];
+            array<u32> tempPath = Array(1024);
             bytes pathLen = 0;
             u32 curr = goalNode;
             while (curr != DIJKSTRA_NONE && pathLen < 1024 && pathLen < tempPath.len) {

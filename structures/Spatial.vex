@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Stateless 3D Z-order (Morton) bit-interleaving utility.
@@ -43,9 +43,9 @@
  * u64 code = Spatial.morton3D(12, 34, 56);
  * ```
  *
- * @see core.structures.Bvh
- * @see core.structures.Octree
- * @see core.structures.KdTree
+ * @see vex.structures.Bvh
+ * @see vex.structures.Octree
+ * @see vex.structures.KdTree
  */
 class Spatial {
     /**

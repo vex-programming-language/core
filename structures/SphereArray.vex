@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -61,8 +61,8 @@
  * @field activeCount number of valid voxels inside the sphere
  * @field capacity    total bounding cube voxels (diameter^3)
  * @field data        flat contiguous backing byte buffer
- * @see core.structures.CircleArray
- * @see core.structures.Spatial
+ * @see vex.structures.CircleArray
+ * @see vex.structures.Spatial
  */
 class SphereArray {
     struct {
@@ -71,7 +71,7 @@ class SphereArray {
         bytes stride,
         bytes activeCount,
         bytes capacity,
-        u8[] data
+        array<u8> data
     }
 
     /**
@@ -90,7 +90,7 @@ class SphereArray {
             self.stride = stride;
             self.activeCount = 0;
             self.capacity = 0;
-            self.data = u8[0];
+            self.data = Array(0);
         } else {
             i32 diam = 2 * radius + 1;
             bytes d = (bytes) diam;
@@ -99,7 +99,7 @@ class SphereArray {
             self.diameter = diam;
             self.stride = stride;
             self.capacity = totalVoxels;
-            self.data = u8[totalVoxels * stride];
+            self.data = Array(totalVoxels * stride);
 
             i64 rSq = (i64) radius * (i64) radius;
             bytes active = 0;
@@ -283,16 +283,16 @@ class SphereArray {
      * @return slice of length stride, or empty slice
      */
     u8[] slotGrid(self, i32 gx, i32 gy, i32 gz) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (!SphereArray.containsGrid(self, gx, gy, gz) || s == 0) {
-            return u8[0];
+            return {};
         }
         bytes idx = SphereArray.linearIndex(gx, gy, gz, self.diameter);
         bytes start = idx * s;
         bytes end = start + s;
         if (start > end || end > buf.len) {
-            return u8[0];
+            return {};
         }
         return buf[start, end];
     }
@@ -310,7 +310,7 @@ class SphereArray {
      */
     u8[] slotOffset(self, i32 dx, i32 dy, i32 dz) {
         if (self.diameter <= 0) {
-            return u8[0];
+            return {};
         }
         i32 r = self.radius;
         return SphereArray.slotGrid(self, dx + r, dy + r, dz + r);
@@ -330,7 +330,7 @@ class SphereArray {
      * @return true if valid and copied
      */
     bool getGrid(self, i32 gx, i32 gy, i32 gz, u8[] dest) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (dest.len < s || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
@@ -360,7 +360,7 @@ class SphereArray {
      * @return true if valid and stored
      */
     bool setGrid(self, i32 gx, i32 gy, i32 gz, u8[] src) {
-        u8[] buf = self.data;
+        u8[] buf = self.data.view();
         bytes s = self.stride;
         if (src.len < s || !SphereArray.containsGrid(self, gx, gy, gz)) {
             return false;
@@ -465,7 +465,7 @@ class SphereArray {
      */
     fn close(self) {
         deconstruct(self.data);
-        self.data = u8[0];
+        self.data = Array(0);
         self.radius = 0;
         self.diameter = 0;
         self.activeCount = 0;

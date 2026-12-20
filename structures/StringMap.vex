@@ -16,12 +16,12 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.lang.Object
-#import core.lang.String
-#import core.lang.System
-#import core.re.Hash
+#import vex.lang.Object
+#import vex.lang.String
+#import vex.lang.System
+#import vex.re.Hash
 
 /**
  * String-keyed open-addressing hash map (`StringMap<V>`) with direct FNV-1a + SplitMix64
@@ -74,16 +74,16 @@
  * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
  * @field count      number of currently occupied entries
  * @field tombstones number of tombstone slots currently in the table
- * @see core.structures.HashMap
- * @see core.structures.LinkedHashMap
- * @see core.structures.IndexMap
+ * @see vex.structures.HashMap
+ * @see vex.structures.LinkedHashMap
+ * @see vex.structures.IndexMap
  */
 class StringMap {
     struct<V> {
-        string[] keys,
-        V[] vals,
-        u8[] states,
-        u64[] hashes,
+        array<string> keys,
+        array<V> vals,
+        array<u8> states,
+        array<u64> hashes,
         bytes cap,
         bytes count,
         bytes tombstones
@@ -123,10 +123,10 @@ class StringMap {
      */
     construct(bytes initialCap) {
         bytes c = self.nextPow2(initialCap);
-        self.keys = string[c];
-        self.vals = V[c];
-        self.states = u8[c];
-        self.hashes = u64[c];
+        self.keys = Array(c);
+        self.vals = Array(c);
+        self.states = Array(c);
+        self.hashes = Array(c);
         self.cap = c;
         self.count = 0;
         self.tombstones = 0;
@@ -145,16 +145,16 @@ class StringMap {
         while (target <= self.count && target < 4611686018427387904) {
             target = target * 2;
         }
-        string[] oldKeys = self.keys;
-        V[] oldVals = self.vals;
-        u8[] oldStates = self.states;
-        u64[] oldHashes = self.hashes;
+        string[] oldKeys = self.keys.view();
+        V[] oldVals = self.vals.view();
+        u8[] oldStates = self.states.view();
+        u64[] oldHashes = self.hashes.view();
         bytes oldCap = self.cap;
 
-        string[] newKeys = string[target];
-        V[] newVals = V[target];
-        u8[] newStates = u8[target];
-        u64[] newHashes = u64[target];
+        array<string> newKeys = Array(target);
+        array<V> newVals = Array(target);
+        array<u8> newStates = Array(target);
+        array<u64> newHashes = Array(target);
         self.keys = newKeys;
         self.vals = newVals;
         self.states = newStates;
@@ -328,10 +328,10 @@ class StringMap {
      */
     fn put(self, string key, V value) {
         self.ensureCapacity();
-        string[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
             return;
@@ -405,10 +405,10 @@ class StringMap {
      * @return true if present and updated, false otherwise
      */
     bool replace(self, string key, V value) {
-        string[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
             return false;
@@ -444,9 +444,9 @@ class StringMap {
      * @return true when present, false otherwise
      */
     bool containsKey(self, string key) {
-        string[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return false;
@@ -481,8 +481,8 @@ class StringMap {
      * @return true if found, false otherwise
      */
     bool containsValue(self, V value) {
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         for (bytes i = 0; i < c && i < sts.len && i < vs.len; i++) {
             if (sts[i] == 1 && Object.equals(vs[i], value)) {
@@ -500,10 +500,10 @@ class StringMap {
      * @return stored value for `key`
      */
     V get(self, string key) {
-        string[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c >= 1 && sts.len >= c && ks.len >= c && vs.len >= c && hs.len >= c) {
             u64 h = Hash.mix64(Hash.stringFnv1a(key));
@@ -537,10 +537,10 @@ class StringMap {
      * @return stored value if found, otherwise `fallback`
      */
     V getOr(self, string key, V fallback) {
-        string[] ks = self.keys;
-        V[] vs = self.vals;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || vs.len < c || hs.len < c) {
             return fallback;
@@ -575,9 +575,9 @@ class StringMap {
      * @return true if present and removed, false otherwise
      */
     bool remove(self, string key) {
-        string[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return false;
@@ -617,8 +617,8 @@ class StringMap {
      * @return number of matching live entries
      */
     bytes countWithPrefix(self, string prefix) {
-        string[] ks = self.keys;
-        u8[] sts = self.states;
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes found = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
@@ -638,11 +638,11 @@ class StringMap {
      * @param prefix required key prefix
      * @return newly allocated slice of matching keys
      */
-    string[] keysWithPrefix(self, string prefix) {
+    array<string> keysWithPrefix(self, string prefix) {
         bytes matched = self.countWithPrefix(prefix);
-        string[] out = string[matched];
-        string[] ks = self.keys;
-        u8[] sts = self.states;
+        array<string> out = Array(matched);
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
@@ -664,8 +664,8 @@ class StringMap {
      * @return number of entries removed
      */
     bytes removeWithPrefix(self, string prefix) {
-        string[] ks = self.keys;
-        u8[] sts = self.states;
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes removed = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
@@ -689,11 +689,11 @@ class StringMap {
      * @param self map instance
      * @return newly allocated slice of live keys
      */
-    string[] keys(self) {
+    array<string> keys(self) {
         bytes n = self.count;
-        string[] out = string[n];
-        string[] ks = self.keys;
-        u8[] sts = self.states;
+        array<string> out = Array(n);
+        string[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
@@ -713,11 +713,11 @@ class StringMap {
      * @param self map instance
      * @return newly allocated slice of live values
      */
-    V[] values(self) {
+    array<V> values(self) {
         bytes n = self.count;
-        V[] out = V[n];
-        V[] vs = self.vals;
-        u8[] sts = self.states;
+        array<V> out = Array(n);
+        V[] vs = self.vals.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < vs.len && w < out.len; i++) {
@@ -740,9 +740,9 @@ class StringMap {
             return;
         }
         self.reserve(other.count);
-        string[] ks = other.keys;
-        V[] vs = other.vals;
-        u8[] sts = other.states;
+        string[] ks = other.keys.view();
+        V[] vs = other.vals.view();
+        u8[] sts = other.states.view();
         bytes c = other.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && i < vs.len; i++) {
             if (sts[i] == 1) {
@@ -759,7 +759,7 @@ class StringMap {
      * @param self map instance
      */
     fn clear(self) {
-        u8[] sts = self.states;
+        u8[] sts = self.states.view();
         for (bytes i = 0; i < sts.len; i++) {
             sts[i] = 0;
         }
@@ -777,19 +777,19 @@ class StringMap {
     fn close(self) {
         if (self.keys.len > 0) {
             deconstruct(self.keys);
-            self.keys = {};
+            self.keys = Array(0);
         }
         if (self.vals.len > 0) {
             deconstruct(self.vals);
-            self.vals = {};
+            self.vals = Array(0);
         }
         if (self.states.len > 0) {
             deconstruct(self.states);
-            self.states = {};
+            self.states = Array(0);
         }
         if (self.hashes.len > 0) {
             deconstruct(self.hashes);
-            self.hashes = {};
+            self.hashes = Array(0);
         }
         self.cap = 0;
         self.count = 0;

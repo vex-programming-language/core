@@ -16,9 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.re.Hash
+#import vex.re.Hash
+#import vex.lang.System
 
 /**
  * Deterministic pseudo-random number generator supporting selectable PRNG engines
@@ -33,7 +34,7 @@
  * - Embeds 4 selectable 64-bit PRNG algorithms in one handle: `Engine.murmur` (`Hash.mix64`
  *   counter stream), `Engine.xorshift` (xorshift64*), `Engine.pcg` (128-bit PCG64 XSH-RR),
  *   and `Engine.xoshiro` (256-bit xoshiro256++ expanded from the 64-bit seed via SplitMix64).
- * - `Random()` seeds `Engine.xoshiro` from class-private `vex_os_random_u64()`;
+ * - `Random()` seeds `Engine.xoshiro` from `core.lang.System.randomU64()`;
  *   `Random(seed)` deterministically selects an engine via `Hash.mix64(seed) % 4`.
  * - `jump()` / `longJump()` apply 2^128 / 2^192 jump polynomials on `Engine.xoshiro` (or
  *   advance 1024 / 4096 steps on other engines) to partition parallel streams.
@@ -47,7 +48,7 @@
  *
  * Scope and Limitations:
  * - Not cryptographically secure; never use for secrets, auth tokens, or encryption keys.
- * - `#extern "vex_os_shim.h"` (`vex_os_random_u64`) is strictly class-private.
+ * - Default seeding delegates to `core.lang.System` with zero C shim dependencies.
  * - `nextRange(bound)` uses unbiased rejection sampling (`0` when `bound <= 1`), whereas
  *   `nextChar`, `getWeight`, and `samplePool` use modulo over 63 bits (`& 0x7FFFFFFFFFFFFFFF`),
  *   which has negligible bias for small bounds.
@@ -68,13 +69,10 @@
  * @field s3      fourth 64-bit state word for xoshiro256++
  * @field counter sequence index used by the murmur engine
  * @field engine  active generator algorithm
- * @see core.security.SecureRandom
- * @see core.primitive.Probable
+ * @see vex.security.SecureRandom
+ * @see vex.primitive.Probable
  */
 class Random {
-    #extern "vex_os_shim.h" {
-        u64 vex_os_random_u64();
-    }
 
     #final u64 GOLDEN_RATIO_64 = 0x9E3779B97F4A7C15;
     #final u64 XORSHIFT_MULT = 0x2545F4914F6CDD1D;
@@ -318,7 +316,7 @@ class Random {
      * active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
      */
     construct() {
-        u64 s = vex_os_random_u64();
+        u64 s = System.randomU64();
         initState(self, s, Engine.xoshiro);
     }
 

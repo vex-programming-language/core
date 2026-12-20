@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Generic abstract base contract (`Set<T>`) for unique-element collections.
@@ -50,8 +50,8 @@
  * deconstruct(seen);
  * ```
  *
- * @see core.structures.HashSet
- * @see core.structures.Map
+ * @see vex.structures.HashSet
+ * @see vex.structures.Map
  */
 abstract class Set<T> {
     /**

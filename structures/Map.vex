@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Generic abstract base contract (`Map<K, V>`) for key-value associative collections.
@@ -55,10 +55,10 @@
  * deconstruct(scores);
  * ```
  *
- * @see core.structures.HashMap
- * @see core.structures.LinkedHashMap
- * @see core.structures.StringMap
- * @see core.structures.IndexMap
+ * @see vex.structures.HashMap
+ * @see vex.structures.LinkedHashMap
+ * @see vex.structures.StringMap
+ * @see vex.structures.IndexMap
  */
 abstract class Map<K, V> {
     /**

@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.structures.Calc
+#import vex.structures.Calc
 
 /**
  * Fuzzy candidate ranking and inline expression calculation facade for command palettes.
@@ -36,7 +36,7 @@
  * Memory, Ownership & `#hotcode`:
  * - Stateless utility class with no `struct {}`.
  * - `rank` performs zero allocations and is `#hotcode`-safe (writes into caller-owned slices).
- * - `tryCalculate` allocates and frees a transient `Calc` parser handle via `Calc.eval` and
+ * - `tryCalculate` allocates and frees a transient cursor slice via `Calc.eval` and
  *   is NOT `#hotcode`-safe.
  *
  * Scope and Limitations:
@@ -54,8 +54,8 @@
  * deconstruct(out);
  * ```
  *
- * @see core.structures.Calc
- * @see core.structures.Find
+ * @see vex.structures.Calc
+ * @see vex.structures.Find
  */
 class Spotlight {
     /**
@@ -271,7 +271,7 @@ class Spotlight {
      * Evaluates whether a query string is a valid math expression and writes the result
      * into `outResult[0]`.
      *
-     * O(query.len) time; delegates to `Calc.eval` (allocates a transient `Calc` handle;
+     * O(query.len) time; delegates to `Calc.eval` (allocates a transient cursor slice;
      * not `#hotcode`-safe). Returns `false` without crashing when `query` is null, invalid,
      * or `outResult.len == 0`.
      *

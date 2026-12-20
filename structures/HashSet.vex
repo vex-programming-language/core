@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.lang.Object
-#import core.re.Hash
-#import core.structures.Set
+#import vex.lang.Object
+#import vex.re.Hash
+#import vex.structures.Set
 
 /**
  * General-purpose open-addressing hash set (`HashSet<T>`) supporting any primitive,
@@ -69,14 +69,14 @@
  * @field cap        power-of-two table capacity (`>= 16` when open, `0` when closed)
  * @field count      number of currently occupied elements
  * @field tombstones number of tombstone slots currently in the table
- * @see core.structures.Set
- * @see core.structures.HashMap
+ * @see vex.structures.Set
+ * @see vex.structures.HashMap
  */
 class HashSet : Set {
     struct<T> {
-        T[] keys,
-        u8[] states,
-        u64[] hashes,
+        array<T> keys,
+        array<u8> states,
+        array<u64> hashes,
         bytes cap,
         bytes count,
         bytes tombstones
@@ -117,9 +117,9 @@ class HashSet : Set {
      */
     construct(bytes initialCap) {
         bytes c = self.nextPow2(initialCap);
-        self.keys = T[c];
-        self.states = u8[c];
-        self.hashes = u64[c];
+        self.keys = Array(c);
+        self.states = Array(c);
+        self.hashes = Array(c);
         self.cap = c;
         self.count = 0;
         self.tombstones = 0;
@@ -139,14 +139,14 @@ class HashSet : Set {
         while (target <= self.count && target < 4611686018427387904) {
             target = target * 2;
         }
-        T[] oldKeys = self.keys;
-        u8[] oldStates = self.states;
-        u64[] oldHashes = self.hashes;
+        T[] oldKeys = self.keys.view();
+        u8[] oldStates = self.states.view();
+        u64[] oldHashes = self.hashes.view();
         bytes oldCap = self.cap;
 
-        T[] newKeys = T[target];
-        u8[] newStates = u8[target];
-        u64[] newHashes = u64[target];
+        array<T> newKeys = Array(target);
+        array<u8> newStates = Array(target);
+        array<u64> newHashes = Array(target);
         self.keys = newKeys;
         self.states = newStates;
         self.hashes = newHashes;
@@ -319,9 +319,9 @@ class HashSet : Set {
     #override
     bool add(self, T value) {
         self.ensureCapacity();
-        T[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return false;
@@ -379,9 +379,9 @@ class HashSet : Set {
      */
     #override
     bool contains(self, T value) {
-        T[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return false;
@@ -418,9 +418,9 @@ class HashSet : Set {
      */
     #override
     bool remove(self, T value) {
-        T[] ks = self.keys;
-        u8[] sts = self.states;
-        u64[] hs = self.hashes;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
+        u64[] hs = self.hashes.view();
         bytes c = self.cap;
         if (c < 1 || sts.len < c || ks.len < c || hs.len < c) {
             return false;
@@ -458,11 +458,11 @@ class HashSet : Set {
      * @param self set instance
      * @return newly allocated slice of live elements
      */
-    T[] toArray(self) {
+    array<T> toArray(self) {
         bytes n = self.count;
-        T[] out = T[n];
-        T[] ks = self.keys;
-        u8[] sts = self.states;
+        array<T> out = Array(n);
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         bytes w = 0;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len && w < out.len; i++) {
@@ -485,8 +485,8 @@ class HashSet : Set {
             return;
         }
         self.reserve(other.count);
-        T[] ks = other.keys;
-        u8[] sts = other.states;
+        T[] ks = other.keys.view();
+        u8[] sts = other.states.view();
         bytes c = other.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
             if (sts[i] == 1) {
@@ -507,8 +507,8 @@ class HashSet : Set {
         if (Object.isNull(other) || other.count == 0 || self.count == 0) {
             return;
         }
-        T[] ks = other.keys;
-        u8[] sts = other.states;
+        T[] ks = other.keys.view();
+        u8[] sts = other.states.view();
         bytes c = other.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
             if (sts[i] == 1) {
@@ -530,8 +530,8 @@ class HashSet : Set {
             self.clear();
             return;
         }
-        T[] ks = self.keys;
-        u8[] sts = self.states;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
             if (sts[i] == 1 && !HashSet.contains(other, ks[i])) {
@@ -560,8 +560,8 @@ class HashSet : Set {
         if (Object.isNull(other) || self.count > other.count) {
             return false;
         }
-        T[] ks = self.keys;
-        u8[] sts = self.states;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
             if (sts[i] == 1 && !HashSet.contains(other, ks[i])) {
@@ -584,8 +584,8 @@ class HashSet : Set {
         if (self.count == 0 || Object.isNull(other) || other.count == 0) {
             return true;
         }
-        T[] ks = self.keys;
-        u8[] sts = self.states;
+        T[] ks = self.keys.view();
+        u8[] sts = self.states.view();
         bytes c = self.cap;
         for (bytes i = 0; i < c && i < sts.len && i < ks.len; i++) {
             if (sts[i] == 1 && HashSet.contains(other, ks[i])) {
@@ -604,7 +604,7 @@ class HashSet : Set {
      */
     #override
     fn clear(self) {
-        u8[] sts = self.states;
+        u8[] sts = self.states.view();
         for (bytes i = 0; i < sts.len; i++) {
             sts[i] = 0;
         }
@@ -624,15 +624,15 @@ class HashSet : Set {
     fn close(self) {
         if (self.keys.len > 0) {
             deconstruct(self.keys);
-            self.keys = {};
+            self.keys = Array(0);
         }
         if (self.states.len > 0) {
             deconstruct(self.states);
-            self.states = {};
+            self.states = Array(0);
         }
         if (self.hashes.len > 0) {
             deconstruct(self.hashes);
-            self.hashes = {};
+            self.hashes = Array(0);
         }
         self.cap = 0;
         self.count = 0;

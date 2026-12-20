@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.re.Hash
+#import vex.re.Hash
 
 /**
  * Inverted posting index for dot-delimited (`a.b.c`) names mapped to `any` payloads.
@@ -56,7 +56,7 @@
  * Example:
  * ```vex
  * SegmentIndex idx = SegmentIndex();
- * u32 id = idx.add("core.lang.Array", (any) 0);
+ * u32 id = idx.add("core.lang.Array", (u64) 0);
  * idx.close();
  * deconstruct(idx);
  * ```
@@ -82,7 +82,7 @@
  * @field postEntry      entry id per posting
  * @field postPosition   segment position per posting
  * @field postNext       next posting index in segment list (-1 if end)
- * @see core.structures.TreeSit
+ * @see vex.structures.TreeSit
  */
 class SegmentIndex {
     #final bytes SEGMENT_NAME_BYTES = 24;
@@ -97,24 +97,24 @@ class SegmentIndex {
         bool active,
         u32 entryCount,
         u32 entryCapacity,
-        u8[] entryNames,
-        u32[] entryNameLens,
-        any[] entryPayloads,
-        u32[] entrySegCounts,
+        array<u8> entryNames,
+        array<u32> entryNameLens,
+        array<u64> entryPayloads,
+        array<u32> entrySegCounts,
         bytes segCap,
         bytes segCount,
-        u8[] segKeys,
-        u32[] segKeyLens,
-        u64[] segHashes,
-        u8[] segStates,
-        i32[] segHead,
-        i32[] segTail,
-        u32[] segPostCount,
+        array<u8> segKeys,
+        array<u32> segKeyLens,
+        array<u64> segHashes,
+        array<u8> segStates,
+        array<i32> segHead,
+        array<i32> segTail,
+        array<u32> segPostCount,
         u32 postCount,
         u32 postCapacity,
-        u32[] postEntry,
-        u32[] postPosition,
-        i32[] postNext
+        array<u32> postEntry,
+        array<u32> postPosition,
+        array<i32> postNext
     }
 
     /**
@@ -131,22 +131,22 @@ class SegmentIndex {
         self.active = true;
         self.entryCount = 0;
         self.entryCapacity = eCap;
-        self.entryNames = u8[(bytes) eCap * SEGMENT_NAME_BYTES];
-        self.entryNameLens = u32[(bytes) eCap];
-        self.entryPayloads = any[(bytes) eCap];
-        self.entrySegCounts = u32[(bytes) eCap];
+        self.entryNames = Array((bytes) eCap * SEGMENT_NAME_BYTES);
+        self.entryNameLens = Array((bytes) eCap);
+        self.entryPayloads = Array((bytes) eCap);
+        self.entrySegCounts = Array((bytes) eCap);
 
         self.segCap = sCap;
         self.segCount = 0;
-        self.segKeys = u8[sCap * SEGMENT_NAME_BYTES];
-        self.segKeyLens = u32[sCap];
-        self.segHashes = u64[sCap];
-        self.segStates = u8[sCap];
-        self.segHead = i32[sCap];
-        self.segTail = i32[sCap];
-        self.segPostCount = u32[sCap];
-        i32[] lHead = self.segHead;
-        i32[] lTail = self.segTail;
+        self.segKeys = Array(sCap * SEGMENT_NAME_BYTES);
+        self.segKeyLens = Array(sCap);
+        self.segHashes = Array(sCap);
+        self.segStates = Array(sCap);
+        self.segHead = Array(sCap);
+        self.segTail = Array(sCap);
+        self.segPostCount = Array(sCap);
+        i32[] lHead = self.segHead.view();
+        i32[] lTail = self.segTail.view();
         for (bytes i = 0; i < sCap; i++) {
             if (i >= lHead.len || i >= lTail.len) {
                 break;
@@ -157,9 +157,9 @@ class SegmentIndex {
 
         self.postCount = 0;
         self.postCapacity = pCap;
-        self.postEntry = u32[(bytes) pCap];
-        self.postPosition = u32[(bytes) pCap];
-        self.postNext = i32[(bytes) pCap];
+        self.postEntry = Array((bytes) pCap);
+        self.postPosition = Array((bytes) pCap);
+        self.postNext = Array((bytes) pCap);
     }
 
     /**
@@ -185,20 +185,20 @@ class SegmentIndex {
         deconstruct(self.postEntry);
         deconstruct(self.postPosition);
         deconstruct(self.postNext);
-        self.entryNames = u8[0];
-        self.entryNameLens = u32[0];
-        self.entryPayloads = any[0];
-        self.entrySegCounts = u32[0];
-        self.segKeys = u8[0];
-        self.segKeyLens = u32[0];
-        self.segHashes = u64[0];
-        self.segStates = u8[0];
-        self.segHead = i32[0];
-        self.segTail = i32[0];
-        self.segPostCount = u32[0];
-        self.postEntry = u32[0];
-        self.postPosition = u32[0];
-        self.postNext = i32[0];
+        self.entryNames = Array(0);
+        self.entryNameLens = Array(0);
+        self.entryPayloads = Array(0);
+        self.entrySegCounts = Array(0);
+        self.segKeys = Array(0);
+        self.segKeyLens = Array(0);
+        self.segHashes = Array(0);
+        self.segStates = Array(0);
+        self.segHead = Array(0);
+        self.segTail = Array(0);
+        self.segPostCount = Array(0);
+        self.postEntry = Array(0);
+        self.postPosition = Array(0);
+        self.postNext = Array(0);
         self.active = false;
         self.entryCount = 0;
         self.entryCapacity = 0;
@@ -222,10 +222,10 @@ class SegmentIndex {
         self.entryCount = 0;
         self.segCount = 0;
         self.postCount = 0;
-        u8[] lStates = self.segStates;
-        i32[] lHead = self.segHead;
-        i32[] lTail = self.segTail;
-        u32[] lPostCount = self.segPostCount;
+        u8[] lStates = self.segStates.view();
+        i32[] lHead = self.segHead.view();
+        i32[] lTail = self.segTail.view();
+        u32[] lPostCount = self.segPostCount.view();
         for (bytes i = 0; i < self.segCap; i++) {
             if (i >= lStates.len || i >= lHead.len || i >= lTail.len || i >= lPostCount.len) {
                 break;
@@ -450,15 +450,15 @@ class SegmentIndex {
     private fn growEntries(self) {
         u32 newCap = (self.entryCapacity == 0) ? 16 : self.entryCapacity * 2;
         bytes nCap = (bytes) newCap;
-        u8[] nextNames = u8[nCap * SEGMENT_NAME_BYTES];
-        u32[] nextLens = u32[nCap];
-        any[] nextPayloads = any[nCap];
-        u32[] nextSegs = u32[nCap];
+        array<u8> nextNames = Array(nCap * SEGMENT_NAME_BYTES);
+        array<u32> nextLens = Array(nCap);
+        array<u64> nextPayloads = Array(nCap);
+        array<u32> nextSegs = Array(nCap);
 
-        u8[] lNames = self.entryNames;
-        u32[] lLens = self.entryNameLens;
-        any[] lPayloads = self.entryPayloads;
-        u32[] lSegs = self.entrySegCounts;
+        u8[] lNames = self.entryNames.view();
+        u32[] lLens = self.entryNameLens.view();
+        u64[] lPayloads = self.entryPayloads.view();
+        u32[] lSegs = self.entrySegCounts.view();
         bytes copyNameBytes = (bytes) self.entryCount * SEGMENT_NAME_BYTES;
         for (bytes i = 0; i < copyNameBytes; i++) {
             if (i >= nextNames.len || i >= lNames.len) {
@@ -495,12 +495,12 @@ class SegmentIndex {
     private fn growPostings(self) {
         u32 newCap = (self.postCapacity == 0) ? 32 : self.postCapacity * 2;
         bytes nCap = (bytes) newCap;
-        u32[] nextEntry = u32[nCap];
-        u32[] nextPos = u32[nCap];
-        i32[] nextNext = i32[nCap];
-        u32[] lEntry = self.postEntry;
-        u32[] lPos = self.postPosition;
-        i32[] lNext = self.postNext;
+        array<u32> nextEntry = Array(nCap);
+        array<u32> nextPos = Array(nCap);
+        array<i32> nextNext = Array(nCap);
+        u32[] lEntry = self.postEntry.view();
+        u32[] lPos = self.postPosition.view();
+        i32[] lNext = self.postNext.view();
         for (u32 i = 0; i < self.postCount; i++) {
             bytes idx = (bytes) i;
             if (idx >= nextEntry.len || idx >= nextPos.len || idx >= nextNext.len ||
@@ -531,21 +531,21 @@ class SegmentIndex {
             return;
         }
         bytes oldCap = self.segCap;
-        u8[] oldKeys = self.segKeys;
-        u32[] oldKeyLens = self.segKeyLens;
-        u64[] oldHashes = self.segHashes;
-        u8[] oldStates = self.segStates;
-        i32[] oldHead = self.segHead;
-        i32[] oldTail = self.segTail;
-        u32[] oldPostCount = self.segPostCount;
+        u8[] oldKeys = self.segKeys.view();
+        u32[] oldKeyLens = self.segKeyLens.view();
+        u64[] oldHashes = self.segHashes.view();
+        u8[] oldStates = self.segStates.view();
+        i32[] oldHead = self.segHead.view();
+        i32[] oldTail = self.segTail.view();
+        u32[] oldPostCount = self.segPostCount.view();
 
-        u8[] lKeys = u8[newCap * SEGMENT_NAME_BYTES];
-        u32[] lKeyLens = u32[newCap];
-        u64[] lHashes = u64[newCap];
-        u8[] lStates = u8[newCap];
-        i32[] lHead = i32[newCap];
-        i32[] lTail = i32[newCap];
-        u32[] lPostCount = u32[newCap];
+        array<u8> lKeys = Array(newCap * SEGMENT_NAME_BYTES);
+        array<u32> lKeyLens = Array(newCap);
+        array<u64> lHashes = Array(newCap);
+        array<u8> lStates = Array(newCap);
+        array<i32> lHead = Array(newCap);
+        array<i32> lTail = Array(newCap);
+        array<u32> lPostCount = Array(newCap);
         self.segCap = newCap;
         self.segKeys = lKeys;
         self.segKeyLens = lKeyLens;
@@ -623,10 +623,10 @@ class SegmentIndex {
         u64 h = SegmentIndex.hashSliceRange(segBuf, segOff, segLen);
         bytes mask = self.segCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
-        u8[] lStates = self.segStates;
-        u64[] lHashes = self.segHashes;
-        u8[] lKeys = self.segKeys;
-        u32[] lKeyLens = self.segKeyLens;
+        u8[] lStates = self.segStates.view();
+        u64[] lHashes = self.segHashes.view();
+        u8[] lKeys = self.segKeys.view();
+        u32[] lKeyLens = self.segKeyLens.view();
         for (bytes probe = 0; probe < self.segCap; probe++) {
             if (idx >= lStates.len || idx >= lHashes.len || idx >= lKeyLens.len) {
                 break;
@@ -664,13 +664,13 @@ class SegmentIndex {
         u64 h = SegmentIndex.hashSliceRange(segBuf, segOff, segLen);
         bytes mask = self.segCap - 1;
         bytes idx = (bytes) (h & (u64) mask);
-        u8[] lStates = self.segStates;
-        u64[] lHashes = self.segHashes;
-        u8[] lKeys = self.segKeys;
-        u32[] lKeyLens = self.segKeyLens;
-        i32[] lHead = self.segHead;
-        i32[] lTail = self.segTail;
-        u32[] lPostCount = self.segPostCount;
+        u8[] lStates = self.segStates.view();
+        u64[] lHashes = self.segHashes.view();
+        u8[] lKeys = self.segKeys.view();
+        u32[] lKeyLens = self.segKeyLens.view();
+        i32[] lHead = self.segHead.view();
+        i32[] lTail = self.segTail.view();
+        u32[] lPostCount = self.segPostCount.view();
         while (idx < lStates.len && lStates[idx] == 1) {
             if (idx >= lHashes.len || idx >= lKeyLens.len) {
                 break;
@@ -710,9 +710,9 @@ class SegmentIndex {
         }
         i32 pIdx = (i32) self.postCount;
         bytes pb = (bytes) pIdx;
-        u32[] lPostEntry = self.postEntry;
-        u32[] lPostPos = self.postPosition;
-        i32[] lPostNext = self.postNext;
+        u32[] lPostEntry = self.postEntry.view();
+        u32[] lPostPos = self.postPosition.view();
+        i32[] lPostNext = self.postNext.view();
         if (pb >= lPostEntry.len || pb >= lPostPos.len || pb >= lPostNext.len) {
             return;
         }
@@ -747,12 +747,12 @@ class SegmentIndex {
      * @param payload caller payload associated with name
      * @return assigned entry id, or 0xFFFFFFFF if inactive or name is invalid
      */
-    u32 add(self, string name, any payload) {
+    u32 add(self, string name, u64 payload) {
         if (!self.active) {
             return SEGMENT_ENTRY_NONE;
         }
-        u8[] folded = u8[SEGMENT_NAME_BYTES];
-        bytes nLen = SegmentIndex.foldName(name, folded);
+        array<u8> folded = Array(SEGMENT_NAME_BYTES);
+        bytes nLen = SegmentIndex.foldName(name, folded.view());
         u32 entry = SEGMENT_ENTRY_NONE;
         if (nLen > 0) {
             if (self.entryCount >= self.entryCapacity) {
@@ -760,10 +760,10 @@ class SegmentIndex {
             }
             entry = self.entryCount;
             bytes eb = (bytes) entry;
-            u8[] lEntryNames = self.entryNames;
-            u32[] lEntryNameLens = self.entryNameLens;
-            any[] lEntryPayloads = self.entryPayloads;
-            u32[] lEntrySegCounts = self.entrySegCounts;
+            u8[] lEntryNames = self.entryNames.view();
+            u32[] lEntryNameLens = self.entryNameLens.view();
+            u64[] lEntryPayloads = self.entryPayloads.view();
+            u32[] lEntrySegCounts = self.entrySegCounts.view();
             if (eb >= lEntryNameLens.len || eb >= lEntryPayloads.len || eb >= lEntrySegCounts.len) {
                 deconstruct(folded);
                 return SEGMENT_ENTRY_NONE;
@@ -785,12 +785,12 @@ class SegmentIndex {
             for (bytes i = 0; i <= nLen; i++) {
                 if (i == nLen || (i < folded.len && folded[i] == 46)) {
                     bytes segLen = i - start;
-                    SegmentIndex.postSegment(self, entry, position, folded, start, segLen);
+                    SegmentIndex.postSegment(self, entry, position, folded.view(), start, segLen);
                     position++;
                     start = i + 1;
                 }
             }
-            lEntrySegCounts = self.entrySegCounts;
+            lEntrySegCounts = self.entrySegCounts.view();
             if (eb < lEntrySegCounts.len) {
                 lEntrySegCounts[eb] = position;
             }
@@ -868,7 +868,7 @@ class SegmentIndex {
         }
         bytes ea = (bytes) entryA;
         bytes eb = (bytes) entryB;
-        u32[] lLens = self.entryNameLens;
+        u32[] lLens = self.entryNameLens.view();
         if (ea >= lLens.len || eb >= lLens.len) {
             return false;
         }
@@ -878,8 +878,8 @@ class SegmentIndex {
             return la < lb;
         }
         return SegmentIndex.bytesCompare(
-            self.entryNames, ea * SEGMENT_NAME_BYTES, (bytes) la,
-            self.entryNames, eb * SEGMENT_NAME_BYTES, (bytes) lb
+            self.entryNames.view(), ea * SEGMENT_NAME_BYTES, (bytes) la,
+            self.entryNames.view(), eb * SEGMENT_NAME_BYTES, (bytes) lb
         ) < 0;
     }
 
@@ -900,13 +900,13 @@ class SegmentIndex {
      */
     private fn insertMatch(
         self,
-        any[] outPayloads,
+        u64[] outPayloads,
         u32[] outEntries,
         u32[] outStarts,
         u32[] outTiers,
         bytes cap,
         bytes[] kept,
-        any payload,
+        u64 payload,
         u32 entry,
         u32 start,
         u32 tier
@@ -975,7 +975,7 @@ class SegmentIndex {
     bytes query(
         self,
         string queryStr,
-        any[] outPayloads,
+        u64[] outPayloads,
         u32[] outEntries,
         u32[] outStarts,
         u32[] outTiers,
@@ -988,10 +988,10 @@ class SegmentIndex {
         if (!self.active || cap == 0) {
             return 0;
         }
-        u8[] folded = u8[SEGMENT_NAME_BYTES];
-        bytes qLen = SegmentIndex.foldName(queryStr, folded);
-        bytes[] segSlots = bytes[SEGMENT_QUERY_SEGMENTS_MAX];
-        u32[] lSegPostCount = self.segPostCount;
+        array<u8> folded = Array(SEGMENT_NAME_BYTES);
+        bytes qLen = SegmentIndex.foldName(queryStr, folded.view());
+        array<bytes> segSlots = Array(SEGMENT_QUERY_SEGMENTS_MAX);
+        u32[] lSegPostCount = self.segPostCount.view();
         bytes qn = 0;
         bool missing = (qLen == 0);
         bytes rarest = 0;
@@ -1003,7 +1003,7 @@ class SegmentIndex {
                         missing = true;
                         break;
                     }
-                    bytes slot = SegmentIndex.findSegmentSlot(self, folded, start, i - start);
+                    bytes slot = SegmentIndex.findSegmentSlot(self, folded.view(), start, i - start);
                     if (slot >= self.segCap || slot >= lSegPostCount.len) {
                         missing = true;
                         break;
@@ -1025,8 +1025,8 @@ class SegmentIndex {
         bytes total = 0;
         if (!missing && qn > 0 && rarest < qn && rarest < segSlots.len) {
             bytes totalPostings = 0;
-            bytes[] matOffsets = bytes[qn];
-            bytes[] matCounts = bytes[qn];
+            array<bytes> matOffsets = Array(qn);
+            array<bytes> matCounts = Array(qn);
             for (bytes k = 0; k < qn; k++) {
                 if (k >= matOffsets.len || k >= matCounts.len || k >= segSlots.len) {
                     break;
@@ -1038,11 +1038,11 @@ class SegmentIndex {
                 totalPostings += cnt;
             }
 
-            u64[] matBuf = u64[totalPostings];
-            i32[] lSegHead = self.segHead;
-            u32[] lPostEntry = self.postEntry;
-            u32[] lPostPos = self.postPosition;
-            i32[] lPostNext = self.postNext;
+            array<u64> matBuf = Array(totalPostings);
+            i32[] lSegHead = self.segHead.view();
+            u32[] lPostEntry = self.postEntry.view();
+            u32[] lPostPos = self.postPosition.view();
+            i32[] lPostNext = self.postNext.view();
             for (bytes k = 0; k < qn; k++) {
                 if (k >= matOffsets.len || k >= segSlots.len) {
                     break;
@@ -1065,7 +1065,7 @@ class SegmentIndex {
 
             bytes rarestCount = (rarest < matCounts.len) ? matCounts[rarest] : 0;
             bytes rarestOff = (rarest < matOffsets.len) ? matOffsets[rarest] : 0;
-            u64[] singleBuf = u64[rarestCount];
+            array<u64> singleBuf = Array(rarestCount);
             for (bytes i = 0; i < rarestCount; i++) {
                 bytes srcIdx = rarestOff + i;
                 if (i >= singleBuf.len || srcIdx >= matBuf.len) {
@@ -1074,10 +1074,10 @@ class SegmentIndex {
                 singleBuf[i] = matBuf[srcIdx];
             }
 
-            bytes[] kept = bytes[1];
+            array<bytes> kept = Array(1);
             kept[0] = 0;
-            u32[] lEntrySegCounts = self.entrySegCounts;
-            any[] lEntryPayloads = self.entryPayloads;
+            u32[] lEntrySegCounts = self.entrySegCounts.view();
+            u64[] lEntryPayloads = self.entryPayloads.view();
             for (bytes i = 0; i < rarestCount; i++) {
                 if (i >= singleBuf.len) {
                     break;
@@ -1153,7 +1153,7 @@ class SegmentIndex {
                 }
                 SegmentIndex.insertMatch(
                     self, outPayloads, outEntries, outStarts, outTiers,
-                    cap, kept, lEntryPayloads[eb], entry, matchStart, tier
+                    cap, kept.view(), lEntryPayloads[eb], entry, matchStart, tier
                 );
                 total++;
             }

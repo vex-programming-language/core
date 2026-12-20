@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Contiguous-memory iteration contract for `for (T item : collection)` loops.
@@ -76,8 +76,8 @@
  * }
  * ```
  *
- * @see core.structures.LinkedIterator
- * @see core.structures.List
+ * @see vex.structures.LinkedIterator
+ * @see vex.structures.List
  */
 abstract class ArrayIterator<T> {
 

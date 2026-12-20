@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 
 /**
@@ -67,7 +67,7 @@
  * @field data               contiguous component data (capacity * stride bytes)
  * @field exhaustionCount    refused-insertion count since construction
  * @field exhaustionReported whether exhaustion has been reported
- * @see core.re.BitPool
+ * @see vex.re.BitPool
  */
 class SparseSet {
     struct {
@@ -75,9 +75,9 @@ class SparseSet {
         bytes maxEntities,
         bytes count,
         bytes stride,
-        i32[] dense,
-        i32[] sparse,
-        u8[] data,
+        array<i32> dense,
+        array<i32> sparse,
+        array<u8> data,
         u64 exhaustionCount,
         bool exhaustionReported
     }
@@ -110,16 +110,16 @@ class SparseSet {
         self.maxEntities = maxEntities;
         self.count = 0;
         self.stride = stride;
-        self.dense = i32[capacity];
-        i32[] sp = i32[maxEntities];
+        self.dense = Array(capacity);
+        array<i32> sp = Array(maxEntities);
         for (bytes i = 0; i < maxEntities; i++) {
             sp[i] = -1;
         }
         self.sparse = sp;
         if (stride > 0) {
-            self.data = u8[capacity * stride];
+            self.data = Array(capacity * stride);
         } else {
-            self.data = u8[0];
+            self.data = Array(0);
         }
         self.exhaustionCount = (u64) 0;
         self.exhaustionReported = false;
@@ -196,7 +196,7 @@ class SparseSet {
      * @return true if present
      */
     bool contains(self, i32 entityId) {
-        i32[] sp = self.sparse;
+        i32[] sp = self.sparse.view();
         if (entityId < 0 || (bytes) entityId >= sp.len) {
             return false;
         }
@@ -214,8 +214,8 @@ class SparseSet {
      * @return true if present or inserted, false if out of range or full
      */
     bool add(self, i32 entityId) {
-        i32[] sp = self.sparse;
-        i32[] dn = self.dense;
+        i32[] sp = self.sparse.view();
+        i32[] dn = self.dense.view();
         if (entityId < 0 || (bytes) entityId >= sp.len) {
             return false;
         }
@@ -249,21 +249,21 @@ class SparseSet {
     u8[] addSlot(self, i32 entityId) {
         bytes s = self.stride;
         if (!SparseSet.add(self, entityId) || s == 0) {
-            return u8[0];
+            return {};
         }
-        i32[] sp = self.sparse;
-        u8[] dt = self.data;
+        i32[] sp = self.sparse.view();
+        u8[] dt = self.data.view();
         if (entityId < 0 || (bytes) entityId >= sp.len) {
-            return u8[0];
+            return {};
         }
         i32 di = sp[(bytes) entityId];
         if (di < 0) {
-            return u8[0];
+            return {};
         }
         bytes start = (bytes) di * s;
         bytes end = start + s;
         if (start > end || end > dt.len) {
-            return u8[0];
+            return {};
         }
         return dt[start, end];
     }
@@ -277,9 +277,9 @@ class SparseSet {
      * @param entityId entity identifier
      */
     fn remove(self, i32 entityId) {
-        i32[] sp = self.sparse;
-        i32[] dn = self.dense;
-        u8[] dt = self.data;
+        i32[] sp = self.sparse.view();
+        i32[] dn = self.dense.view();
+        u8[] dt = self.data.view();
         if (entityId < 0 || (bytes) entityId >= sp.len) {
             return;
         }
@@ -329,19 +329,19 @@ class SparseSet {
      */
     u8[] getSlot(self, i32 entityId) {
         bytes s = self.stride;
-        i32[] sp = self.sparse;
-        u8[] dt = self.data;
+        i32[] sp = self.sparse.view();
+        u8[] dt = self.data.view();
         if (entityId < 0 || (bytes) entityId >= sp.len || s == 0) {
-            return u8[0];
+            return {};
         }
         i32 denseIndex = sp[(bytes) entityId];
         if (denseIndex < 0) {
-            return u8[0];
+            return {};
         }
         bytes start = (bytes) denseIndex * s;
         bytes end = start + s;
         if (start > end || end > dt.len) {
-            return u8[0];
+            return {};
         }
         return dt[start, end];
     }
@@ -407,10 +407,10 @@ class SparseSet {
      * @return slice of live entity IDs
      */
     i32[] denseEntities(self) {
-        i32[] dn = self.dense;
+        i32[] dn = self.dense.view();
         bytes c = self.count;
         if (c > dn.len) {
-            return i32[0];
+            return {};
         }
         return dn[0, c];
     }
@@ -424,10 +424,10 @@ class SparseSet {
      * @return slice of live component bytes
      */
     u8[] denseData(self) {
-        u8[] dt = self.data;
+        u8[] dt = self.data.view();
         bytes end = self.count * self.stride;
         if (end > dt.len) {
-            return u8[0];
+            return {};
         }
         return dt[0, end];
     }
@@ -444,9 +444,9 @@ class SparseSet {
         deconstruct(self.dense);
         deconstruct(self.sparse);
         deconstruct(self.data);
-        self.dense = i32[0];
-        self.sparse = i32[0];
-        self.data = u8[0];
+        self.dense = Array(0);
+        self.sparse = Array(0);
+        self.data = Array(0);
         self.count = 0;
         self.capacity = 0;
         self.maxEntities = 0;

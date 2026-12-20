@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
-#import core.lang.System
-#import core.structures.List
+#import vex.lang.System
+#import vex.structures.List
 
 /**
  * Growable contiguous dynamic list (`ArrayList<T>`) backed by the active arena.
@@ -29,8 +29,8 @@
  * the capacity is fixed or when running inside `#hotcode` paths.
  *
  * How it works: stores elements in a single contiguous `T[]` slice (`data`) with
- * active length `count` and allocated capacity `cap`. Default construction starts at
- * capacity `8`; explicit `construct(cap)` clamps values `< 4` to `4`. When `count == cap`,
+ * active length `count` and allocated capacity `cap`. Construction starts with
+ * `count = 0` and a default backing capacity of `16` elements. When `count == cap`,
  * `add` allocates a `2x` slice, copies existing elements, and calls `deconstruct` on
  * the old slice.
  *
@@ -50,7 +50,7 @@
  *
  * Example:
  * ```vex
- * ArrayList<i32> nums = ArrayList(4);
+ * ArrayList<i32> nums = ArrayList();
  * ArrayList.add(nums, 10);
  * ArrayList.add(nums, 20);
  * i32 second = ArrayList.get(nums, 1);
@@ -61,8 +61,8 @@
  * @field data  backing contiguous element slice
  * @field count active element count (`<= cap`)
  * @field cap   allocated capacity in elements
- * @see core.structures.List
- * @see core.primitive.Array
+ * @see vex.structures.List
+ * @see vex.primitive.Array
  */
 class ArrayList : List {
     struct<T> {
@@ -72,27 +72,15 @@ class ArrayList : List {
     }
 
     /**
-     * Constructs an empty `ArrayList<T>` with a default initial capacity of 8 elements.
+     * Constructs an empty `ArrayList<T>` with `count = 0` and a default initial
+     * backing capacity of 16 elements.
      *
      * Allocates the backing `T[]` slice in the active arena (not `#hotcode`-safe).
      */
     construct() {
-        construct(8);
-    }
-
-    /**
-     * Constructs an empty `ArrayList<T>` with initial capacity `cap` (clamped to
-     * at least 4 elements).
-     *
-     * Allocates the backing `T[]` slice in the active arena (not `#hotcode`-safe).
-     *
-     * @param cap requested initial element capacity (values < 4 clamp to 4)
-     */
-    construct(bytes cap) {
-        bytes c = cap < 4 ? 4 : cap;
-        self.data = T[c];
+        self.data = Array(16);
         self.count = 0;
-        self.cap = c;
+        self.cap = 16;
     }
 
     /**
@@ -148,7 +136,7 @@ class ArrayList : List {
         if (self.count == self.cap) {
             bytes nextCap = (self.cap > 0) ? (self.cap * 2) : 4;
             T[] oldData = self.data;
-            T[] grown = T[nextCap];
+            array<T> grown = Array(nextCap);
             bytes copyLen = self.count;
             if (copyLen > oldData.len || copyLen > grown.len) {
                 copyLen = (oldData.len < grown.len) ? oldData.len : grown.len;

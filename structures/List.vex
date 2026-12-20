@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.structures
+#package vex.structures
 
 /**
  * Generic abstract base contract (`List<T>`) for ordered, indexed collections.
@@ -52,8 +52,8 @@
  * deconstruct(items);
  * ```
  *
- * @see core.structures.ArrayList
- * @see core.primitive.Array
+ * @see vex.structures.ArrayList
+ * @see vex.primitive.Array
  */
 abstract class List<T> {
     /**
