@@ -16,41 +16,120 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
+#import vex.lang.UTF8
+#import vex.sys.Linux
+#import vex.sys.MacOS
+#import vex.sys.RawAbi
+#import vex.sys.Timespec
+#import vex.sys.Windows
 
 /**
- * Host operating-system process boundary for vex lang.
+ * Host operating-system process boundary and cross-platform dynamic-library OS
+ * facade for vex lang.
  *
- * Use `System` for process termination (`exit`, `crash`), host platform and hardware
- * queries (`osName`, `arch`, `cpuCount`, `pageSize`, `pid`, `lineSeparator`),
- * environment variable lookup (`env`), and wall/monotonic clocks (`currentTimeMillis`,
- * `nanoTime`). Use `core.lang.Console` for terminal I/O and `core.lang.Nanotime` or
- * `core.lang.DateTime` for frame delta tracking and UTC calendar decomposition.
+ * Use `System` as the single portable entry point for process control
+ * (`exit`, `crash`, `processId`, `pid`), host hardware/platform queries
+ * (`osName`, `arch`, `cpuCount`, `pageSize`, `lineSeparator`), environment
+ * variables (`env`, `getEnv`), wall and monotonic clocks (`currentTimeMillis`,
+ * `nanoTime`, `monotonicNanos`, `wallClockNanos`, `wallClockMillis`),
+ * cryptographic randomness (`randomBytes`, `randomU64`), low-level file/socket
+ * descriptors, directory helpers, and dynamic library loading across macOS,
+ * Linux, and Windows. Use `core.io.File` / `core.io.Directory` for typed
+ * `coexist<T, IoError>` APIs, `core.lang.Console` for terminal I/O, and
+ * `core.lang.Nanotime` / `core.lang.DateTime` for frame deltas and UTC dates.
+ *
+ * ## Navigation Map
+ *
+ * ```text
+ * Application / Library code
+ *   -> core.io.{File, Directory, VexHome}     (typed coexist<T, IoError> APIs)
+ *   -> core.lang.{Clock, DateTime, Nanotime}  (time utilities)
+ *   -> core.security.SecureRandom             (CSPRNG wrapper)
+ *   -> core.lang.System                       (this facade: #intrinsic + #platform_*)
+ *        -> core.sys.MacOS                    (Darwin libSystem.B.dylib / libobjc.A.dylib)
+ *        -> core.sys.Linux                    (Linux ELF libc.so / libdl.so / libvulkan.so)
+ *        -> core.sys.Windows                  (Win32 PE kernel32 / ws2_32 / bcrypt / vulkan-1)
+ *        -> core.sys.RawAbi                   (bufferAddress, callPtr, readI32 intrinsics)
+ *        -> core.sys.{Timespec, Kevent, EpollEvent, SockAddr}  (byte-layout serializers)
+ * ```
+ *
+ * ## Operating-System Differences (macOS vs. Linux vs. Windows)
+ *
+ * | Subsystem | macOS (Darwin) | Linux (ELF) | Windows (Win32 PE) |
+ * | --- | --- | --- | --- |
+ * | System library | `libSystem.B.dylib` (dyld shared cache) | `libc.so` / `libc.so.6` + `libdl.so` | `kernel32.dll`, `ws2_32.dll`, `bcrypt.dll` |
+ * | Handle / FD type | `i32` POSIX fd (`-1` invalid) | `i32` POSIX fd (`-1` invalid) | `u64` `HANDLE` / `SOCKET` (`~0` invalid) |
+ * | Monotonic clock | `clock_gettime_nsec_np(CLOCK_MONOTONIC)` | `clock_gettime(CLOCK_MONOTONIC, ts)` | `QueryPerformanceCounter` / `Frequency` |
+ * | Wall clock | `CLOCK_REALTIME` (Unix 1970 epoch) | `CLOCK_REALTIME` (Unix 1970 epoch) | `GetSystemTimeAsFileTime` (1601 epoch, minus `116444736000000000` 100ns ticks) |
+ * | CSPRNG | `arc4random_buf` / `arc4random` | `getrandom(buf, len, 0)` | `BCryptGenRandom` (`BCRYPT_USE_SYSTEM_PREFERRED_RNG`) |
+ * | Thread error state | `__error()` (`int *` TLS) | `__errno_location()` (`int *` TLS) | `GetLastError()` (`u32`) |
+ * | File open flags | `O_CREAT=0x0200`, `O_TRUNC=0x0400`, `O_APPEND=0x0008` | `O_CREAT=0x0040`, `O_TRUNC=0x0200`, `O_APPEND=0x0400` | `GENERIC_READ`/`GENERIC_WRITE` + `CREATE_ALWAYS`/`OPEN_ALWAYS`/`OPEN_EXISTING` |
+ * | Positional I/O | `pread` / `pwrite` (atomic cursor) | `pread` / `pwrite` (atomic cursor) | Emulated via `seekFd` + read/write + `seekFd` (not concurrent-safe) |
+ * | Advisory locking | `flock(fd, op)` (`LOCK_EX=2`, `LOCK_NB=4`, `LOCK_UN=8`) | `flock(fd, op)` | `LockFileEx` / `UnlockFileEx` with 32B `OVERLAPPED` |
+ * | Directory scan | `opendir`/`readdir` (`d_namlen`@18, `d_name`@21) | `opendir`/`readdir` (`d_name`@19, NUL-terminated) | Not implemented (returns empty `string[]`) |
+ * | Path encoding | UTF-8 bytes (POSIX NUL-terminated) | UTF-8 bytes (POSIX NUL-terminated) | ANSI `*A` entry points (UTF-16 `*W` not yet wrapped) |
+ * | Line separator | `"
+"` | `"
+"` | `"
+"` |
+ *
+ * ## CPU Architecture Differences (`arm64` vs. `x86_64`)
+ *
+ * | Dimension | `arm64` (Apple Silicon / Linux / Win) | `x86_64` (Intel / AMD) |
+ * | --- | --- | --- |
+ * | Typical page size | `16384` (Apple Silicon macOS); `4096` (most Linux/Win) | `4096` |
+ * | C-ABI integer args | `AAPCS64`: `x0..x7`, return `x0` | `SysV AMD64`: `rdi, rsi, rdx, rcx, r8, r9`, return `rax`; `Win64`: `rcx, rdx, r8, r9` + stack after 32B shadow space |
+ * | Variadic ABI (`open`, `fcntl`) | Darwin `arm64` passes all variadic args on the stack (C23 backend emits explicit `...` casts) | Passed in registers with `al` vector count on SysV AMD64 |
+ * | macOS `struct stat` (144B) | Bare `stat`/`fstat` uses 64-bit inode layout natively | Legacy bare `stat` uses 32-bit inode layout; 64-bit inode layout lives behind `$INODE64` symbol variant |
+ * | Linux `struct stat` | `asm-generic/stat.h` (128B): `st_mode` at offset `16` (`#platform_linux_arm`) | `arch/x86/uapi/asm/stat.h` (144B): `st_mode` at offset `24` (`#platform_linux_x86`) |
+ * | Linux `st_ino`/`st_size`/`st_mtime` | Offsets `8`, `48`, `88` (nsec `96`) | Offsets `8`, `48`, `88` (nsec `96`) -- match coincidentally after padding |
+ * | Linux `struct epoll_event` | 16 bytes (`events`@0, 4B pad, `data`@8) | 12 bytes packed (`events`@0, `data`@4) |
+ * | macOS `struct kevent` | 32 bytes (identical layout) | 32 bytes (identical layout) |
+ * | `struct sockaddr_in` (16B) | Darwin: `u8 sin_len, u8 sin_family`; Linux/Win: `u16 sin_family` | Identical to `arm64` (little-endian) |
  *
  * How it works:
- * All members are `#intrinsic` hooks lowered directly by the compiler to C/POSIX/Win32
- * runtime calls and compile-time platform constants (`osName`, `arch`, `lineSeparator`).
- * `System.crash(...)` is recognized by the compiler's control-flow analyzer as a
- * diverging exit (noreturn).
+ * Combines compiler-lowered `#intrinsic` host hooks (`lineSeparator`, `exit`,
+ * `crash`, `osName`, `arch`, `cpuCount`, `pageSize`, `pid`, `env`,
+ * `currentTimeMillis`, `nanoTime`) with pure-Vex `#platform_macos`,
+ * `#platform_linux`, and `#platform_windows` branches delegating directly to
+ * `core.sys.MacOS`, `core.sys.Linux`, and `core.sys.Windows` with zero C shim
+ * files. In C23 builds, dynamic-library `#extern` blocks lower to lazy
+ * `vex_dyn_resolve` (`dlopen`/`dlsym` or `LoadLibraryA`/`GetProcAddress`)
+ * wrappers in `vex_runtime.h`. In VM/JIT/Mach-O builds, `RawAbi` lowers to
+ * `CALL_BUILTIN` and dynamic imports emit `LC_LOAD_DYLIB` / `DT_NEEDED` / IAT
+ * entries. `System.crash(...)` is recognized as a diverging exit (noreturn).
  *
  * Memory, Ownership & `#hotcode`:
- * Stateless utility class (no `struct {}`, never constructed). All methods perform zero
- * Vex arena allocations. `osName`, `arch`, and `lineSeparator` return static string
- * literals; `env(name)` returns a borrowed process-environment string (never pass it
- * to `deconstruct(...)`). Avoid syscalls (`cpuCount`, `pageSize`, `pid`, `env`, clock
- * queries) in tight `#hotcode` inner loops.
+ * Stateless utility class (no `struct {}`, never constructed). `osName`,
+ * `arch`, and `lineSeparator` return static string literals; `env(name)`
+ * returns a borrowed process-environment string (never pass it to
+ * `deconstruct(...)`). Scratch buffers allocated for OS out-parameters
+ * (`monotonicNanos`, `wallClockNanos`, `stat*`, `listDir`, `currentWorkingDir`,
+ * `localHms`, Windows `readFd`/`writeFd`/`seekFd`/`lockFd`) are deconstructed
+ * before returning. OS handles returned by `openFile`, `openFileMode`,
+ * `createSocket`, and `loadLibrary` are owned by the caller and must be closed
+ * via `closeFd` or the platform library closer. Avoid OS syscalls in tight
+ * `#hotcode` loops.
  *
  * Scope and Limitations:
- * - `System.crash(...)` flushes `stderr` and aborts immediately (`SIGABRT`) -- it
- *   cannot be caught or recovered. `System.exit(code)` terminates the process without
- *   running Vex destructors.
- * - `env(name)` is read-only and returns `""` both when a variable is unset and when
- *   it is set to an empty string; there is no `setEnv`.
- * - `currentTimeMillis()` reads the host wall clock (subject to NTP jumps); use
- *   `nanoTime()` for monotonic elapsed measurements.
- * - `nanoTime()` has an unspecified zero origin; only differences `t1 - t0` within the
- *   same process are meaningful.
+ * - `System.crash(...)` flushes `stderr` and aborts immediately (`SIGABRT`) --
+ *   it cannot be caught or recovered. `System.exit(code)` terminates the
+ *   process without running Vex destructors.
+ * - `env(name)` is read-only and returns `""` both when unset and when empty.
+ * - `currentTimeMillis()` and `wallClockNanos()` read the host wall clock
+ *   (subject to NTP jumps); use `nanoTime()` or `monotonicNanos()` for elapsed
+ *   measurements.
+ * - Portable descriptor APIs widen POSIX `i32` fds and pass Win32 `HANDLE`/
+ *   `SOCKET` values through `i64`.
+ * - `randomBytes` fills the entire `buf` slice and returns `true` on success,
+ *   or `true` immediately when `buf.len == 0`.
+ * - Windows `preadFd`/`pwriteFd` are emulated via seek-and-restore,
+ *   `fdInode`/`fileInode` return `0`, `fileMtimeMs` returns `-1`, and `listDir`
+ *   returns an empty slice.
+ * - `lastErrorCode()` resolves `__error` / `__errno_location` via `dlopen` +
+ *   `dlsym` on POSIX; callers should treat `lastErrorCode()` as cold-path only.
  *
  * Example:
  * ```vex
@@ -58,15 +137,29 @@
  * if (System.cpuCount() < 1) {
  *     System.crash("unreachable cpu count");
  * }
- * Console.print(System.osName(), "/", System.arch(), " elapsed=", System.nanoTime() - t0);
+ * i32 pid = System.processId();
+ * Console.print(System.osName(), "/", System.arch(), " pid=", pid, " elapsed=", System.nanoTime() - t0);
  * ```
  *
- * @see core.lang.Console
- * @see core.lang.Nanotime
+ * @see vex.lang.Console
+ * @see vex.lang.Nanotime
+ * @see vex.error.IoError
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ * @see vex.sys.Windows
+ * @see vex.sys.RawAbi
+ * @see vex.sys.Timespec
+ * @see vex.sys.Kevent
+ * @see vex.sys.EpollEvent
+ * @see vex.sys.SockAddr
  */
 class System {
     /**
-     * Platform-specific line separator (`"\n"` on POSIX, `"\r\n"` on Windows).
+     * Platform-specific line separator.
+     *
+     * Platform differences:
+     * - macOS / Linux (`arm64` & `x86_64`): `"\n"` (LF, 1 byte).
+     * - Windows (`arm64` & `x86_64`): `"\r\n"` (CRLF, 2 bytes).
      */
     #final #intrinsic string lineSeparator;
 
@@ -91,7 +184,7 @@ class System {
      *
      * @param ... diagnostic message fragments describing the broken invariant
      * @see System.exit
-     * @see core.lang.Console.throw
+     * @see vex.lang.Console.throw
      */
     #intrinsic
     fn crash(any... args);
@@ -131,8 +224,12 @@ class System {
     u32 cpuCount();
 
     /**
-     * Returns the host operating system virtual memory page size in bytes
-     * (typically 4096 on x86_64 or 16384 on Apple Silicon).
+     * Returns the host operating system virtual memory page size in bytes.
+     *
+     * Platform & architecture differences:
+     * - macOS `arm64` (Apple Silicon): `16384` bytes (16 KiB).
+     * - macOS `x86_64`, Windows (`x86_64` & `arm64`), most Linux kernels: `4096` bytes (4 KiB).
+     * - Linux `arm64` may be configured with `4096`, `16384`, or `65536` byte pages.
      *
      * @return OS virtual memory page size in bytes
      */
@@ -183,4 +280,1608 @@ class System {
      */
     #intrinsic
     i64 nanoTime();
+
+    /**
+     * Portable `System.openFile` flag requesting read access.
+     */
+    #final i32 OPEN_READ = 1;
+
+    /**
+     * Portable `System.openFile` flag requesting write access.
+     */
+    #final i32 OPEN_WRITE = 2;
+
+    /**
+     * Portable `System.openFile` flag creating the file if it does not exist.
+     */
+    #final i32 OPEN_CREATE = 4;
+
+    /**
+     * Portable `System.openFile` flag truncating an existing file to zero bytes.
+     */
+    #final i32 OPEN_TRUNC = 8;
+
+    /**
+     * Returns the current OS process identifier (PID).
+     *
+     * Platform differences:
+     * - macOS / Linux: calls POSIX `getpid()` (`i32`).
+     * - Windows: calls `GetCurrentProcessId()` (`u32` cast to `i32`).
+     *
+     * @return current process identifier as `i32`
+     */
+    i32 processId() {
+        i32 pid = -1;
+        #platform_macos {
+            pid = MacOS.processId();
+        }
+        #platform_linux {
+            pid = Linux.processId();
+        }
+        #platform_windows {
+            pid = (i32) Windows.processId();
+        }
+        return pid;
+    }
+
+    /**
+     * Returns a monotonic timestamp in nanoseconds for elapsed-time timing.
+     *
+     * Platform differences:
+     * - macOS: `clock_gettime_nsec_np(CLOCK_MONOTONIC)` (zero allocation; `CLOCK_MONOTONIC = 6`).
+     * - Linux: `clock_gettime(CLOCK_MONOTONIC, ts)` (`CLOCK_MONOTONIC = 1`) via a temporary 16-byte `Timespec` buffer.
+     * - Windows: `QueryPerformanceCounter` scaled by `QueryPerformanceFrequency` via two temporary 8-byte little-endian buffers.
+     *
+     * @return monotonic nanosecond timestamp, or `0` on failure
+     */
+    u64 monotonicNanos() {
+        u64 ns = 0;
+        #platform_macos {
+            ns = MacOS.monotonicNanos();
+        }
+        #platform_linux {
+            array<u8> raw = Array(16);
+            u8[] view = raw[0, 16];
+            u64 addr = RawAbi.bufferAddress(view);
+            i32 rc = Linux.clockGetTime(Linux.CLOCK_MONOTONIC, addr);
+            if (rc == 0) {
+                Timespec ts = Timespec();
+                if (ts.decodeFrom(view, 0)) {
+                    i64 v = ts.toNanos();
+                    if (v > 0) {
+                        ns = (u64) v;
+                    }
+                }
+                deconstruct(ts);
+            }
+            deconstruct(raw);
+        }
+        #platform_windows {
+            array<u8> cbuf = Array(8);
+            array<u8> fbuf = Array(8);
+            u8[] cview = cbuf[0, 8];
+            u8[] fview = fbuf[0, 8];
+            bool okC = Windows.queryPerfCounter(RawAbi.bufferAddress(cview));
+            bool okF = Windows.queryPerfFrequency(RawAbi.bufferAddress(fview));
+            if (okC && okF) {
+                u64 cnt = (u64) cbuf[0] | ((u64) cbuf[1] << 8) | ((u64) cbuf[2] << 16) | ((u64) cbuf[3] << 24) |
+                          ((u64) cbuf[4] << 32) | ((u64) cbuf[5] << 40) | ((u64) cbuf[6] << 48) | ((u64) cbuf[7] << 56);
+                u64 freq = (u64) fbuf[0] | ((u64) fbuf[1] << 8) | ((u64) fbuf[2] << 16) | ((u64) fbuf[3] << 24) |
+                           ((u64) fbuf[4] << 32) | ((u64) fbuf[5] << 40) | ((u64) fbuf[6] << 48) | ((u64) fbuf[7] << 56);
+                if (freq > 0) {
+                    ns = (cnt / freq) * 1000000000 + ((cnt % freq) * 1000000000) / freq;
+                }
+            }
+            deconstruct(cbuf);
+            deconstruct(fbuf);
+        }
+        return ns;
+    }
+
+    /**
+     * Fills `buf` with cryptographically strong random bytes from the OS.
+     *
+     * Returns `true` immediately when `buf.len == 0`.
+     *
+     * Platform differences:
+     * - macOS: `arc4random_buf(addr, len)` (always succeeds; no length cap).
+     * - Linux: `getrandom(addr, len, 0)` (requires `got == buf.len`).
+     * - Windows: `BCryptGenRandom` with `BCRYPT_USE_SYSTEM_PREFERRED_RNG` (casts `buf.len` to `u32`).
+     *
+     * @param buf writable destination byte slice
+     * @return true when all `buf.len` bytes were filled, or false on OS error
+     */
+    bool randomBytes(u8[] buf) {
+        if (buf.len == 0) {
+            return true;
+        }
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return false;
+        }
+        #platform_macos {
+            MacOS.randomBytes(addr, buf.len);
+            return true;
+        }
+        #platform_linux {
+            i64 got = Linux.randomBytes(addr, buf.len, 0);
+            return got == (i64) buf.len;
+        }
+        #platform_windows {
+            return Windows.randomBytes(addr, (u32) buf.len);
+        }
+        return false;
+    }
+
+    /**
+     * Opens or creates a file using portable `System.OPEN_*` flags.
+     *
+     * Translates `OPEN_READ`, `OPEN_WRITE`, `OPEN_CREATE`, and `OPEN_TRUNC`
+     * into each OS's native flags (mode `0644` = `420` on POSIX).
+     *
+     * Platform differences:
+     * - macOS: `O_CREAT=512` (`0x0200`), `O_TRUNC=1024` (`0x0400`); Darwin `arm64` passes `mode` as a stack variadic arg.
+     * - Linux: `O_CREAT=64` (`0x0040`), `O_TRUNC=512` (`0x0200`).
+     * - Windows: maps to `GENERIC_READ`/`GENERIC_WRITE` + `CREATE_ALWAYS`/`OPEN_ALWAYS`/`OPEN_EXISTING` via `CreateFileA`.
+     *
+     * @param path  filesystem path
+     * @param flags bitwise combination of `System.OPEN_*` constants
+     * @return non-negative descriptor/handle as `i64`, or `-1` on failure
+     */
+    i64 openFile(string path, i32 flags) {
+        #platform_macos {
+            i32 oflags = 0;
+            bool rd = (flags & OPEN_READ) != 0;
+            bool wr = (flags & OPEN_WRITE) != 0;
+            if (rd && wr) {
+                oflags = MacOS.O_RDWR;
+            } else if (wr) {
+                oflags = MacOS.O_WRONLY;
+            } else {
+                oflags = MacOS.O_RDONLY;
+            }
+            if ((flags & OPEN_CREATE) != 0) {
+                oflags = oflags | MacOS.O_CREAT;
+            }
+            if ((flags & OPEN_TRUNC) != 0) {
+                oflags = oflags | MacOS.O_TRUNC;
+            }
+            return (i64) MacOS.openFile(path, oflags, 420);
+        }
+        #platform_linux {
+            i32 oflags = 0;
+            bool rd = (flags & OPEN_READ) != 0;
+            bool wr = (flags & OPEN_WRITE) != 0;
+            if (rd && wr) {
+                oflags = Linux.O_RDWR;
+            } else if (wr) {
+                oflags = Linux.O_WRONLY;
+            } else {
+                oflags = Linux.O_RDONLY;
+            }
+            if ((flags & OPEN_CREATE) != 0) {
+                oflags = oflags | Linux.O_CREAT;
+            }
+            if ((flags & OPEN_TRUNC) != 0) {
+                oflags = oflags | Linux.O_TRUNC;
+            }
+            return (i64) Linux.openFile(path, oflags, 420);
+        }
+        #platform_windows {
+            u32 access = 0;
+            if ((flags & OPEN_READ) != 0) {
+                access = access | Windows.GENERIC_READ;
+            }
+            if ((flags & OPEN_WRITE) != 0) {
+                access = access | Windows.GENERIC_WRITE;
+            }
+            u32 disp = Windows.OPEN_EXISTING;
+            if ((flags & OPEN_CREATE) != 0 && (flags & OPEN_TRUNC) != 0) {
+                disp = Windows.CREATE_ALWAYS;
+            } else if ((flags & OPEN_CREATE) != 0) {
+                disp = Windows.OPEN_ALWAYS;
+            }
+            u64 h = Windows.openFile(path, access, Windows.FILE_SHARE_READ | Windows.FILE_SHARE_WRITE, disp);
+            if (h == Windows.INVALID_HANDLE_VALUE || h == 0) {
+                return -1;
+            }
+            return (i64) h;
+        }
+        return -1;
+    }
+
+    /**
+     * Reads up to `buf.len` bytes from an open descriptor or handle into `buf`.
+     *
+     * Platform differences:
+     * - macOS / Linux: calls POSIX `read(fd, addr, len)` directly (zero scratch allocation).
+     * - Windows: calls `ReadFile` via a temporary 4-byte `DWORD` out-parameter buffer.
+     *
+     * @param fd  open descriptor/handle returned by `System.openFile`
+     * @param buf writable destination byte slice
+     * @return bytes read (`0` at EOF), or `-1` on error
+     */
+    i64 readFd(i64 fd, u8[] buf) {
+        if (fd < 0 || buf.len == 0) {
+            return 0;
+        }
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return 0;
+        }
+        #platform_macos {
+            return MacOS.readFd((i32) fd, addr, buf.len);
+        }
+        #platform_linux {
+            return Linux.readFd((i32) fd, addr, buf.len);
+        }
+        #platform_windows {
+            array<u8> gotBuf = Array(4);
+            u8[] gview = gotBuf[0, 4];
+            bool ok = Windows.readHandle((u64) fd, addr, (u32) buf.len, RawAbi.bufferAddress(gview));
+            i64 res = -1;
+            if (ok) {
+                u32 n = (u32) gotBuf[0] | ((u32) gotBuf[1] << 8) | ((u32) gotBuf[2] << 16) | ((u32) gotBuf[3] << 24);
+                res = (i64) n;
+            }
+            deconstruct(gotBuf);
+            return res;
+        }
+        return -1;
+    }
+
+    /**
+     * Writes up to `buf.len` bytes from `buf` to an open descriptor or handle.
+     *
+     * Platform differences:
+     * - macOS / Linux: calls POSIX `write(fd, addr, len)` directly (zero scratch allocation).
+     * - Windows: calls `WriteFile` via a temporary 4-byte `DWORD` out-parameter buffer.
+     *
+     * @param fd  open descriptor/handle returned by `System.openFile`
+     * @param buf readable source byte slice
+     * @return bytes written, or `-1` on error
+     */
+    i64 writeFd(i64 fd, u8[] buf) {
+        if (fd < 0 || buf.len == 0) {
+            return 0;
+        }
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return 0;
+        }
+        #platform_macos {
+            return MacOS.writeFd((i32) fd, addr, buf.len);
+        }
+        #platform_linux {
+            return Linux.writeFd((i32) fd, addr, buf.len);
+        }
+        #platform_windows {
+            array<u8> putBuf = Array(4);
+            u8[] pview = putBuf[0, 4];
+            bool ok = Windows.writeHandle((u64) fd, addr, (u32) buf.len, RawAbi.bufferAddress(pview));
+            i64 res = -1;
+            if (ok) {
+                u32 n = (u32) putBuf[0] | ((u32) putBuf[1] << 8) | ((u32) putBuf[2] << 16) | ((u32) putBuf[3] << 24);
+                res = (i64) n;
+            }
+            deconstruct(putBuf);
+            return res;
+        }
+        return -1;
+    }
+
+    /**
+     * Closes an open OS descriptor or handle returned by `System.openFile`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `close(fd)` (`0` on success, `-1` on error).
+     * - Windows: `CloseHandle(h)` mapped to `0` / `-1`.
+     *
+     * @param fd open descriptor or handle
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeFd(i64 fd) {
+        if (fd < 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.closeFd((i32) fd);
+        }
+        #platform_linux {
+            return Linux.closeFd((i32) fd);
+        }
+        #platform_windows {
+            return Windows.closeHandle((u64) fd) ? 0 : -1;
+        }
+        return -1;
+    }
+
+    /**
+     * Creates a native OS network socket.
+     *
+     * Platform differences:
+     * - macOS: `socket(domain, sockType, protocol)` (`AF_INET6=30`, `SOL_SOCKET=0xFFFF`).
+     * - Linux: `socket(domain, sockType, protocol)` (`AF_INET6=10`, `SOL_SOCKET=1`).
+     * - Windows: Winsock2 `socket(...)` (`AF_INET6=23`, `INVALID_SOCKET=~0` mapped to `-1`).
+     *
+     * @param domain   address family (`AF_INET`, `AF_INET6`, etc.)
+     * @param sockType socket type (`SOCK_STREAM`, `SOCK_DGRAM`, etc.)
+     * @param protocol transport protocol (`0` for default)
+     * @return non-negative socket descriptor/handle as `i64`, or `-1` on error
+     */
+    i64 createSocket(i32 domain, i32 sockType, i32 protocol) {
+        #platform_macos {
+            return (i64) MacOS.createSocket(domain, sockType, protocol);
+        }
+        #platform_linux {
+            return (i64) Linux.createSocket(domain, sockType, protocol);
+        }
+        #platform_windows {
+            u64 s = Windows.createSocket(domain, sockType, protocol);
+            if (s == Windows.INVALID_SOCKET) {
+                return -1;
+            }
+            return (i64) s;
+        }
+        return -1;
+    }
+
+    /**
+     * Loads a dynamic library by name or path using the active OS loader.
+     *
+     * Platform differences:
+     * - macOS: `dlopen(path, RTLD_NOW=2)` via `libSystem.B.dylib` (dyld shared cache lookup supported).
+     * - Linux: `dlopen(path, RTLD_NOW=2)` via `libdl.so`.
+     * - Windows: `LoadLibraryA(path)` via `kernel32.dll` (ANSI path).
+     *
+     * @param path dynamic library name or path
+     * @return opaque library handle as `u64`, or `0` on failure
+     */
+    u64 loadLibrary(string path) {
+        #platform_macos {
+            return MacOS.loadLibrary(path, MacOS.RTLD_NOW);
+        }
+        #platform_linux {
+            return Linux.loadLibrary(path, Linux.RTLD_NOW);
+        }
+        #platform_windows {
+            return Windows.loadLibrary(path);
+        }
+        return 0;
+    }
+
+    /**
+     * Returns current Unix wall-clock time in nanoseconds since 1970-01-01T00:00:00Z.
+     *
+     * Platform differences:
+     * - macOS: `CLOCK_REALTIME` (`0`) directly in nanoseconds.
+     * - Linux: `clock_gettime(CLOCK_REALTIME, ts)` (`0`) decoded via 16-byte `Timespec`.
+     * - Windows: `GetSystemTimeAsFileTime` (100ns ticks since 1601-01-01) minus `116444736000000000`, multiplied by `100`.
+     *
+     * @return Unix epoch wall-clock nanoseconds, or `0` on failure
+     */
+    u64 wallClockNanos() {
+        u64 ns = 0;
+        #platform_macos {
+            ns = MacOS.wallClockNanos();
+        }
+        #platform_linux {
+            array<u8> raw = Array(16);
+            u8[] view = raw[0, 16];
+            i32 rc = Linux.clockGetTime(Linux.CLOCK_REALTIME, RawAbi.bufferAddress(view));
+            if (rc == 0) {
+                Timespec ts = Timespec();
+                if (ts.decodeFrom(view, 0)) {
+                    i64 v = ts.toNanos();
+                    if (v > 0) {
+                        ns = (u64) v;
+                    }
+                }
+                deconstruct(ts);
+            }
+            deconstruct(raw);
+        }
+        #platform_windows {
+            array<u8> ftBuf = Array(8);
+            u8[] ftView = ftBuf[0, 8];
+            Windows.systemTimeAsFileTime(RawAbi.bufferAddress(ftView));
+            u64 ticks100ns = (u64) ftBuf[0] | ((u64) ftBuf[1] << 8) | ((u64) ftBuf[2] << 16) | ((u64) ftBuf[3] << 24) |
+                             ((u64) ftBuf[4] << 32) | ((u64) ftBuf[5] << 40) | ((u64) ftBuf[6] << 48) | ((u64) ftBuf[7] << 56);
+            deconstruct(ftBuf);
+            if (ticks100ns > 116444736000000000) {
+                ns = (ticks100ns - 116444736000000000) * 100;
+            }
+        }
+        return ns;
+    }
+
+    /**
+     * Returns current Unix wall-clock time in milliseconds since 1970-01-01T00:00:00Z.
+     *
+     * @return Unix epoch wall-clock milliseconds, or `0` on failure
+     */
+    u64 wallClockMillis() {
+        return wallClockNanos() / 1000000;
+    }
+
+    /**
+     * Yields the calling thread's remaining time slice to the OS scheduler.
+     *
+     * Platform differences:
+     * - macOS: `sched_yield()`.
+     * - Linux: `sched_yield()`.
+     * - Windows: `SwitchToThread()`.
+     */
+    fn yieldThread() {
+        #platform_macos {
+            MacOS.yieldThread();
+        }
+        #platform_linux {
+            Linux.yieldThread();
+        }
+        #platform_windows {
+            Windows.yieldThread();
+        }
+    }
+
+    /**
+     * Suspends the calling thread for at least `ms` milliseconds.
+     *
+     * Platform differences:
+     * - macOS / Linux: `usleep(ms * 1000)`.
+     * - Windows: `Sleep(ms)`.
+     *
+     * @param ms sleep duration in milliseconds
+     */
+    fn sleepMillis(u32 ms) {
+        if (ms == 0) {
+            return;
+        }
+        #platform_macos {
+            MacOS.sleepMicros(ms * 1000);
+        }
+        #platform_linux {
+            Linux.sleepMicros(ms * 1000);
+        }
+        #platform_windows {
+            Windows.sleepMillis(ms);
+        }
+    }
+
+    /**
+     * Draws a cryptographically secure 64-bit unsigned integer from the host OS.
+     *
+     * Platform differences:
+     * - macOS: zero-allocation `MacOS.randomU64()` combining two `arc4random()` calls.
+     * - Linux / Windows: allocates an 8-byte scratch buffer, calls `randomBytes`, and decodes little-endian `u64`.
+     *
+     * @return 64-bit OS-random unsigned integer
+     */
+    u64 randomU64() {
+        u64 val = 0;
+        #platform_macos {
+            val = MacOS.randomU64();
+        }
+        #platform_linux {
+            array<u8> raw = Array(8);
+            u8[] view = raw[0, 8];
+            if (randomBytes(view)) {
+                val = (u64) raw[0] | ((u64) raw[1] << 8) | ((u64) raw[2] << 16) | ((u64) raw[3] << 24) |
+                      ((u64) raw[4] << 32) | ((u64) raw[5] << 40) | ((u64) raw[6] << 48) | ((u64) raw[7] << 56);
+            }
+            deconstruct(raw);
+        }
+        #platform_windows {
+            array<u8> raw = Array(8);
+            u8[] view = raw[0, 8];
+            if (randomBytes(view)) {
+                val = (u64) raw[0] | ((u64) raw[1] << 8) | ((u64) raw[2] << 16) | ((u64) raw[3] << 24) |
+                      ((u64) raw[4] << 32) | ((u64) raw[5] << 40) | ((u64) raw[6] << 48) | ((u64) raw[7] << 56);
+            }
+            deconstruct(raw);
+        }
+        return val;
+    }
+
+    /**
+     * Creates a single directory at `path` with POSIX permission bits `mode`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `mkdir(path, mode)` (for example `493` for `0755`).
+     * - Windows: `CreateDirectoryA(path, NULL)`; `mode` is ignored.
+     *
+     * @param path directory path to create
+     * @param mode POSIX permission bits
+     * @return `0` on success, or `-1` on error
+     */
+    i32 createDir(string path, u32 mode) {
+        #platform_macos {
+            return MacOS.createDir(path, mode);
+        }
+        #platform_linux {
+            return Linux.createDir(path, mode);
+        }
+        #platform_windows {
+            return Windows.createDir(path) ? 0 : -1;
+        }
+        return -1;
+    }
+
+    /**
+     * Looks up a process environment variable by name.
+     *
+     * Platform differences:
+     * - macOS / Linux: `getenv(name)` returning a borrowed pointer (or `null`).
+     * - Windows: `getenv(name)` (CRT ANSI lookup, returning `null` if unset).
+     *
+     * @param name environment variable name
+     * @return value string, or `null` if not set
+     */
+    string getEnv(string name) {
+        #platform_macos {
+            return MacOS.getEnv(name);
+        }
+        #platform_linux {
+            return Linux.getEnv(name);
+        }
+        #platform_windows {
+            return Windows.getEnv(name);
+        }
+        return null;
+    }
+
+    /**
+     * Decodes a little-endian unsigned 16-bit integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u32` value
+     */
+    private u32 readU16Le(u8[] buf, bytes off) {
+        if (off + 2 > buf.len) {
+            return 0;
+        }
+        return ((u32) buf[off]) | (((u32) buf[off + 1]) << 8);
+    }
+
+    /**
+     * Decodes a little-endian unsigned 32-bit integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u32` value
+     */
+    private u32 readU32Le(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) {
+            return 0;
+        }
+        u32 b0 = (u32) buf[off];
+        u32 b1 = ((u32) buf[off + 1]) << 8;
+        u32 b2 = ((u32) buf[off + 2]) << 16;
+        u32 b3 = ((u32) buf[off + 3]) << 24;
+        return b0 | b1 | b2 | b3;
+    }
+
+    /**
+     * Decodes a little-endian unsigned 64-bit integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u64` value
+     */
+    private u64 readU64Le(u8[] buf, bytes off) {
+        u64 lo = (u64) System.readU32Le(buf, off);
+        u64 hi = (u64) System.readU32Le(buf, off + 4);
+        return lo | (hi << 32);
+    }
+
+    /**
+     * Encodes a little-endian 64-bit integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off starting byte offset
+     * @param val 64-bit value to write
+     */
+    private fn writeU64Le(u8[] buf, bytes off, u64 val) {
+        if (off + 8 > buf.len) {
+            return;
+        }
+        buf[off] = (u8) (val & 255);
+        buf[off + 1] = (u8) ((val >> 8) & 255);
+        buf[off + 2] = (u8) ((val >> 16) & 255);
+        buf[off + 3] = (u8) ((val >> 24) & 255);
+        buf[off + 4] = (u8) ((val >> 32) & 255);
+        buf[off + 5] = (u8) ((val >> 40) & 255);
+        buf[off + 6] = (u8) ((val >> 48) & 255);
+        buf[off + 7] = (u8) ((val >> 56) & 255);
+    }
+
+    /**
+     * Converts a NUL-terminated or length-bounded byte slice range into a `string`.
+     *
+     * @param buf    source byte buffer
+     * @param off    starting offset inside `buf`
+     * @param maxLen maximum bytes to inspect
+     * @return arena-allocated `string`
+     */
+    private string cstrFromBytes(u8[] buf, bytes off, bytes maxLen) {
+        bytes n = 0;
+        while (n < maxLen && (off + n) < buf.len && buf[off + n] != 0) {
+            n = n + 1;
+        }
+        if (n == 0) {
+            return "";
+        }
+        array<utf8> out = Array(n);
+        bytes i = 0;
+        while (i < n && (off + i) < buf.len) {
+            out[i] = (utf8) buf[off + i];
+            i = i + 1;
+        }
+        string s = UTF8.toString(out.view());
+        deconstruct(out);
+        return s;
+    }
+
+    /**
+     * Opens `path` using a portable mode index (`0`=read, `1`=writeTruncate,
+     * `2`=readWrite, `3`=append).
+     *
+     * Platform differences:
+     * - macOS: `O_CREAT=512`, `O_TRUNC=1024`, `O_APPEND=8`, mode `0644` (`420`).
+     * - Linux: `O_CREAT=64`, `O_TRUNC=512`, `O_APPEND=1024`, mode `0644` (`420`).
+     * - Windows: `GENERIC_READ`/`GENERIC_WRITE` + `OPEN_EXISTING`/`CREATE_ALWAYS`/`OPEN_ALWAYS` via `CreateFileA`.
+     *
+     * @param path filesystem path to open
+     * @param mode portable mode index (`0..3`)
+     * @return non-negative OS descriptor/handle on success, or `-1` on failure
+     */
+    i64 openFileMode(string path, i32 mode) {
+        i32 flags = 0;
+        if (mode == 0) {
+            flags = 0;
+        } else if (mode == 1) {
+            flags = 1 | 512 | 1024;
+        } else if (mode == 2) {
+            flags = 2 | 512;
+        } else {
+            flags = 1 | 512 | 8;
+        }
+        #platform_macos {
+            return (i64) MacOS.openFile(path, flags, (u32) 420);
+        }
+        #platform_linux {
+            i32 lflags = 0;
+            if (mode == 0) {
+                lflags = 0;
+            } else if (mode == 1) {
+                lflags = 1 | 64 | 512;
+            } else if (mode == 2) {
+                lflags = 2 | 64;
+            } else {
+                lflags = 1 | 64 | 1024;
+            }
+            return (i64) Linux.openFile(path, lflags, (u32) 420);
+        }
+        #platform_windows {
+            u32 access = Windows.GENERIC_READ;
+            u32 disp = Windows.OPEN_EXISTING;
+            if (mode == 1) {
+                access = Windows.GENERIC_WRITE;
+                disp = Windows.CREATE_ALWAYS;
+            } else if (mode == 2) {
+                access = Windows.GENERIC_READ | Windows.GENERIC_WRITE;
+                disp = Windows.OPEN_ALWAYS;
+            } else if (mode == 3) {
+                access = Windows.GENERIC_WRITE;
+                disp = Windows.OPEN_ALWAYS;
+            }
+            u64 h = Windows.openFile(path, access, Windows.FILE_SHARE_READ | Windows.FILE_SHARE_WRITE, disp);
+            if (h == Windows.INVALID_HANDLE_VALUE) {
+                return -1;
+            }
+            return (i64) h;
+        }
+        return -1;
+    }
+
+    /**
+     * Returns a portable normalized error code from the OS thread-local error state.
+     *
+     * Maps OS `errno` / `GetLastError` into: `0` (NOT_FOUND), `1` (PERMISSION_DENIED),
+     * `2` (ALREADY_EXISTS), `3` (IS_DIR), `5` (INVALID_PATH), or `4` (IO_FAULT).
+     *
+     * Platform differences:
+     * - macOS: loads `__error()` from `libSystem.B.dylib`; maps `ENOENT=2`, `EPERM=1`/`EACCES=13`, `EEXIST=17`, `EISDIR=21`, `EINVAL=22`/`ENAMETOOLONG=63`.
+     * - Linux: loads `__errno_location()` from `libc.so.6`; maps `ENOENT=2`, `EPERM=1`/`EACCES=13`, `EEXIST=17`, `EISDIR=21`, `EINVAL=22`/`ENAMETOOLONG=36`.
+     * - Windows: calls `GetLastError()`; maps `2`/`3` (NOT_FOUND), `5` (ACCESS_DENIED), `80`/`183` (EXISTS), `123`/`161` (INVALID_PATH).
+     *
+     * @return normalized error code (`0..5`)
+     */
+    i32 lastErrorCode() {
+        #platform_macos {
+            u64 lib = MacOS.loadLibrary("libSystem.B.dylib", MacOS.RTLD_LAZY);
+            u64 fnAddr = MacOS.errnoFunction(lib);
+            u64 ptr = RawAbi.callPtr(fnAddr, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            i32 e = RawAbi.readI32(ptr);
+            if (e == 2) { return 0; }
+            if (e == 1 || e == 13) { return 1; }
+            if (e == 17) { return 2; }
+            if (e == 21) { return 3; }
+            if (e == 22 || e == 63) { return 5; }
+            return 4;
+        }
+        #platform_linux {
+            u64 lib = Linux.loadLibrary("libc.so.6", Linux.RTLD_LAZY);
+            u64 fnAddr = Linux.errnoFunction(lib);
+            u64 ptr = RawAbi.callPtr(fnAddr, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            i32 e = RawAbi.readI32(ptr);
+            if (e == 2) { return 0; }
+            if (e == 1 || e == 13) { return 1; }
+            if (e == 17) { return 2; }
+            if (e == 21) { return 3; }
+            if (e == 22 || e == 36) { return 5; }
+            return 4;
+        }
+        #platform_windows {
+            u32 e = Windows.lastError();
+            if (e == 2 || e == 3) { return 0; }
+            if (e == 5) { return 1; }
+            if (e == 80 || e == 183) { return 2; }
+            if (e == 123 || e == 161) { return 5; }
+            return 4;
+        }
+        return 4;
+    }
+
+    /**
+     * Reads up to `maxBytes` bytes from `fd` into `buf`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `read(fd, addr, cap)` directly.
+     * - Windows: `ReadFile` with a temporary 4-byte `DWORD` out-parameter buffer.
+     *
+     * @param fd       open OS descriptor or handle
+     * @param buf      destination byte slice
+     * @param maxBytes maximum bytes to read (clamped to `buf.len`)
+     * @return bytes read (`>= 0`), or `-1` on error
+     */
+    i64 readFdMax(i64 fd, u8[] buf, bytes maxBytes) {
+        if (fd < 0 || buf.len == 0 || maxBytes == 0) {
+            return 0;
+        }
+        bytes cap = maxBytes < buf.len ? maxBytes : buf.len;
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.readFd((i32) fd, addr, cap);
+        }
+        #platform_linux {
+            return Linux.readFd((i32) fd, addr, cap);
+        }
+        #platform_windows {
+            array<u8> outN = Array(4);
+            u64 outAddr = RawAbi.bufferAddress(outN);
+            bool ok = Windows.readHandle((u64) fd, addr, (u32) cap, outAddr);
+            i64 got = -1;
+            if (ok) {
+                got = (i64) System.readU32Le(outN, (bytes) 0);
+            }
+            deconstruct(outN);
+            return got;
+        }
+        return -1;
+    }
+
+    /**
+     * Reads up to `maxBytes` bytes from `fd` at `offset` without moving the cursor.
+     *
+     * Platform differences:
+     * - macOS / Linux: atomic POSIX `pread(fd, addr, cap, offset)`.
+     * - Windows: non-atomic emulation via `seekFd(cur) -> seekFd(offset) -> readFdMax -> seekFd(cur)` (not thread-safe on shared handles).
+     *
+     * @param fd       open OS descriptor or handle
+     * @param buf      destination byte slice
+     * @param maxBytes maximum bytes to read
+     * @param offset   non-negative byte offset
+     * @return bytes read (`>= 0`), or `-1` on error
+     */
+    i64 preadFd(i64 fd, u8[] buf, bytes maxBytes, i64 offset) {
+        if (fd < 0 || buf.len == 0 || maxBytes == 0 || offset < 0) {
+            return 0;
+        }
+        bytes cap = maxBytes < buf.len ? maxBytes : buf.len;
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.preadFd((i32) fd, addr, cap, offset);
+        }
+        #platform_linux {
+            return Linux.preadFd((i32) fd, addr, cap, offset);
+        }
+        #platform_windows {
+            i64 cur = System.seekFd(fd, 0, 1);
+            if (cur < 0) {
+                return -1;
+            }
+            if (System.seekFd(fd, offset, 0) < 0) {
+                return -1;
+            }
+            i64 n = System.readFdMax(fd, buf, cap);
+            System.seekFd(fd, cur, 0);
+            return n;
+        }
+        return -1;
+    }
+
+    /**
+     * Writes up to `count` bytes from `buf` to `fd`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `write(fd, addr, n)` directly.
+     * - Windows: `WriteFile` with a temporary 4-byte `DWORD` out-parameter buffer.
+     *
+     * @param fd    open OS descriptor or handle
+     * @param buf   source byte slice
+     * @param count number of bytes to write (clamped to `buf.len`)
+     * @return bytes written (`>= 0`), or `-1` on error
+     */
+    i64 writeFdMax(i64 fd, u8[] buf, bytes count) {
+        if (fd < 0 || buf.len == 0 || count == 0) {
+            return 0;
+        }
+        bytes n = count < buf.len ? count : buf.len;
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.writeFd((i32) fd, addr, n);
+        }
+        #platform_linux {
+            return Linux.writeFd((i32) fd, addr, n);
+        }
+        #platform_windows {
+            array<u8> outN = Array(4);
+            u64 outAddr = RawAbi.bufferAddress(outN);
+            bool ok = Windows.writeHandle((u64) fd, addr, (u32) n, outAddr);
+            i64 put = -1;
+            if (ok) {
+                put = (i64) System.readU32Le(outN, (bytes) 0);
+            }
+            deconstruct(outN);
+            return put;
+        }
+        return -1;
+    }
+
+    /**
+     * Writes all bytes of `buf` to `fd` at `offset` without moving the cursor.
+     *
+     * Platform differences:
+     * - macOS / Linux: atomic POSIX `pwrite(fd, addr, len, offset)`.
+     * - Windows: non-atomic emulation via `seekFd(cur) -> seekFd(offset) -> writeFdMax -> seekFd(cur)` (not thread-safe on shared handles).
+     *
+     * @param fd     open OS descriptor or handle
+     * @param buf    source byte slice
+     * @param offset non-negative byte offset
+     * @return bytes written (`>= 0`), or `-1` on error
+     */
+    i64 pwriteFd(i64 fd, u8[] buf, i64 offset) {
+        if (fd < 0 || buf.len == 0 || offset < 0) {
+            return 0;
+        }
+        u64 addr = RawAbi.bufferAddress(buf);
+        if (addr == 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.pwriteFd((i32) fd, addr, buf.len, offset);
+        }
+        #platform_linux {
+            return Linux.pwriteFd((i32) fd, addr, buf.len, offset);
+        }
+        #platform_windows {
+            i64 cur = System.seekFd(fd, 0, 1);
+            if (cur < 0) {
+                return -1;
+            }
+            if (System.seekFd(fd, offset, 0) < 0) {
+                return -1;
+            }
+            i64 n = System.writeFdMax(fd, buf, buf.len);
+            System.seekFd(fd, cur, 0);
+            return n;
+        }
+        return -1;
+    }
+
+    /**
+     * Repositions the file cursor on `fd` (`whence`: `0`=start, `1`=current, `2`=end).
+     *
+     * Platform differences:
+     * - macOS / Linux: `lseek(fd, offset, whence)`.
+     * - Windows: `SetFilePointerEx` via a temporary 8-byte `LARGE_INTEGER` buffer.
+     *
+     * @param fd     open OS descriptor or handle
+     * @param offset signed byte offset
+     * @param whence origin (`0`, `1`, or `2`)
+     * @return new absolute offset (`>= 0`), or `-1` on error
+     */
+    i64 seekFd(i64 fd, i64 offset, i32 whence) {
+        if (fd < 0) {
+            return -1;
+        }
+        #platform_macos {
+            return MacOS.seekFd((i32) fd, offset, whence);
+        }
+        #platform_linux {
+            return Linux.seekFd((i32) fd, offset, whence);
+        }
+        #platform_windows {
+            array<u8> posBuf = Array(8);
+            u64 posAddr = RawAbi.bufferAddress(posBuf);
+            bool ok = Windows.seekHandle((u64) fd, offset, posAddr, (u32) whence);
+            i64 res = -1;
+            if (ok) {
+                res = (i64) System.readU64Le(posBuf, (bytes) 0);
+            }
+            deconstruct(posBuf);
+            return res;
+        }
+        return -1;
+    }
+
+    /**
+     * Flushes kernel buffers for `fd` to storage.
+     *
+     * Platform differences:
+     * - macOS / Linux: `fsync(fd) == 0`.
+     * - Windows: `FlushFileBuffers(h)`.
+     *
+     * @param fd open OS descriptor or handle
+     * @return true on success
+     */
+    bool syncFd(i64 fd) {
+        if (fd < 0) {
+            return false;
+        }
+        #platform_macos {
+            return MacOS.syncFd((i32) fd) == 0;
+        }
+        #platform_linux {
+            return Linux.syncFd((i32) fd) == 0;
+        }
+        #platform_windows {
+            return Windows.flushHandle((u64) fd);
+        }
+        return false;
+    }
+
+    /**
+     * Truncates or extends `fd` to `size` bytes.
+     *
+     * Platform differences:
+     * - macOS / Linux: `ftruncate(fd, size) == 0`.
+     * - Windows: `seekFd(fd, size, 0)` followed by `SetEndOfFile(h)`.
+     *
+     * @param fd   open OS descriptor or handle
+     * @param size non-negative target byte length
+     * @return true on success
+     */
+    bool truncateFd(i64 fd, i64 size) {
+        if (fd < 0 || size < 0) {
+            return false;
+        }
+        #platform_macos {
+            return MacOS.truncateFd((i32) fd, size) == 0;
+        }
+        #platform_linux {
+            return Linux.truncateFd((i32) fd, size) == 0;
+        }
+        #platform_windows {
+            if (System.seekFd(fd, size, 0) < 0) {
+                return false;
+            }
+            return Windows.setEndOfFile((u64) fd);
+        }
+        return false;
+    }
+
+    /**
+     * Acquires an exclusive advisory lock on `fd`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `flock(fd, op)` (`LOCK_EX=2`, `LOCK_EX|LOCK_NB=6`).
+     * - Windows: `LockFileEx` with a zeroed 32-byte `OVERLAPPED` buffer (`flags=2` blocking, `3` non-blocking).
+     *
+     * @param fd          open OS descriptor or handle
+     * @param nonBlocking true to return immediately if already locked
+     * @return true if the lock was acquired
+     */
+    bool lockFd(i64 fd, bool nonBlocking) {
+        if (fd < 0) {
+            return false;
+        }
+        i32 op = nonBlocking ? 6 : 2;
+        #platform_macos {
+            return MacOS.flockFd((i32) fd, op) == 0;
+        }
+        #platform_linux {
+            return Linux.flockFd((i32) fd, op) == 0;
+        }
+        #platform_windows {
+            array<u8> ov = Array(32);
+            u32 flags = nonBlocking ? (u32) 3 : (u32) 2;
+            bool ok = Windows.lockHandle((u64) fd, flags, RawAbi.bufferAddress(ov));
+            deconstruct(ov);
+            return ok;
+        }
+        return false;
+    }
+
+    /**
+     * Releases any advisory lock held on `fd`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `flock(fd, LOCK_UN=8)`.
+     * - Windows: `UnlockFileEx` with a zeroed 32-byte `OVERLAPPED` buffer.
+     *
+     * @param fd open OS descriptor or handle
+     * @return true on success
+     */
+    bool unlockFd(i64 fd) {
+        if (fd < 0) {
+            return false;
+        }
+        #platform_macos {
+            return MacOS.flockFd((i32) fd, 8) == 0;
+        }
+        #platform_linux {
+            return Linux.flockFd((i32) fd, 8) == 0;
+        }
+        #platform_windows {
+            array<u8> ov = Array(32);
+            bool ok = Windows.unlockHandle((u64) fd, RawAbi.bufferAddress(ov));
+            deconstruct(ov);
+            return ok;
+        }
+        return false;
+    }
+
+    /**
+     * Returns the OS inode number for an open descriptor, or `0` on failure.
+     *
+     * Platform & architecture differences:
+     * - macOS: `fstat(fd, sb[144])` reading `u64 st_ino` at offset `8` (native on `arm64`; `x86_64` uses `$INODE64` for 144B layout).
+     * - Linux (`x86_64` & `arm64`): `fstat(fd, sb[144])` reading `u64 st_ino` at offset `8`.
+     * - Windows: returns `0` (use file index APIs if needed).
+     *
+     * @param fd open OS descriptor
+     * @return inode number, or `0`
+     */
+    u64 fdInode(i64 fd) {
+        if (fd < 0) {
+            return (u64) 0;
+        }
+        #platform_macos {
+            array<u8> sb = Array(144);
+            u64 ino = 0;
+            if (MacOS.statFd((i32) fd, RawAbi.bufferAddress(sb)) == 0) {
+                ino = System.readU64Le(sb.view(), (bytes) 8);
+            }
+            deconstruct(sb);
+            return ino;
+        }
+        #platform_linux {
+            array<u8> sb = Array(144);
+            u64 ino = 0;
+            if (Linux.statFd((i32) fd, RawAbi.bufferAddress(sb)) == 0) {
+                ino = System.readU64Le(sb, (bytes) 8);
+            }
+            deconstruct(sb);
+            return ino;
+        }
+        return (u64) 0;
+    }
+
+    /**
+     * Reports whether any filesystem entry exists at `path`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `access(path, F_OK=0) == 0`.
+     * - Windows: `GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES (0xFFFFFFFF)`.
+     *
+     * @param path filesystem path to probe
+     * @return true if `path` exists
+     */
+    bool pathExists(string path) {
+        #platform_macos {
+            return MacOS.accessPath(path, 0) == 0;
+        }
+        #platform_linux {
+            return Linux.accessPath(path, 0) == 0;
+        }
+        #platform_windows {
+            return Windows.fileAttributes(path) != (u32) 0xFFFFFFFF;
+        }
+        return false;
+    }
+
+    /**
+     * Reports whether `path` exists and is a directory.
+     *
+     * Platform & architecture differences:
+     * - macOS: `stat(path, sb[144])`, reads `u16 st_mode` at offset `4` (`(mode & 0xF000) == 0x4000`).
+     * - Linux `x86_64` (`#platform_linux_x86`): `stat(path, sb[144])`, reads `u32 st_mode` at offset `24` (`arch/x86/uapi/asm/stat.h`).
+     * - Linux `arm64` (`#platform_linux_arm`): `stat(path, sb[144])`, reads `u32 st_mode` at offset `16` (`asm-generic/stat.h`).
+     * - Windows: `GetFileAttributesA(path)` checking `FILE_ATTRIBUTE_DIRECTORY` (`16`).
+     *
+     * @param path filesystem path to probe
+     * @return true if `path` is an existing directory
+     */
+    bool dirExists(string path) {
+        #platform_macos {
+            array<u8> sb = Array(144);
+            bool isDir = false;
+            if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                u32 mode = System.readU16Le(sb.view(), (bytes) 4);
+                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+            }
+            deconstruct(sb);
+            return isDir;
+        }
+        #platform_linux_x86 {
+            array<u8> sb = Array(144);
+            bool isDir = false;
+            if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                u32 mode = System.readU32Le(sb, (bytes) 24);
+                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+            }
+            deconstruct(sb);
+            return isDir;
+        }
+        #platform_linux_arm {
+            array<u8> sb = Array(144);
+            bool isDir = false;
+            if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                u32 mode = System.readU32Le(sb, (bytes) 16);
+                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+            }
+            deconstruct(sb);
+            return isDir;
+        }
+        #platform_windows {
+            u32 attrs = Windows.fileAttributes(path);
+            return attrs != (u32) 0xFFFFFFFF && (attrs & (u32) 16) != 0;
+        }
+        return false;
+    }
+
+    /**
+     * Returns the byte size of `path`, or `-1` if absent or unreadable.
+     *
+     * Platform & architecture differences:
+     * - macOS: `stat(path, sb[144])`, reads `i64 st_size` at offset `96` (native on `arm64`; Intel `x86_64` uses `$INODE64`).
+     * - Linux (`x86_64` & `arm64`): `stat(path, sb[144])`, reads `i64 st_size` at offset `48` (same offset on both ABIs).
+     * - Windows: opens the file with `openFileMode(path, 0)`, calls `GetFileSizeEx`, and closes the handle.
+     *
+     * @param path filesystem path to stat
+     * @return file size in bytes (`>= 0`), or `-1` on error
+     */
+    i64 fileSize(string path) {
+        #platform_macos {
+            array<u8> sb = Array(144);
+            i64 sz = -1;
+            if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                sz = (i64) System.readU64Le(sb.view(), (bytes) 96);
+            }
+            deconstruct(sb);
+            return sz;
+        }
+        #platform_linux {
+            array<u8> sb = Array(144);
+            i64 sz = -1;
+            if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                sz = (i64) System.readU64Le(sb, (bytes) 48);
+            }
+            deconstruct(sb);
+            return sz;
+        }
+        #platform_windows {
+            i64 fd = System.openFileMode(path, 0);
+            if (fd < 0) {
+                return -1;
+            }
+            array<u8> szBuf = Array(8);
+            i64 sz = -1;
+            if (Windows.fileSizeHandle((u64) fd, RawAbi.bufferAddress(szBuf))) {
+                sz = (i64) System.readU64Le(szBuf, (bytes) 0);
+            }
+            deconstruct(szBuf);
+            System.closeFd(fd);
+            return sz;
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the OS inode number of `path`, or `0` on error.
+     *
+     * Platform & architecture differences:
+     * - macOS: `stat(path, sb[144])`, reads `u64 st_ino` at offset `8` (native on `arm64`; `x86_64` uses `$INODE64`).
+     * - Linux (`x86_64` & `arm64`): `stat(path, sb[144])`, reads `u64 st_ino` at offset `8`.
+     * - Windows: returns `0`.
+     *
+     * @param path filesystem path to stat
+     * @return inode number, or `0`
+     */
+    u64 fileInode(string path) {
+        #platform_macos {
+            array<u8> sb = Array(144);
+            u64 ino = 0;
+            if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                ino = System.readU64Le(sb.view(), (bytes) 8);
+            }
+            deconstruct(sb);
+            return ino;
+        }
+        #platform_linux {
+            array<u8> sb = Array(144);
+            u64 ino = 0;
+            if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                ino = System.readU64Le(sb, (bytes) 8);
+            }
+            deconstruct(sb);
+            return ino;
+        }
+        return (u64) 0;
+    }
+
+    /**
+     * Returns the last modification time of `path` in Unix epoch milliseconds,
+     * or `-1` on error.
+     *
+     * Platform & architecture differences:
+     * - macOS: `stat(path, sb[144])`, reads `st_mtimespec` at offsets `48` (`tv_sec`) and `56` (`tv_nsec`).
+     * - Linux (`x86_64` & `arm64`): `stat(path, sb[144])`, reads `st_mtim` at offsets `88` (`tv_sec`) and `96` (`tv_nsec`).
+     * - Windows: not implemented (returns `-1`).
+     *
+     * @param path filesystem path to stat
+     * @return modification timestamp in milliseconds, or `-1`
+     */
+    i64 fileMtimeMs(string path) {
+        #platform_macos {
+            array<u8> sb = Array(144);
+            i64 ms = -1;
+            if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                i64 sec = (i64) System.readU64Le(sb.view(), (bytes) 48);
+                i64 nsec = (i64) System.readU64Le(sb.view(), (bytes) 56);
+                ms = sec * 1000 + (nsec / 1000000);
+            }
+            deconstruct(sb);
+            return ms;
+        }
+        #platform_linux {
+            array<u8> sb = Array(144);
+            i64 ms = -1;
+            if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
+                i64 sec = (i64) System.readU64Le(sb, (bytes) 88);
+                i64 nsec = (i64) System.readU64Le(sb, (bytes) 96);
+                ms = sec * 1000 + (nsec / 1000000);
+            }
+            deconstruct(sb);
+            return ms;
+        }
+        return -1;
+    }
+
+    /**
+     * Deletes the file at `path`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `unlink(path) == 0`.
+     * - Windows: `DeleteFileA(path)`.
+     *
+     * @param path file path to delete
+     * @return true on success
+     */
+    bool removeFile(string path) {
+        #platform_macos {
+            return MacOS.removeFile(path) == 0;
+        }
+        #platform_linux {
+            return Linux.removeFile(path) == 0;
+        }
+        #platform_windows {
+            return Windows.removeFile(path);
+        }
+        return false;
+    }
+
+    /**
+     * Atomically renames or replaces `to` with `from`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `rename(from, to) == 0`.
+     * - Windows: `MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING=1)`.
+     *
+     * @param from source path
+     * @param to   destination path
+     * @return true on success
+     */
+    bool renamePath(string from, string to) {
+        #platform_macos {
+            return MacOS.renamePath(from, to) == 0;
+        }
+        #platform_linux {
+            return Linux.renamePath(from, to) == 0;
+        }
+        #platform_windows {
+            return Windows.moveFile(from, to, (u32) 1);
+        }
+        return false;
+    }
+
+    /**
+     * Removes an empty directory at `path`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `rmdir(path) == 0`.
+     * - Windows: `RemoveDirectoryA(path)`.
+     *
+     * @param path empty directory path to remove
+     * @return true on success
+     */
+    bool removeDir(string path) {
+        #platform_macos {
+            return MacOS.removeDir(path) == 0;
+        }
+        #platform_linux {
+            return Linux.removeDir(path) == 0;
+        }
+        #platform_windows {
+            return Windows.removeDir(path);
+        }
+        return false;
+    }
+
+    /**
+     * Creates `path` and any missing parent directories idempotently.
+     *
+     * @param path directory path to create
+     * @return true if `path` exists as a directory after creation
+     */
+    bool createDirAll(string path) {
+        if (path.len == 0) {
+            return false;
+        }
+        if (System.dirExists(path)) {
+            return true;
+        }
+        bytes i = 1;
+        while (i < path.len) {
+            u8 ch = (u8) path[i];
+            if (ch == 47 || ch == 92) {
+                array<utf8> prefix = Array(i);
+                bytes k = 0;
+                while (k < i) {
+                    prefix[k] = path[k];
+                    k = k + 1;
+                }
+                string sub = UTF8.toString(prefix.view());
+                deconstruct(prefix);
+                if (!System.dirExists(sub)) {
+                    System.createDir(sub, (u32) 493);
+                }
+            }
+            i = i + 1;
+        }
+        System.createDir(path, (u32) 493);
+        return System.dirExists(path);
+    }
+
+    /**
+     * Lists entry names inside `path`, omitting `.` and `..`.
+     *
+     * Platform differences:
+     * - macOS: two-pass `opendir`/`readdir` reading `u16 d_namlen` at offset `18` and `d_name` at offset `21`.
+     * - Linux (`x86_64` & `arm64`): two-pass `opendir`/`readdir` reading NUL-terminated `d_name` at offset `19` (up to 256 bytes).
+     * - Windows: not implemented (returns an empty `string[]` slice).
+     *
+     * @param path directory path to enumerate
+     * @return arena-allocated `string[]` slice of entry names
+     */
+    array<string> listDir(string path) {
+        #platform_macos {
+            u64 d = MacOS.openDir(path);
+            if (d == 0) {
+                array<string> emptySlice = Array(0);
+                return emptySlice;
+            }
+            array<u8> entBuf = Array(280);
+            u64 entDst = RawAbi.bufferAddress(entBuf);
+            bytes count = 0;
+            u64 ent = MacOS.readDirEntry(d);
+            while (ent != 0) {
+                MacOS.copyMemory(entDst, ent, (bytes) 280);
+                u32 nlen = System.readU16Le(entBuf.view(), (bytes) 18);
+                bool skip = (nlen == 1 && entBuf[21] == 46) || (nlen == 2 && entBuf[21] == 46 && entBuf[22] == 46);
+                if (!skip && nlen > 0) {
+                    count = count + 1;
+                }
+                ent = MacOS.readDirEntry(d);
+            }
+            MacOS.closeDir(d);
+            array<string> items = Array(count);
+            if (count == 0) {
+                deconstruct(entBuf);
+                return items;
+            }
+            d = MacOS.openDir(path);
+            if (d == 0) {
+                deconstruct(entBuf);
+                return items;
+            }
+            bytes idx = 0;
+            ent = MacOS.readDirEntry(d);
+            while (ent != 0 && idx < count) {
+                MacOS.copyMemory(entDst, ent, (bytes) 280);
+                u32 nlen = System.readU16Le(entBuf.view(), (bytes) 18);
+                bool skip = (nlen == 1 && entBuf[21] == 46) || (nlen == 2 && entBuf[21] == 46 && entBuf[22] == 46);
+                if (!skip && nlen > 0) {
+                    items[idx] = System.cstrFromBytes(entBuf.view(), (bytes) 21, (bytes) nlen);
+                    idx = idx + 1;
+                }
+                ent = MacOS.readDirEntry(d);
+            }
+            MacOS.closeDir(d);
+            deconstruct(entBuf);
+            return items;
+        }
+        #platform_linux {
+            u64 d = Linux.openDir(path);
+            if (d == 0) {
+                array<string> emptySlice = Array(0);
+                return emptySlice;
+            }
+            array<u8> entBuf = Array(280);
+            u64 entDst = RawAbi.bufferAddress(entBuf);
+            bytes count = 0;
+            u64 ent = Linux.readDirEntry(d);
+            while (ent != 0) {
+                Linux.copyMemory(entDst, ent, (bytes) 280);
+                bool skip = (entBuf[19] == 46 && entBuf[20] == 0) || (entBuf[19] == 46 && entBuf[20] == 46 && entBuf[21] == 0);
+                if (!skip && entBuf[19] != 0) {
+                    count = count + 1;
+                }
+                ent = Linux.readDirEntry(d);
+            }
+            Linux.closeDir(d);
+            array<string> items = Array(count);
+            if (count == 0) {
+                deconstruct(entBuf);
+                return items;
+            }
+            d = Linux.openDir(path);
+            if (d == 0) {
+                deconstruct(entBuf);
+                return items;
+            }
+            bytes idx = 0;
+            ent = Linux.readDirEntry(d);
+            while (ent != 0 && idx < count) {
+                Linux.copyMemory(entDst, ent, (bytes) 280);
+                bool skip = (entBuf[19] == 46 && entBuf[20] == 0) || (entBuf[19] == 46 && entBuf[20] == 46 && entBuf[21] == 0);
+                if (!skip && entBuf[19] != 0) {
+                    items[idx] = System.cstrFromBytes(entBuf, (bytes) 19, (bytes) 256);
+                    idx = idx + 1;
+                }
+                ent = Linux.readDirEntry(d);
+            }
+            Linux.closeDir(d);
+            deconstruct(entBuf);
+            return items;
+        }
+        array<string> emptySlice = Array(0);
+        return emptySlice;
+    }
+
+    /**
+     * Returns the process current working directory path.
+     *
+     * Platform differences:
+     * - macOS / Linux: `getcwd(buf[4096], 4096)`.
+     * - Windows: `GetCurrentDirectoryA(4096, buf[4096])` (ANSI).
+     *
+     * @return absolute working directory path, or `""` on error
+     */
+    string currentWorkingDir() {
+        array<u8> buf = Array(4096);
+        u64 addr = RawAbi.bufferAddress(buf);
+        string res = "";
+        #platform_macos {
+            if (MacOS.currentDir(addr, (bytes) 4096) != 0) {
+                res = System.cstrFromBytes(buf.view(), (bytes) 0, (bytes) 4096);
+            }
+        }
+        #platform_linux {
+            if (Linux.currentDir(addr, (bytes) 4096) != 0) {
+                res = System.cstrFromBytes(buf, (bytes) 0, (bytes) 4096);
+            }
+        }
+        #platform_windows {
+            u32 got = Windows.currentDir((u32) 4096, addr);
+            if (got > 0) {
+                res = System.cstrFromBytes(buf, (bytes) 0, (bytes) got);
+            }
+        }
+        deconstruct(buf);
+        return res;
+    }
+
+    /**
+     * Formats the host local wall-clock time as `HH:MM:SS`.
+     *
+     * Platform differences:
+     * - macOS / Linux: `localtime_r(&sec, tm[56])` reading `tm_sec`@0, `tm_min`@4, `tm_hour`@8.
+     * - Windows: `GetLocalTime(SYSTEMTIME[16])` reading `u16 wHour`@8, `wMinute`@10, `wSecond`@12.
+     *
+     * @return 8-character `HH:MM:SS` string
+     */
+    string localHms() {
+        u32 hh = 0;
+        u32 mm = 0;
+        u32 ss = 0;
+        #platform_macos {
+            u64 sec = System.wallClockMillis() / 1000;
+            array<u8> tBuf = Array(8);
+            array<u8> tmBuf = Array(56);
+            System.writeU64Le(tBuf.view(), (bytes) 0, sec);
+            if (MacOS.localTime(RawAbi.bufferAddress(tBuf), RawAbi.bufferAddress(tmBuf)) != 0) {
+                ss = System.readU32Le(tmBuf.view(), (bytes) 0);
+                mm = System.readU32Le(tmBuf.view(), (bytes) 4);
+                hh = System.readU32Le(tmBuf.view(), (bytes) 8);
+            }
+            deconstruct(tBuf);
+            deconstruct(tmBuf);
+        }
+        #platform_linux {
+            u64 sec = System.wallClockMillis() / 1000;
+            array<u8> tBuf = Array(8);
+            array<u8> tmBuf = Array(56);
+            System.writeU64Le(tBuf, (bytes) 0, sec);
+            if (Linux.localTime(RawAbi.bufferAddress(tBuf), RawAbi.bufferAddress(tmBuf)) != 0) {
+                ss = System.readU32Le(tmBuf, (bytes) 0);
+                mm = System.readU32Le(tmBuf, (bytes) 4);
+                hh = System.readU32Le(tmBuf, (bytes) 8);
+            }
+            deconstruct(tBuf);
+            deconstruct(tmBuf);
+        }
+        #platform_windows {
+            array<u8> stBuf = Array(16);
+            Windows.localTime(RawAbi.bufferAddress(stBuf));
+            hh = System.readU16Le(stBuf, (bytes) 8);
+            mm = System.readU16Le(stBuf, (bytes) 10);
+            ss = System.readU16Le(stBuf, (bytes) 12);
+            deconstruct(stBuf);
+        }
+        array<utf8> out = Array(8);
+        out[0] = (utf8) (48 + ((hh / 10) % 10));
+        out[1] = (utf8) (48 + (hh % 10));
+        out[2] = (utf8) 58;
+        out[3] = (utf8) (48 + ((mm / 10) % 10));
+        out[4] = (utf8) (48 + (mm % 10));
+        out[5] = (utf8) 58;
+        out[6] = (utf8) (48 + ((ss / 10) % 10));
+        out[7] = (utf8) (48 + (ss % 10));
+        string res = UTF8.toString(out.view());
+        deconstruct(out);
+        return res;
+    }
 }

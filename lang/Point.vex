@@ -16,18 +16,18 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.Math
+#import vex.lang.Math
 
 /**
  * Mutable 2D integer point (`i32 x, y`) with zero-allocation out-parameter arithmetic.
  *
  * Use `Point` for pixel coordinates, grid positions, and UI hit-testing where exact
  * integer coordinates are required and out-parameter ops (`add`, `sub`, `scale`,
- * `negate`, `min`, `max`, `copy`) avoid temporary handle allocations. Use `vec2f` /
- * `core.lang.Vec` for floating-point SIMD geometry and `core.lang.Rectangle` for 2D
- * integer bounding boxes.
+ * `negate`, `min`, `max`, `copy`) avoid temporary handle allocations. Use `vec2<f32>` /
+ * `vex.primitive.Vec2` for floating-point SIMD geometry and `vex.primitive.Rect` for 2D
+ * value bounding boxes.
  *
  * How it works:
  * Stores two `i32` fields (`x`, `y`) using a Y-down screen-space convention. Arithmetic
@@ -58,8 +58,8 @@
  *
  * @field x horizontal pixel position
  * @field y vertical pixel position (Y-down)
- * @see core.lang.Rectangle
- * @see core.lang.Vec
+ * @see vex.primitive.Rect
+ * @see vex.primitive.Vec2
  */
 class Point {
     struct {

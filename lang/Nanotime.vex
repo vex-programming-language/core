@@ -16,9 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.Clock
+#import vex.lang.Clock
+#import vex.lang.System
 
 /**
  * High-resolution monotonic nanosecond timer and frame delta-time tracker.
@@ -31,9 +32,9 @@
  * for decomposed UTC calendar fields.
  *
  * How it works:
- * Delegates to the class-private `#extern "shim/time_os.h"` (`vex_time_mono_nanos`,
- * `vex_time_wall_millis`, `vex_time_epoch_init`, `vex_time_epoch_start_nanos`,
- * `vex_time_epoch_elapsed_nanos`). Each `Nanotime` instance records `startNanos`,
+ * Delegates directly to `core.lang.System` (`System.monotonicNanos`, `System.wallClockMillis`)
+ * and tracks the process-wide monotonic start epoch in an atomic `u64` slot with
+ * zero C shim files. Each `Nanotime` instance records `startNanos`,
  * `lastNanos`, `currentNanos`, `deltaTime`, and `totalTime`; `tick`/`tickWithClock`
  * sample monotonic nanoseconds and advance `deltaTime` and `totalTime` in seconds
  * (scaling by `Clock.timeScale` or `0.0` when paused).
@@ -53,7 +54,7 @@
  * - `unixMillis()` reads the host wall clock, which is non-monotonic and may jump on
  *   NTP adjustments; use `now()` for monotonic intervals.
  * - Instance methods are not thread-safe; synchronize external mutations across threads.
- * - `#extern "shim/time_os.h"` is class-private and not callable outside `Nanotime`.
+ * - Epoch state is stored per-process in an atomic `u64` initialized once by `Nanotime.init()`.
  *
  * Example:
  * ```vex
@@ -69,18 +70,12 @@
  * @field currentNanos latest tick monotonic nanoseconds
  * @field deltaTime    latest scaled delta in seconds
  * @field totalTime    cumulative scaled elapsed seconds
- * @see core.lang.Clock
- * @see core.lang.Timer
- * @see core.lang.DateTime
+ * @see vex.lang.Clock
+ * @see vex.lang.Timer
+ * @see vex.lang.DateTime
  */
 class Nanotime {
-    #extern "shim/time_os.h" {
-        fn vex_time_epoch_init();
-        u64 vex_time_mono_nanos();
-        u64 vex_time_wall_millis();
-        u64 vex_time_epoch_start_nanos();
-        u64 vex_time_epoch_elapsed_nanos();
-    }
+    private atomic<u64> epochStart = 0;
 
     struct {
         u64 startNanos,
@@ -97,7 +92,7 @@ class Nanotime {
      * active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
      */
     construct() {
-        u64 nowVal = vex_time_mono_nanos();
+        u64 nowVal = System.monotonicNanos();
         self.startNanos = nowVal;
         self.lastNanos = nowVal;
         self.currentNanos = nowVal;
@@ -108,87 +103,94 @@ class Nanotime {
     /**
      * Captures the process-wide monotonic engine epoch atomically. Idempotent.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      */
     fn init() {
-        vex_time_epoch_init();
+        if (epochStart == 0) {
+            epochStart = System.monotonicNanos();
+        }
     }
 
     /**
-     * Returns raw monotonic nanoseconds (CLOCK_MONOTONIC_RAW, never goes backwards).
+     * Returns raw monotonic nanoseconds (never goes backwards).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @return monotonic nanoseconds
      */
     u64 now() {
-        return vex_time_mono_nanos();
+        return System.monotonicNanos();
     }
 
     /**
      * Returns current Unix wall-clock milliseconds since 1970-01-01T00:00:00Z.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @return Unix wall milliseconds
      */
     u64 unixMillis() {
-        return vex_time_wall_millis();
+        return System.wallClockMillis();
     }
 
     /**
      * Returns the engine start epoch in monotonic nanoseconds (0 before init).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations.
      *
      * @return monotonic start epoch in nanoseconds
      */
     u64 startNanos() {
-        return vex_time_epoch_start_nanos();
+        return epochStart;
     }
 
     /**
      * Returns monotonic nanoseconds elapsed since Nanotime.init (0 before init).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @return elapsed nanoseconds
      */
     u64 elapsedNanos() {
-        return vex_time_epoch_elapsed_nanos();
+        u64 s = epochStart;
+        if (s == 0) {
+            return 0;
+        }
+        u64 n = System.monotonicNanos();
+        return (n > s) ? (n - s) : 0;
     }
 
     /**
      * Returns monotonic milliseconds elapsed since Nanotime.init (0 before init).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @return elapsed milliseconds
      */
     u64 elapsedMillis() {
-        return vex_time_epoch_elapsed_nanos() / 1000000;
+        return elapsedNanos() / 1000000;
     }
 
     /**
      * Returns monotonic seconds elapsed since Nanotime.init (0.0 before init).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @return elapsed seconds
      */
     f64 elapsedSeconds() {
-        return (f64) vex_time_epoch_elapsed_nanos() / 1000000000.0;
+        return (f64) elapsedNanos() / 1000000000.0;
     }
 
     /**
      * Anchors all timer fields at now with zero deltas.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Delegates to `core.lang.System`. Performs zero Vex arena allocations.
      *
      * @param self target Nanotime timer
      */
     fn reset(self) {
-        u64 nowVal = vex_time_mono_nanos();
+        u64 nowVal = System.monotonicNanos();
         self.startNanos = nowVal;
         self.lastNanos = nowVal;
         self.currentNanos = nowVal;
@@ -205,7 +207,7 @@ class Nanotime {
      * @param clock virtual Clock supplying pause and timeScale
      */
     fn tickWithClock(self, Clock clock) {
-        u64 nowVal = vex_time_mono_nanos();
+        u64 nowVal = System.monotonicNanos();
         u64 current = self.currentNanos;
 
         self.lastNanos = current;
@@ -234,7 +236,7 @@ class Nanotime {
      * @param self target Nanotime timer
      */
     fn tick(self) {
-        u64 nowVal = vex_time_mono_nanos();
+        u64 nowVal = System.monotonicNanos();
         u64 current = self.currentNanos;
 
         self.lastNanos = current;

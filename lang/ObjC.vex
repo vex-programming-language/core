@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 
 /**
@@ -59,7 +59,7 @@
  * ObjC.poolPop(pool);
  * ```
  *
- * @see core.graphics.Window
+ * @see vex.graphics.Window
  */
 class ObjC {
     /**
@@ -237,14 +237,14 @@ class ObjC {
     fn sendSetF64(u64 target, u64 sel, f64 v);
 
     /**
-     * Sends a 0-argument Objective-C message returning `CGRect` as `vec4d(x, y, w, h)`.
+     * Sends a 0-argument Objective-C message returning `CGRect` as `vec4<f64>(x, y, w, h)`.
      *
      * @param target receiver object handle
      * @param sel selector handle
      * @return rectangle `(x, y, w, h)`
      */
     #intrinsic
-    vec4d sendRect(u64 target, u64 sel);
+    vec4<f64> sendRect(u64 target, u64 sel);
 
     /**
      * Sends a 1-argument Objective-C setter taking `CGSize(w, h)`.

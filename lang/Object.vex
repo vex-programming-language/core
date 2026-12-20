@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.Class
+#import vex.lang.Class
 
 /**
  * Universal type-layout, identity, hashing, null-safety, and raw-address intrinsics.
@@ -60,8 +60,8 @@
  * bool same = Object.isSame(a, b);
  * ```
  *
- * @see core.lang.Class
- * @see core.lang.Type
+ * @see vex.lang.Class
+ * @see vex.lang.Type
  */
 class Object {
     /**
@@ -141,7 +141,7 @@ class Object {
      *
      * @param value class handle or boxed `any`
      * @return immutable runtime `Class` descriptor, or null when untyped
-     * @see core.lang.Class.of
+     * @see vex.lang.Class.of
      */
     #intrinsic
     Class typeOf(any value);
@@ -154,7 +154,7 @@ class Object {
      *
      * @param value class handle or boxed `any`
      * @return class name string, or "" when untyped
-     * @see core.lang.Class.name
+     * @see vex.lang.Class.name
      */
     #intrinsic
     string typeName(any value);
@@ -235,6 +235,7 @@ class Object {
      * @see Object.isNull
      */
     #intrinsic
+    #overload
     fn requireNotNull(any value, string message);
 
     /**

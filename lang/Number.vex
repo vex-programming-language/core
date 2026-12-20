@@ -16,15 +16,15 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
  * Zero-allocation numeric membership and closed-interval range-check helpers.
  *
  * Use `Number` to test whether an integer matches (`are`) or avoids (`none`) a small
  * variadic set of candidate values, or whether an `i64`/`f64` value lies inside
- * (`between`) or outside (`outside`) a closed `[lo, hi]` interval. Use `core.lang.Bool`
- * for boolean variadic predicates and `core.lang.Range` for iterable integer ranges.
+ * (`between`) or outside (`outside`) a closed `[lo, hi]` interval. Use `core.lang.Range`
+ * for iterable integer ranges.
  *
  * How it works:
  * All methods are `#hotcode`-annotated pure Vex helpers (`are`/`none` loop linearly over
@@ -58,9 +58,8 @@
  * }
  * ```
  *
- * @see core.lang.Bool
- * @see core.lang.Range
- * @see core.lang.Math
+ * @see vex.lang.Range
+ * @see vex.lang.Math
  */
 class Number {
     /**
@@ -134,6 +133,7 @@ class Number {
      * @return true when `value >= lo && value <= hi`
      */
     #hotcode
+    #overload
     bool between(f64 value, f64 lo, f64 hi) {
         return value >= lo && value <= hi;
     }
@@ -147,6 +147,7 @@ class Number {
      * @return true when `value < lo || value > hi`
      */
     #hotcode
+    #overload
     bool outside(f64 value, f64 lo, f64 hi) {
         return value < lo || value > hi;
     }

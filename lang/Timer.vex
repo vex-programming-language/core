@@ -16,51 +16,53 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.Clock
-#import core.lang.Nanotime
+#import vex.concurrent.Thread
+#import vex.lang.Clock
+#import vex.lang.Nanotime
+#import vex.re.SpinLock
 
 /**
  * Fixed-rate background tick timer driven by an owned `Clock` with pause, time-scale,
- * uncapped mode, and condvar parking/wake support.
+ * uncapped mode, and permit-based thread parking/wake support.
  *
- * Use `Timer` to run a periodic background callback (`bool fn(Timer, f64 deltaSeconds,
+ * Use `Timer` to run a periodic background callback (`bool(Timer, f64 deltaSeconds,
  * u64 tickCount, any userdata)`) at a target frequency in `[0.1, 1000.0]` Hz (default
- * `60.0` Hz) or uncapped (`setUncapped(true)`). Use `core.lang.Nanotime` for manual
- * main-thread delta tracking and `core.concurrent.Loop` for cooperative event loops.
+ * `60.0` Hz) or uncapped (`setUncapped(true)`). Use `vex.lang.Nanotime` for manual
+ * main-thread delta tracking, `vex.concurrent.TimeScheduler` for multi-deadline
+ * nanosecond task scheduling, and `vex.concurrent.Loop` for cooperative event loops.
  *
  * How it works:
- * Owns a `Clock` and an OS mutex/condvar/worker handle created via class-private
- * `#extern "shim/time_os.h"`. `start()` launches `workerMain` on a background thread
- * that sleeps on `vex_time_signal_timedwait_ns` between ticks, steps `self.clock`,
- * increments `tickCount`, and invokes `onTick`. Returning `false` from `onTick` sets
- * `active = false` and parks the worker thread on the condvar until `wake()` or
- * `setCallback(...)` is called; `stop()` sets `stopFlag`, broadcasts, and waits up to
- * `TEARDOWN_NS` (250 ms).
+ * Pure Vex implementation built on `vex.concurrent.Thread` and `vex.re.SpinLock`
+ * with zero C shim dependencies. `start()` spawns a `Thread` running `workerMain`
+ * that paces ticks using `Thread.parkUntil(worker, lastTickMono + periodNs)`, steps
+ * `self.clock`, increments `tickCount`, and invokes `onTick`. Returning `false` from
+ * `onTick` sets `active = false` and parks the worker via `Thread.park(worker)` until
+ * `wake()`, `setCallback(...)`, or `stop()` calls `Thread.unpark(worker)`.
  *
  * Memory, Ownership & `#hotcode`:
- * `construct` allocates the `Timer` handle, its owned `Clock`, and the OS signal handle;
- * `start` spawns an OS worker thread (not `#hotcode`-safe). Always call `stop(self)`,
- * `close(self)`, and `deconstruct(t)` during shutdown. `Timer` does NOT own `userdata`.
- * Read-only getters (`isUncapped`, `clock`, `isRunning`, `isPaused`, `rateHz`,
- * `timeScale`, `tickCount`, `lastDeltaSeconds`) run in O(1) with zero allocations
- * (`#hotcode`-safe).
+ * `construct` allocates the `Timer` handle, its owned `Clock`, and its `SpinLock` in
+ * the active arena; `start` spawns an OS worker `Thread` (not `#hotcode`-safe). Always
+ * call `stop(self)`, `close(self)`, and `deconstruct(t)` during shutdown. `Timer` does
+ * NOT own `userdata`. Read-only getters (`isUncapped`, `clock`, `isRunning`, `isPaused`,
+ * `rateHz`, `timeScale`, `tickCount`, `lastDeltaSeconds`) run in O(1) with zero
+ * allocations (`#hotcode`-safe).
  *
  * Scope and Limitations:
- * - Returning `false` from `onTick` **parks** the worker thread (`isRunning()` remains
- *   `true`) rather than exiting it; call `stop()` to terminate the worker thread.
+ * - Returning `false` from `onTick` parks the worker thread (`isRunning()` remains
+ *   `true`) rather than exiting it; call `stop()` to terminate and join the worker.
  * - `rateHz` is clamped to `[0.1, 1000.0]` Hz (minimum period 100,000 ns); non-finite
  *   or non-positive values fall back to `60.0` Hz.
  * - `onTick` runs on the background worker thread; synchronize any shared state accessed
  *   via `userdata` and keep `userdata` alive until `stop()`/`close()` returns.
- * - `stop()` waits at most `TEARDOWN_NS` (250 ms) before detaching if `onTick` is stuck.
- * - `#extern "shim/time_os.h"` is class-private and not callable outside `Timer`.
+ * - `stop()` unparks the worker and calls `Thread.join(worker)`; `onTick` must return
+ *   promptly so shutdown completes without hanging.
  *
  * Example:
  * ```vex
  * Timer t = Timer(60.0);
- * t.setCallback(myTick, null);
+ * t.setCallback(myTick, (any) 0);
  * t.start();
  * t.stop();
  * t.close();
@@ -78,34 +80,22 @@
  * @field stopFlag         signals the worker thread to exit
  * @field wakePending      coalesced wakeup latch
  * @field active           false when the callback requested parking
- * @field syncReady        true while osHandle is valid
- * @field osHandle         opaque OS mutex, condvar, and worker thread handle
- * @see core.lang.Clock
- * @see core.lang.Nanotime
- * @see core.concurrent.Loop
+ * @field closed           true after close(self) has released owned resources
+ * @field stateLock        short spinlock guarding mutable timer state
+ * @field worker           owned background Thread while running, or null when stopped
+ * @see vex.lang.Clock
+ * @see vex.lang.Nanotime
+ * @see vex.concurrent.Thread
+ * @see vex.concurrent.TimeScheduler
  */
 class Timer {
-    #extern "shim/time_os.h" {
-        u64 vex_time_signal_create();
-        fn vex_time_signal_destroy(u64 handle);
-        fn vex_time_signal_lock(u64 handle);
-        fn vex_time_signal_unlock(u64 handle);
-        fn vex_time_signal_wait(u64 handle);
-        fn vex_time_signal_timedwait_ns(u64 handle, u64 deltaNs);
-        fn vex_time_signal_wake(u64 handle);
-        fn vex_time_signal_broadcast(u64 handle);
-        bool vex_time_worker_start(u64 handle, fn(any) entry, any arg);
-        fn vex_time_worker_stop(u64 handle, u64 timeoutNs);
-    }
-
     #final f64 DEFAULT_RATE_HZ = 60.0;
     #final f64 MIN_RATE_HZ = 0.1;
     #final f64 MAX_RATE_HZ = 1000.0;
-    #final u64 TEARDOWN_NS = 250000000;
 
     struct {
         Clock clock,
-        bool fn(Timer, f64, u64, any) onTick,
+        bool(Timer, f64, u64, any) onTick,
         any userdata,
         f64 rateHz,
         u64 periodNanos,
@@ -115,8 +105,19 @@ class Timer {
         atomic<bool> stopFlag,
         atomic<bool> wakePending,
         atomic<bool> active,
-        bool syncReady,
-        u64 osHandle
+        bool closed,
+        SpinLock stateLock,
+        Thread worker
+    }
+
+    /**
+     * Acquires `self.stateLock`, retrying until obtained.
+     *
+     * @param self target Timer
+     */
+    private fn lockState(self) {
+        while (!SpinLock.tryLock(self.stateLock, 0)) {
+        }
     }
 
     /**
@@ -171,7 +172,7 @@ class Timer {
      * @param onTick   per-tick callback
      * @param userdata caller context forwarded to onTick
      */
-    private fn initFields(self, f64 rateHz, bool fn(Timer, f64, u64, any) onTick, any userdata) {
+    private fn initFields(self, f64 rateHz, bool(Timer, f64, u64, any) onTick, any userdata) {
         self.clock = Clock();
         self.onTick = onTick;
         self.userdata = userdata;
@@ -184,15 +185,16 @@ class Timer {
         self.stopFlag = false;
         self.wakePending = false;
         self.active = true;
-        self.osHandle = vex_time_signal_create();
-        self.syncReady = (self.osHandle != 0);
+        self.closed = false;
+        self.stateLock = SpinLock();
+        self.worker = null;
     }
 
     /**
      * Constructs a stopped Timer at default 60.0 Hz with no callback.
      *
      * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
-     * with `deconstruct(...)`.
+     * with `close(...)` and `deconstruct(...)`.
      */
     construct() {
         Timer.initFields(self, DEFAULT_RATE_HZ, null, (any) 0);
@@ -202,7 +204,7 @@ class Timer {
      * Constructs a stopped Timer at rateHz with no callback.
      *
      * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
-     * with `deconstruct(...)`.
+     * with `close(...)` and `deconstruct(...)`.
      *
      * @param rateHz target ticks per second (clamped to [0.1, 1000.0])
      */
@@ -214,13 +216,13 @@ class Timer {
      * Constructs a stopped Timer configured with rateHz, callback, and userdata.
      *
      * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
-     * with `deconstruct(...)`.
+     * with `close(...)` and `deconstruct(...)`.
      *
      * @param rateHz   target ticks per second (clamped to [0.1, 1000.0])
      * @param onTick   per-tick callback
      * @param userdata caller context forwarded to onTick
      */
-    construct(f64 rateHz, bool fn(Timer, f64, u64, any) onTick, any userdata) {
+    construct(f64 rateHz, bool(Timer, f64, u64, any) onTick, any userdata) {
         Timer.initFields(self, rateHz, onTick, userdata);
     }
 
@@ -234,31 +236,41 @@ class Timer {
             return;
         }
         Timer t = (Timer) arg;
-        u64 handle = t.osHandle;
+        Timer.lockState(t);
+        Thread myWorker = t.worker;
+        SpinLock.unlock(t.stateLock);
+        if (!myWorker) {
+            return;
+        }
+
         u64 lastTickMono = Nanotime.now();
 
         while (!(bool) t.stopFlag) {
-            vex_time_signal_lock(handle);
             while (!(bool) t.stopFlag) {
+                Timer.lockState(t);
                 bool paused = Clock.isPaused(t.clock);
                 bool isActive = (bool) t.active;
                 bool woke = (bool) t.wakePending;
                 t.wakePending = false;
-                bool hasCb = (t.onTick != null);
+                bool hasCb = false;
+                if (t.onTick) {
+                    hasCb = true;
+                }
+                u64 periodNs = t.periodNanos;
+                SpinLock.unlock(t.stateLock);
 
                 if (paused || !hasCb) {
-                    vex_time_signal_wait(handle);
+                    Thread.park(myWorker);
                     lastTickMono = Nanotime.now();
                     continue;
                 }
 
                 if (!isActive && !woke) {
-                    vex_time_signal_wait(handle);
+                    Thread.park(myWorker);
                     lastTickMono = Nanotime.now();
                     continue;
                 }
 
-                u64 periodNs = t.periodNanos;
                 if (periodNs == 0) {
                     break;
                 }
@@ -269,18 +281,21 @@ class Timer {
                     break;
                 }
 
-                vex_time_signal_timedwait_ns(handle, periodNs - elapsed);
+                Thread.parkUntil(myWorker, lastTickMono + periodNs);
                 break;
             }
 
             if ((bool) t.stopFlag) {
-                vex_time_signal_unlock(handle);
                 break;
             }
 
-            bool hasCb = (t.onTick != null);
+            Timer.lockState(t);
+            bool hasCb = false;
+            if (t.onTick) {
+                hasCb = true;
+            }
             any ud = t.userdata;
-            vex_time_signal_unlock(handle);
+            SpinLock.unlock(t.stateLock);
 
             if (!hasCb || Clock.isPaused(t.clock)) {
                 continue;
@@ -290,11 +305,14 @@ class Timer {
             f64 dt = Clock.stepSeconds(t.clock);
             u64 idx = (t.tickCount++) + 1;
 
-            vex_time_signal_lock(handle);
+            Timer.lockState(t);
             t.lastDeltaSeconds = dt;
-            vex_time_signal_unlock(handle);
+            SpinLock.unlock(t.stateLock);
 
-            bool keepGoing = (t.onTick != null) ? t.onTick(t, dt, idx, ud) : false;
+            bool keepGoing = false;
+            if (t.onTick) {
+                keepGoing = t.onTick(t, dt, idx, ud);
+            }
             t.active = keepGoing;
         }
     }
@@ -302,140 +320,164 @@ class Timer {
     /**
      * Starts the background tick thread if not already running.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
-     * Returns `false` without crashing when preconditions or bounds are not met.
+     * Allocates a `Thread` handle in the active arena and spawns an OS worker thread
+     * (not `#hotcode`-safe). Returns `false` if the timer is closed or thread creation
+     * fails.
      *
      * @param self target Timer
      * @return true if running after the call
      */
     bool start(self) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return false;
         }
-        vex_time_signal_lock(self.osHandle);
-        if (self.running) {
-            vex_time_signal_unlock(self.osHandle);
+        Timer.lockState(self);
+        if ((bool) self.running) {
+            SpinLock.unlock(self.stateLock);
             return true;
         }
         self.running = true;
         self.stopFlag = false;
         self.active = true;
         self.wakePending = true;
-        vex_time_signal_unlock(self.osHandle);
-
         Clock.tick(self.clock);
-        if (!vex_time_worker_start(self.osHandle, Timer::workerMain, (any) self)) {
+
+        Thread w = Thread(Timer::workerMain, (any) self);
+        if (!Thread.isAlive(w)) {
             self.running = false;
+            Thread.close(w);
+            deconstruct(w);
+            SpinLock.unlock(self.stateLock);
             return false;
         }
+        self.worker = w;
+        SpinLock.unlock(self.stateLock);
         return true;
     }
 
     /**
-     * Signals the background tick thread to stop and waits up to 250 ms before
-     * joining or detaching.
+     * Signals the background tick thread to stop, unparks it, and joins it.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Safe to call when already stopped or closed. Releases the owned `Thread` handle.
      *
      * @param self target Timer
      */
     fn stop(self) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
-        if (!self.running) {
+        if (!(bool) self.running) {
             return;
         }
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         self.stopFlag = true;
         self.wakePending = true;
-        vex_time_signal_broadcast(self.osHandle);
-        vex_time_signal_unlock(self.osHandle);
+        Thread w = self.worker;
+        self.worker = null;
+        SpinLock.unlock(self.stateLock);
 
-        vex_time_worker_stop(self.osHandle, TEARDOWN_NS);
+        if (w) {
+            Thread.unpark(w);
+            Thread.join(w);
+            Thread.close(w);
+            deconstruct(w);
+        }
         self.running = false;
     }
 
     /**
      * Wakes a parked Timer thread so it resumes ticking immediately.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations.
      *
      * @param self target Timer
      */
     fn wake(self) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         self.active = true;
         self.wakePending = true;
-        vex_time_signal_wake(self.osHandle);
-        vex_time_signal_unlock(self.osHandle);
+        Thread w = self.worker;
+        SpinLock.unlock(self.stateLock);
+        if (w) {
+            Thread.unpark(w);
+        }
     }
 
     /**
      * Updates the tick callback and caller context.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations. Unparks the worker so the new callback
+     * takes effect immediately.
      *
      * @param self     target Timer
      * @param onTick   callback invoked each tick (null parks)
      * @param userdata caller context
      */
-    fn setCallback(self, bool fn(Timer, f64, u64, any) onTick, any userdata) {
-        if (!self.syncReady) {
+    fn setCallback(self, bool(Timer, f64, u64, any) onTick, any userdata) {
+        if (self.closed) {
             return;
         }
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         self.onTick = onTick;
         self.userdata = userdata;
-        if (onTick != null) {
+        if (onTick) {
             self.active = true;
             self.wakePending = true;
         }
-        vex_time_signal_wake(self.osHandle);
-        vex_time_signal_unlock(self.osHandle);
+        Thread w = self.worker;
+        SpinLock.unlock(self.stateLock);
+        if (w) {
+            Thread.unpark(w);
+        }
     }
 
     /**
      * Updates the target tick rate in Hz (clamped to [0.1, 1000.0]).
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations.
      *
      * @param self   target Timer
      * @param rateHz finite positive rate in Hz
      */
     fn setRateHz(self, f64 rateHz) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
         f64 clamped = Timer.clampRate(rateHz);
         u64 periodNs = Timer.periodForRate(clamped);
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         self.rateHz = clamped;
         self.periodNanos = periodNs;
-        vex_time_signal_wake(self.osHandle);
-        vex_time_signal_unlock(self.osHandle);
+        Thread w = self.worker;
+        SpinLock.unlock(self.stateLock);
+        if (w) {
+            Thread.unpark(w);
+        }
     }
 
     /**
      * Enables or disables uncapped back-to-back ticking.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations.
      *
      * @param self     target Timer
      * @param uncapped true for uncapped execution, false to restore rateHz pacing
      */
     fn setUncapped(self, bool uncapped) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         u64 periodNs = uncapped ? 0 : Timer.periodForRate(self.rateHz);
         self.periodNanos = periodNs;
-        vex_time_signal_wake(self.osHandle);
-        vex_time_signal_unlock(self.osHandle);
+        Thread w = self.worker;
+        SpinLock.unlock(self.stateLock);
+        if (w) {
+            Thread.unpark(w);
+        }
     }
 
     /**
@@ -459,7 +501,7 @@ class Timer {
      * @param paused true to pause
      */
     fn setPaused(self, bool paused) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
         Clock.setPaused(self.clock, paused);
@@ -483,19 +525,19 @@ class Timer {
     /**
      * Resets the Timer's owned Clock and zeroes the tick counter.
      *
-     * Delegates to the host OS / runtime shim. Performs zero Vex arena allocations.
+     * Performs zero Vex arena allocations.
      *
      * @param self target Timer
      */
     fn reset(self) {
-        if (!self.syncReady) {
+        if (self.closed) {
             return;
         }
-        vex_time_signal_lock(self.osHandle);
+        Timer.lockState(self);
         Clock.reset(self.clock);
         self.tickCount = ((u64) 0);
         self.lastDeltaSeconds = 0.0;
-        vex_time_signal_unlock(self.osHandle);
+        SpinLock.unlock(self.stateLock);
     }
 
     /**
@@ -519,7 +561,7 @@ class Timer {
      * @return true if running
      */
     bool isRunning(self) {
-        return self.running;
+        return (bool) self.running;
     }
 
     /**
@@ -583,22 +625,21 @@ class Timer {
     }
 
     /**
-     * Stops the worker thread (bounded wait) and releases OS synchronization
-     * resources. Idempotent.
+     * Stops the worker thread and releases owned `Clock` and `SpinLock` resources.
      *
-     * Delegates to the host OS / runtime shim. Releases associated OS/runtime resources;
-     * call before `deconstruct(self)`.
+     * Idempotent; call before `deconstruct(self)`.
      *
      * @param self target Timer
      */
     fn close(self) {
-        if (self.syncReady) {
-            Timer.stop(self);
-            vex_time_signal_destroy(self.osHandle);
-            self.osHandle = 0;
-            self.syncReady = false;
+        if (self.closed) {
+            return;
         }
+        Timer.stop(self);
+        self.closed = true;
         Clock.close(self.clock);
+        deconstruct(self.clock);
+        deconstruct(self.stateLock);
         self.onTick = null;
         self.userdata = (any) 0;
     }

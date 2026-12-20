@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 
 /**
@@ -60,8 +60,8 @@
  *
  * @field axis 3-element slice mapping XYZ to canonical spatial component (0, 1, 2)
  * @field sign 3-element slice of +1 or -1 multipliers per XYZ component
- * @see core.lang.Vec
- * @see core.lang.Mat
+ * @see vex.lang.Vec
+ * @see vex.lang.Mat
  */
 class CoordFrame {
     class Frame {
@@ -100,16 +100,16 @@ class CoordFrame {
      * @param s2 sign multiplier (+1 or -1) for Z
      */
     construct(u8 a0, u8 a1, u8 a2, i8 s0, i8 s1, i8 s2) {
-        u8[] ax = u8[3];
+        array<u8> ax = Array(3);
         ax[0] = a0;
         ax[1] = a1;
         ax[2] = a2;
-        i8[] sg = i8[3];
+        array<i8> sg = Array(3);
         sg[0] = s0;
         sg[1] = s1;
         sg[2] = s2;
-        self.axis = ax;
-        self.sign = sg;
+        self.axis = ax.view();
+        self.sign = sg.view();
     }
 
     /**
@@ -226,9 +226,13 @@ class CoordFrame {
      * @param v    3-element f32 vector slice [x, y, z]
      * @return transformed 3-element f32 vector slice
      */
-    f32[] transferVec3f(Frame from, Frame to, f32[] v) {
+    array<f32> transferVec3f(Frame from, Frame to, f32[] v) {
+        array<f32> out = Array(v.len);
+        for (bytes k = 0; k < v.len; k++) {
+            out[k] = v[k];
+        }
         if (from == to || v.len < 3) {
-            return v;
+            return out;
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
@@ -237,26 +241,28 @@ class CoordFrame {
         u8[] btAxis = bt.axis;
         i8[] btSign = bt.sign;
         if (bfAxis.len < 3 || bfSign.len < 3 || btAxis.len < 3 || btSign.len < 3) {
-            return v;
+            return out;
         }
-        f32[] semantic = f32[3];
+        array<f32> semantic = Array(3);
         for (bytes i = 0; i < 3; i++) {
             bytes ax = (bytes) bfAxis[i];
             if (ax >= 3) {
-                return v;
+                deconstruct(semantic);
+                return out;
             }
             semantic[ax] = v[i] * (f32) bfSign[i];
         }
         bytes b0 = (bytes) btAxis[0];
         bytes b1 = (bytes) btAxis[1];
         bytes b2 = (bytes) btAxis[2];
-        if (b0 >= 3 || b1 >= 3 || b2 >= 3) {
-            return v;
+        if (b0 >= 3 || b1 >= 3 || b2 >= 3 || out.len < 3) {
+            deconstruct(semantic);
+            return out;
         }
-        f32[] out = f32[3];
         out[0] = semantic[b0] * (f32) btSign[0];
         out[1] = semantic[b1] * (f32) btSign[1];
         out[2] = semantic[b2] * (f32) btSign[2];
+        deconstruct(semantic);
         return out;
     }
 
@@ -272,9 +278,13 @@ class CoordFrame {
      * @param v    3-element f64 vector slice [x, y, z]
      * @return transformed 3-element f64 vector slice
      */
-    f64[] transferVec3d(Frame from, Frame to, f64[] v) {
+    array<f64> transferVec3d(Frame from, Frame to, f64[] v) {
+        array<f64> out = Array(v.len);
+        for (bytes k = 0; k < v.len; k++) {
+            out[k] = v[k];
+        }
         if (from == to || v.len < 3) {
-            return v;
+            return out;
         }
         CoordFrame bf = CoordFrame.getBasis(from);
         CoordFrame bt = CoordFrame.getBasis(to);
@@ -283,26 +293,28 @@ class CoordFrame {
         u8[] btAxis = bt.axis;
         i8[] btSign = bt.sign;
         if (bfAxis.len < 3 || bfSign.len < 3 || btAxis.len < 3 || btSign.len < 3) {
-            return v;
+            return out;
         }
-        f64[] semantic = f64[3];
+        array<f64> semantic = Array(3);
         for (bytes i = 0; i < 3; i++) {
             bytes ax = (bytes) bfAxis[i];
             if (ax >= 3) {
-                return v;
+                deconstruct(semantic);
+                return out;
             }
             semantic[ax] = v[i] * (f64) bfSign[i];
         }
         bytes b0 = (bytes) btAxis[0];
         bytes b1 = (bytes) btAxis[1];
         bytes b2 = (bytes) btAxis[2];
-        if (b0 >= 3 || b1 >= 3 || b2 >= 3) {
-            return v;
+        if (b0 >= 3 || b1 >= 3 || b2 >= 3 || out.len < 3) {
+            deconstruct(semantic);
+            return out;
         }
-        f64[] out = f64[3];
         out[0] = semantic[b0] * (f64) btSign[0];
         out[1] = semantic[b1] * (f64) btSign[1];
         out[2] = semantic[b2] * (f64) btSign[2];
+        deconstruct(semantic);
         return out;
     }
 }

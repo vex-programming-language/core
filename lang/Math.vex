@@ -16,24 +16,24 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
- * Unified mathematics facade providing overloaded `#intrinsic` hardware-lowered
+ * Unified mathematics facade providing overloaded hardware- and `StrictMath`-backed
  * operations (`f16`, `f32`, `b16`, `f64`), mathematical constants (`PI`, `TAU`, `E`),
  * and host-CPU `FastMath` software approximations (`fsin`, `fcos`, `finvSqrt`, ...).
  *
  * Use `Math` as the default entry point for scalar trigonometry, roots, exponentials,
  * rounding, clamping, interpolation, and `smoothstep`. Use `core.lang.StrictMath` for
- * strict libm functions not exposed here (`nearbyint`, `hypot`, etc.) and `core.lang.Vec`
- * for SIMD vector operations.
+ * strict libm functions not exposed here (`nearbyint`, `hypot`, etc.) and `vex.primitive.Vec2`
+ * / `Vec3` / `Vec4` for SIMD vector operations.
  *
  * How it works:
- * - `f16` and `f32` overloads (plus `roundi`) are `#discrete #intrinsic`: the compiler
- *   lowers them directly to native GPU shader instructions (Metal / Vulkan) and C
- *   `<math.h>` on CPU.
- * - `b16` and `f64` overloads (plus `roundl`) are `#intrinsic` (host CPU only, not
- *   `#discrete`).
+ * - `f16` and `f32` overloads (plus `roundi`) are `#discrete`: GPU emitters lower
+ *   `Math.*` directly to native Metal/SPIR-V instructions, while CPU execution
+ *   delegates through `StrictMath` dynamic libm bindings or pure-Vex formulas.
+ * - `b16` and `f64` overloads (plus `roundl`) run on host CPU via `StrictMath`
+ *   or pure-Vex formulas.
  * - `f*` methods (`fsin`, `fcos`, `ftan`, `fatan`, `fatan2`, `finvSqrt`, `finv`, `fabs`,
  *   `fround`, `fclamp`, `flerp`, `fapproxEqual`, `ftoRadians`, `ftoDegrees`, `fsqrt`,
  *   `flog`, `fexp`, `fpow`) delegate to pure-Vex `FastMath` approximations on `f16`,
@@ -44,14 +44,14 @@
  * time with zero allocations (`#hotcode`-safe).
  *
  * Scope and Limitations:
- * - Only `f16` and `f32` `#intrinsic` overloads (and `roundi`) are `#discrete` (GPU
+ * - Only `f16` and `f32` overloads (and `roundi`) are `#discrete` (GPU
  *   kernel compatible); `b16`, `f64`, `roundl`, `pi()`/`tau()`/`e()`, and all `f*`
  *   approximations are host-CPU only.
  * - `f*` methods inherit `FastMath`'s approximation error and domain-clamping behavior
  *   (returning `0.0` for invalid domains instead of `NaN`/`Inf`) and have no `b16`
  *   overloads.
- * - Scalar floating-point operations only; use `core.lang.Vec` for `vec2f`/`vec3f`/`vec4f`
- *   and `core.lang.Stats` for slice reductions.
+ * - Scalar floating-point operations only; use `vex.primitive.Vec2`/`Vec3`/`Vec4`
+ *   for `vec2<T>`/`vec3<T>`/`vec4<T>` and `vex.lang.Stats` for slice reductions.
  *
  * Example:
  * ```vex
@@ -61,11 +61,12 @@
  * f32 fast = Math.fsin(1.0f);
  * ```
  *
- * @see core.lang.FastMath
- * @see core.lang.StrictMath
- * @see core.lang.Vec
+ * @see vex.lang.FastMath
+ * @see vex.lang.StrictMath
+ * @see vex.primitive.Vec2
  */
-#import core.lang.FastMath
+#import vex.lang.FastMath
+#import vex.lang.StrictMath
 
 class Math {
     #final f64 PI = 3.14159265358979323846d;
@@ -110,8 +111,9 @@ class Math {
      * @return nearest i32
      */
     #discrete
-    #intrinsic
-    i32 roundi(f32 v);
+    i32 roundi(f32 v) {
+        return StrictMath.roundi(v);
+    }
 
     /**
      * Rounds a double-precision float to the nearest 64-bit signed integer.
@@ -119,8 +121,9 @@ class Math {
      * @param v input double
      * @return nearest i64
      */
-    #intrinsic
-    i64 roundl(f64 v);
+    i64 roundl(f64 v) {
+        return StrictMath.roundl(v);
+    }
 
     /**
      * Computes `f16` sine.
@@ -129,8 +132,9 @@ class Math {
      * @return sin(x)
      */
     #discrete
-    #intrinsic
-    f16 sin(f16 x);
+    f16 sin(f16 x) {
+        return (f16) StrictMath.sinf((f32) x);
+    }
 
     /**
      * Computes `f32` sine.
@@ -139,8 +143,10 @@ class Math {
      * @return sin(x)
      */
     #discrete
-    #intrinsic
-    f32 sin(f32 x);
+    #overload
+    f32 sin(f32 x) {
+        return StrictMath.sinf(x);
+    }
 
     /**
      * Computes `b16` sine.
@@ -148,8 +154,10 @@ class Math {
      * @param x angle in radians
      * @return sin(x)
      */
-    #intrinsic
-    b16 sin(b16 x);
+    #overload
+    b16 sin(b16 x) {
+        return (b16) StrictMath.sinf((f32) x);
+    }
 
     /**
      * Computes `f64` sine.
@@ -157,8 +165,10 @@ class Math {
      * @param x angle in radians
      * @return sin(x)
      */
-    #intrinsic
-    f64 sin(f64 x);
+    #overload
+    f64 sin(f64 x) {
+        return StrictMath.sin(x);
+    }
 
     /**
      * Computes `f16` cosine.
@@ -167,8 +177,9 @@ class Math {
      * @return cos(x)
      */
     #discrete
-    #intrinsic
-    f16 cos(f16 x);
+    f16 cos(f16 x) {
+        return (f16) StrictMath.cosf((f32) x);
+    }
 
     /**
      * Computes `f32` cosine.
@@ -177,8 +188,10 @@ class Math {
      * @return cos(x)
      */
     #discrete
-    #intrinsic
-    f32 cos(f32 x);
+    #overload
+    f32 cos(f32 x) {
+        return StrictMath.cosf(x);
+    }
 
     /**
      * Computes `b16` cosine.
@@ -186,8 +199,10 @@ class Math {
      * @param x angle in radians
      * @return cos(x)
      */
-    #intrinsic
-    b16 cos(b16 x);
+    #overload
+    b16 cos(b16 x) {
+        return (b16) StrictMath.cosf((f32) x);
+    }
 
     /**
      * Computes `f64` cosine.
@@ -195,8 +210,10 @@ class Math {
      * @param x angle in radians
      * @return cos(x)
      */
-    #intrinsic
-    f64 cos(f64 x);
+    #overload
+    f64 cos(f64 x) {
+        return StrictMath.cos(x);
+    }
 
     /**
      * Computes `f16` tangent.
@@ -205,8 +222,9 @@ class Math {
      * @return tan(x)
      */
     #discrete
-    #intrinsic
-    f16 tan(f16 x);
+    f16 tan(f16 x) {
+        return (f16) StrictMath.tanf((f32) x);
+    }
 
     /**
      * Computes `f32` tangent.
@@ -215,8 +233,10 @@ class Math {
      * @return tan(x)
      */
     #discrete
-    #intrinsic
-    f32 tan(f32 x);
+    #overload
+    f32 tan(f32 x) {
+        return StrictMath.tanf(x);
+    }
 
     /**
      * Computes `b16` tangent.
@@ -224,8 +244,10 @@ class Math {
      * @param x angle in radians
      * @return tan(x)
      */
-    #intrinsic
-    b16 tan(b16 x);
+    #overload
+    b16 tan(b16 x) {
+        return (b16) StrictMath.tanf((f32) x);
+    }
 
     /**
      * Computes `f64` tangent.
@@ -233,8 +255,10 @@ class Math {
      * @param x angle in radians
      * @return tan(x)
      */
-    #intrinsic
-    f64 tan(f64 x);
+    #overload
+    f64 tan(f64 x) {
+        return StrictMath.tan(x);
+    }
 
     /**
      * Computes `f16` hyperbolic tangent.
@@ -243,8 +267,9 @@ class Math {
      * @return tanh(x)
      */
     #discrete
-    #intrinsic
-    f16 tanh(f16 x);
+    f16 tanh(f16 x) {
+        return (f16) StrictMath.tanhf((f32) x);
+    }
 
     /**
      * Computes `f32` hyperbolic tangent.
@@ -253,8 +278,10 @@ class Math {
      * @return tanh(x)
      */
     #discrete
-    #intrinsic
-    f32 tanh(f32 x);
+    #overload
+    f32 tanh(f32 x) {
+        return StrictMath.tanhf(x);
+    }
 
     /**
      * Computes `b16` hyperbolic tangent.
@@ -262,8 +289,10 @@ class Math {
      * @param x input value
      * @return tanh(x)
      */
-    #intrinsic
-    b16 tanh(b16 x);
+    #overload
+    b16 tanh(b16 x) {
+        return (b16) StrictMath.tanhf((f32) x);
+    }
 
     /**
      * Computes `f64` hyperbolic tangent.
@@ -271,8 +300,10 @@ class Math {
      * @param x input value
      * @return tanh(x)
      */
-    #intrinsic
-    f64 tanh(f64 x);
+    #overload
+    f64 tanh(f64 x) {
+        return StrictMath.tanh(x);
+    }
 
     /**
      * Computes `f16` arc sine.
@@ -281,8 +312,9 @@ class Math {
      * @return asin(x) in radians
      */
     #discrete
-    #intrinsic
-    f16 asin(f16 x);
+    f16 asin(f16 x) {
+        return (f16) StrictMath.asinf((f32) x);
+    }
 
     /**
      * Computes `f32` arc sine.
@@ -291,8 +323,10 @@ class Math {
      * @return asin(x) in radians
      */
     #discrete
-    #intrinsic
-    f32 asin(f32 x);
+    #overload
+    f32 asin(f32 x) {
+        return StrictMath.asinf(x);
+    }
 
     /**
      * Computes `b16` arc sine.
@@ -300,8 +334,10 @@ class Math {
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
-    #intrinsic
-    b16 asin(b16 x);
+    #overload
+    b16 asin(b16 x) {
+        return (b16) StrictMath.asinf((f32) x);
+    }
 
     /**
      * Computes `f64` arc sine.
@@ -309,8 +345,10 @@ class Math {
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
-    #intrinsic
-    f64 asin(f64 x);
+    #overload
+    f64 asin(f64 x) {
+        return StrictMath.asin(x);
+    }
 
     /**
      * Computes `f16` arc cosine.
@@ -319,8 +357,9 @@ class Math {
      * @return acos(x) in radians
      */
     #discrete
-    #intrinsic
-    f16 acos(f16 x);
+    f16 acos(f16 x) {
+        return (f16) StrictMath.acosf((f32) x);
+    }
 
     /**
      * Computes `f32` arc cosine.
@@ -329,8 +368,10 @@ class Math {
      * @return acos(x) in radians
      */
     #discrete
-    #intrinsic
-    f32 acos(f32 x);
+    #overload
+    f32 acos(f32 x) {
+        return StrictMath.acosf(x);
+    }
 
     /**
      * Computes `b16` arc cosine.
@@ -338,8 +379,10 @@ class Math {
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
-    #intrinsic
-    b16 acos(b16 x);
+    #overload
+    b16 acos(b16 x) {
+        return (b16) StrictMath.acosf((f32) x);
+    }
 
     /**
      * Computes `f64` arc cosine.
@@ -347,8 +390,10 @@ class Math {
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
-    #intrinsic
-    f64 acos(f64 x);
+    #overload
+    f64 acos(f64 x) {
+        return StrictMath.acos(x);
+    }
 
     /**
      * Computes `f16` arc tangent.
@@ -357,8 +402,9 @@ class Math {
      * @return atan(x) in radians
      */
     #discrete
-    #intrinsic
-    f16 atan(f16 x);
+    f16 atan(f16 x) {
+        return (f16) StrictMath.atanf((f32) x);
+    }
 
     /**
      * Computes `f32` arc tangent.
@@ -367,8 +413,10 @@ class Math {
      * @return atan(x) in radians
      */
     #discrete
-    #intrinsic
-    f32 atan(f32 x);
+    #overload
+    f32 atan(f32 x) {
+        return StrictMath.atanf(x);
+    }
 
     /**
      * Computes `b16` arc tangent.
@@ -376,8 +424,10 @@ class Math {
      * @param x input value
      * @return atan(x) in radians
      */
-    #intrinsic
-    b16 atan(b16 x);
+    #overload
+    b16 atan(b16 x) {
+        return (b16) StrictMath.atanf((f32) x);
+    }
 
     /**
      * Computes `f64` arc tangent.
@@ -385,8 +435,10 @@ class Math {
      * @param x input value
      * @return atan(x) in radians
      */
-    #intrinsic
-    f64 atan(f64 x);
+    #overload
+    f64 atan(f64 x) {
+        return StrictMath.atan(x);
+    }
 
     /**
      * Computes `f16` two-argument arc tangent.
@@ -396,8 +448,9 @@ class Math {
      * @return angle in [-PI, PI]
      */
     #discrete
-    #intrinsic
-    f16 atan2(f16 y, f16 x);
+    f16 atan2(f16 y, f16 x) {
+        return (f16) StrictMath.atan2f((f32) y, (f32) x);
+    }
 
     /**
      * Computes `f32` two-argument arc tangent.
@@ -407,8 +460,10 @@ class Math {
      * @return angle in [-PI, PI]
      */
     #discrete
-    #intrinsic
-    f32 atan2(f32 y, f32 x);
+    #overload
+    f32 atan2(f32 y, f32 x) {
+        return StrictMath.atan2f(y, x);
+    }
 
     /**
      * Computes `b16` two-argument arc tangent.
@@ -417,8 +472,10 @@ class Math {
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
-    #intrinsic
-    b16 atan2(b16 y, b16 x);
+    #overload
+    b16 atan2(b16 y, b16 x) {
+        return (b16) StrictMath.atan2f((f32) y, (f32) x);
+    }
 
     /**
      * Computes `f64` two-argument arc tangent.
@@ -427,8 +484,10 @@ class Math {
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
-    #intrinsic
-    f64 atan2(f64 y, f64 x);
+    #overload
+    f64 atan2(f64 y, f64 x) {
+        return StrictMath.atan2(y, x);
+    }
 
     /**
      * Computes `f16` square root.
@@ -437,8 +496,9 @@ class Math {
      * @return sqrt(x)
      */
     #discrete
-    #intrinsic
-    f16 sqrt(f16 x);
+    f16 sqrt(f16 x) {
+        return (f16) StrictMath.sqrtf((f32) x);
+    }
 
     /**
      * Computes `f32` square root.
@@ -447,8 +507,10 @@ class Math {
      * @return sqrt(x)
      */
     #discrete
-    #intrinsic
-    f32 sqrt(f32 x);
+    #overload
+    f32 sqrt(f32 x) {
+        return StrictMath.sqrtf(x);
+    }
 
     /**
      * Computes `b16` square root.
@@ -456,8 +518,10 @@ class Math {
      * @param x non-negative input
      * @return sqrt(x)
      */
-    #intrinsic
-    b16 sqrt(b16 x);
+    #overload
+    b16 sqrt(b16 x) {
+        return (b16) StrictMath.sqrtf((f32) x);
+    }
 
     /**
      * Computes `f64` square root.
@@ -465,8 +529,10 @@ class Math {
      * @param x non-negative input
      * @return sqrt(x)
      */
-    #intrinsic
-    f64 sqrt(f64 x);
+    #overload
+    f64 sqrt(f64 x) {
+        return StrictMath.sqrt(x);
+    }
 
     /**
      * Computes `f16` reciprocal square root.
@@ -475,8 +541,9 @@ class Math {
      * @return 1 / sqrt(x), or 0 if x <= 0
      */
     #discrete
-    #intrinsic
-    f16 invSqrt(f16 x);
+    f16 invSqrt(f16 x) {
+        return (f16) StrictMath.invSqrtf((f32) x);
+    }
 
     /**
      * Computes `f32` reciprocal square root.
@@ -485,8 +552,10 @@ class Math {
      * @return 1 / sqrt(x), or 0 if x <= 0
      */
     #discrete
-    #intrinsic
-    f32 invSqrt(f32 x);
+    #overload
+    f32 invSqrt(f32 x) {
+        return StrictMath.invSqrtf(x);
+    }
 
     /**
      * Computes `b16` reciprocal square root.
@@ -494,8 +563,10 @@ class Math {
      * @param x input value
      * @return 1 / sqrt(x), or 0 if x <= 0
      */
-    #intrinsic
-    b16 invSqrt(b16 x);
+    #overload
+    b16 invSqrt(b16 x) {
+        return (b16) StrictMath.invSqrtf((f32) x);
+    }
 
     /**
      * Computes `f64` reciprocal square root.
@@ -503,8 +574,10 @@ class Math {
      * @param x input value
      * @return 1 / sqrt(x), or 0 if x <= 0
      */
-    #intrinsic
-    f64 invSqrt(f64 x);
+    #overload
+    f64 invSqrt(f64 x) {
+        return StrictMath.invSqrt(x);
+    }
 
     /**
      * Computes `f16` exponentiation.
@@ -514,8 +587,9 @@ class Math {
      * @return base raised to exp
      */
     #discrete
-    #intrinsic
-    f16 pow(f16 base, f16 exp);
+    f16 pow(f16 base, f16 exp) {
+        return (f16) StrictMath.powf((f32) base, (f32) exp);
+    }
 
     /**
      * Computes `f32` exponentiation.
@@ -525,8 +599,10 @@ class Math {
      * @return base raised to exp
      */
     #discrete
-    #intrinsic
-    f32 pow(f32 base, f32 exp);
+    #overload
+    f32 pow(f32 base, f32 exp) {
+        return StrictMath.powf(base, exp);
+    }
 
     /**
      * Computes `b16` exponentiation.
@@ -535,8 +611,10 @@ class Math {
      * @param exp exponent value
      * @return base raised to exp
      */
-    #intrinsic
-    b16 pow(b16 base, b16 exp);
+    #overload
+    b16 pow(b16 base, b16 exp) {
+        return (b16) StrictMath.powf((f32) base, (f32) exp);
+    }
 
     /**
      * Computes `f64` exponentiation.
@@ -545,8 +623,10 @@ class Math {
      * @param exp exponent value
      * @return base raised to exp
      */
-    #intrinsic
-    f64 pow(f64 base, f64 exp);
+    #overload
+    f64 pow(f64 base, f64 exp) {
+        return StrictMath.pow(base, exp);
+    }
 
     /**
      * Computes `f16` natural exponential.
@@ -555,8 +635,9 @@ class Math {
      * @return e^x
      */
     #discrete
-    #intrinsic
-    f16 exp(f16 x);
+    f16 exp(f16 x) {
+        return (f16) StrictMath.expf((f32) x);
+    }
 
     /**
      * Computes `f32` natural exponential.
@@ -565,8 +646,10 @@ class Math {
      * @return e^x
      */
     #discrete
-    #intrinsic
-    f32 exp(f32 x);
+    #overload
+    f32 exp(f32 x) {
+        return StrictMath.expf(x);
+    }
 
     /**
      * Computes `b16` natural exponential.
@@ -574,8 +657,10 @@ class Math {
      * @param x exponent
      * @return e^x
      */
-    #intrinsic
-    b16 exp(b16 x);
+    #overload
+    b16 exp(b16 x) {
+        return (b16) StrictMath.expf((f32) x);
+    }
 
     /**
      * Computes `f64` natural exponential.
@@ -583,8 +668,10 @@ class Math {
      * @param x exponent
      * @return e^x
      */
-    #intrinsic
-    f64 exp(f64 x);
+    #overload
+    f64 exp(f64 x) {
+        return StrictMath.exp(x);
+    }
 
     /**
      * Computes `f16` natural logarithm.
@@ -593,8 +680,9 @@ class Math {
      * @return ln(x)
      */
     #discrete
-    #intrinsic
-    f16 log(f16 x);
+    f16 log(f16 x) {
+        return (f16) StrictMath.logf((f32) x);
+    }
 
     /**
      * Computes `f32` natural logarithm.
@@ -603,8 +691,10 @@ class Math {
      * @return ln(x)
      */
     #discrete
-    #intrinsic
-    f32 log(f32 x);
+    #overload
+    f32 log(f32 x) {
+        return StrictMath.logf(x);
+    }
 
     /**
      * Computes `b16` natural logarithm.
@@ -612,8 +702,10 @@ class Math {
      * @param x positive input
      * @return ln(x)
      */
-    #intrinsic
-    b16 log(b16 x);
+    #overload
+    b16 log(b16 x) {
+        return (b16) StrictMath.logf((f32) x);
+    }
 
     /**
      * Computes `f64` natural logarithm.
@@ -621,8 +713,10 @@ class Math {
      * @param x positive input
      * @return ln(x)
      */
-    #intrinsic
-    f64 log(f64 x);
+    #overload
+    f64 log(f64 x) {
+        return StrictMath.log(x);
+    }
 
     /**
      * Computes `f16` absolute value.
@@ -631,8 +725,9 @@ class Math {
      * @return |x|
      */
     #discrete
-    #intrinsic
-    f16 abs(f16 x);
+    f16 abs(f16 x) {
+        return (f16) StrictMath.absf((f32) x);
+    }
 
     /**
      * Computes `f32` absolute value.
@@ -641,8 +736,10 @@ class Math {
      * @return |x|
      */
     #discrete
-    #intrinsic
-    f32 abs(f32 x);
+    #overload
+    f32 abs(f32 x) {
+        return StrictMath.absf(x);
+    }
 
     /**
      * Computes `b16` absolute value.
@@ -650,8 +747,10 @@ class Math {
      * @param x input value
      * @return |x|
      */
-    #intrinsic
-    b16 abs(b16 x);
+    #overload
+    b16 abs(b16 x) {
+        return (b16) StrictMath.absf((f32) x);
+    }
 
     /**
      * Computes `f64` absolute value.
@@ -659,8 +758,10 @@ class Math {
      * @param x input value
      * @return |x|
      */
-    #intrinsic
-    f64 abs(f64 x);
+    #overload
+    f64 abs(f64 x) {
+        return StrictMath.abs(x);
+    }
 
     /**
      * Computes `f16` floor.
@@ -669,8 +770,9 @@ class Math {
      * @return largest integer <= x
      */
     #discrete
-    #intrinsic
-    f16 floor(f16 x);
+    f16 floor(f16 x) {
+        return (f16) StrictMath.floorf((f32) x);
+    }
 
     /**
      * Computes `f32` floor.
@@ -679,8 +781,10 @@ class Math {
      * @return largest integer <= x
      */
     #discrete
-    #intrinsic
-    f32 floor(f32 x);
+    #overload
+    f32 floor(f32 x) {
+        return StrictMath.floorf(x);
+    }
 
     /**
      * Computes `b16` floor.
@@ -688,8 +792,10 @@ class Math {
      * @param x input value
      * @return largest integer <= x
      */
-    #intrinsic
-    b16 floor(b16 x);
+    #overload
+    b16 floor(b16 x) {
+        return (b16) StrictMath.floorf((f32) x);
+    }
 
     /**
      * Computes `f64` floor.
@@ -697,8 +803,10 @@ class Math {
      * @param x input value
      * @return largest integer <= x
      */
-    #intrinsic
-    f64 floor(f64 x);
+    #overload
+    f64 floor(f64 x) {
+        return StrictMath.floor(x);
+    }
 
     /**
      * Computes `f16` ceiling.
@@ -707,8 +815,9 @@ class Math {
      * @return smallest integer >= x
      */
     #discrete
-    #intrinsic
-    f16 ceil(f16 x);
+    f16 ceil(f16 x) {
+        return (f16) StrictMath.ceilf((f32) x);
+    }
 
     /**
      * Computes `f32` ceiling.
@@ -717,8 +826,10 @@ class Math {
      * @return smallest integer >= x
      */
     #discrete
-    #intrinsic
-    f32 ceil(f32 x);
+    #overload
+    f32 ceil(f32 x) {
+        return StrictMath.ceilf(x);
+    }
 
     /**
      * Computes `b16` ceiling.
@@ -726,8 +837,10 @@ class Math {
      * @param x input value
      * @return smallest integer >= x
      */
-    #intrinsic
-    b16 ceil(b16 x);
+    #overload
+    b16 ceil(b16 x) {
+        return (b16) StrictMath.ceilf((f32) x);
+    }
 
     /**
      * Computes `f64` ceiling.
@@ -735,8 +848,10 @@ class Math {
      * @param x input value
      * @return smallest integer >= x
      */
-    #intrinsic
-    f64 ceil(f64 x);
+    #overload
+    f64 ceil(f64 x) {
+        return StrictMath.ceil(x);
+    }
 
     /**
      * Computes `f16` rounding.
@@ -745,8 +860,9 @@ class Math {
      * @return rounded value
      */
     #discrete
-    #intrinsic
-    f16 round(f16 x);
+    f16 round(f16 x) {
+        return (f16) StrictMath.roundf((f32) x);
+    }
 
     /**
      * Computes `f32` rounding.
@@ -755,8 +871,10 @@ class Math {
      * @return rounded value
      */
     #discrete
-    #intrinsic
-    f32 round(f32 x);
+    #overload
+    f32 round(f32 x) {
+        return StrictMath.roundf(x);
+    }
 
     /**
      * Computes `b16` rounding.
@@ -764,8 +882,10 @@ class Math {
      * @param x input value
      * @return rounded value
      */
-    #intrinsic
-    b16 round(b16 x);
+    #overload
+    b16 round(b16 x) {
+        return (b16) StrictMath.roundf((f32) x);
+    }
 
     /**
      * Computes `f64` rounding.
@@ -773,8 +893,10 @@ class Math {
      * @param x input value
      * @return rounded value
      */
-    #intrinsic
-    f64 round(f64 x);
+    #overload
+    f64 round(f64 x) {
+        return StrictMath.round(x);
+    }
 
     /**
      * Computes `f16` truncation toward zero.
@@ -783,8 +905,9 @@ class Math {
      * @return truncated value
      */
     #discrete
-    #intrinsic
-    f16 trunc(f16 x);
+    f16 trunc(f16 x) {
+        return (f16) StrictMath.truncf((f32) x);
+    }
 
     /**
      * Computes `f32` truncation toward zero.
@@ -793,8 +916,10 @@ class Math {
      * @return truncated value
      */
     #discrete
-    #intrinsic
-    f32 trunc(f32 x);
+    #overload
+    f32 trunc(f32 x) {
+        return StrictMath.truncf(x);
+    }
 
     /**
      * Computes `b16` truncation toward zero.
@@ -802,8 +927,10 @@ class Math {
      * @param x input value
      * @return truncated value
      */
-    #intrinsic
-    b16 trunc(b16 x);
+    #overload
+    b16 trunc(b16 x) {
+        return (b16) StrictMath.truncf((f32) x);
+    }
 
     /**
      * Computes `f64` truncation toward zero.
@@ -811,8 +938,10 @@ class Math {
      * @param x input value
      * @return truncated value
      */
-    #intrinsic
-    f64 trunc(f64 x);
+    #overload
+    f64 trunc(f64 x) {
+        return StrictMath.trunc(x);
+    }
 
     /**
      * Computes `f16` minimum.
@@ -822,8 +951,12 @@ class Math {
      * @return minimum of a and b
      */
     #discrete
-    #intrinsic
-    f16 min(f16 a, f16 b);
+    f16 min(f16 a, f16 b) {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f32` minimum.
@@ -833,8 +966,13 @@ class Math {
      * @return minimum of a and b
      */
     #discrete
-    #intrinsic
-    f32 min(f32 a, f32 b);
+    #overload
+    f32 min(f32 a, f32 b) {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `b16` minimum.
@@ -843,8 +981,13 @@ class Math {
      * @param b second operand
      * @return minimum of a and b
      */
-    #intrinsic
-    b16 min(b16 a, b16 b);
+    #overload
+    b16 min(b16 a, b16 b) {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f64` minimum.
@@ -853,8 +996,13 @@ class Math {
      * @param b second operand
      * @return minimum of a and b
      */
-    #intrinsic
-    f64 min(f64 a, f64 b);
+    #overload
+    f64 min(f64 a, f64 b) {
+        if (a < b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f16` maximum.
@@ -864,8 +1012,12 @@ class Math {
      * @return maximum of a and b
      */
     #discrete
-    #intrinsic
-    f16 max(f16 a, f16 b);
+    f16 max(f16 a, f16 b) {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f32` maximum.
@@ -875,8 +1027,13 @@ class Math {
      * @return maximum of a and b
      */
     #discrete
-    #intrinsic
-    f32 max(f32 a, f32 b);
+    #overload
+    f32 max(f32 a, f32 b) {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `b16` maximum.
@@ -885,8 +1042,13 @@ class Math {
      * @param b second operand
      * @return maximum of a and b
      */
-    #intrinsic
-    b16 max(b16 a, b16 b);
+    #overload
+    b16 max(b16 a, b16 b) {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f64` maximum.
@@ -895,8 +1057,13 @@ class Math {
      * @param b second operand
      * @return maximum of a and b
      */
-    #intrinsic
-    f64 max(f64 a, f64 b);
+    #overload
+    f64 max(f64 a, f64 b) {
+        if (a > b) {
+            return a;
+        }
+        return b;
+    }
 
     /**
      * Computes `f16` clamp.
@@ -907,8 +1074,15 @@ class Math {
      * @return v constrained to [lo, hi]
      */
     #discrete
-    #intrinsic
-    f16 clamp(f16 v, f16 lo, f16 hi);
+    f16 clamp(f16 v, f16 lo, f16 hi) {
+        if (v < lo) {
+            return lo;
+        }
+        if (v > hi) {
+            return hi;
+        }
+        return v;
+    }
 
     /**
      * Computes `f32` clamp.
@@ -919,8 +1093,16 @@ class Math {
      * @return v constrained to [lo, hi]
      */
     #discrete
-    #intrinsic
-    f32 clamp(f32 v, f32 lo, f32 hi);
+    #overload
+    f32 clamp(f32 v, f32 lo, f32 hi) {
+        if (v < lo) {
+            return lo;
+        }
+        if (v > hi) {
+            return hi;
+        }
+        return v;
+    }
 
     /**
      * Computes `b16` clamp.
@@ -930,8 +1112,16 @@ class Math {
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
-    #intrinsic
-    b16 clamp(b16 v, b16 lo, b16 hi);
+    #overload
+    b16 clamp(b16 v, b16 lo, b16 hi) {
+        if (v < lo) {
+            return lo;
+        }
+        if (v > hi) {
+            return hi;
+        }
+        return v;
+    }
 
     /**
      * Computes `f64` clamp.
@@ -941,8 +1131,16 @@ class Math {
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
-    #intrinsic
-    f64 clamp(f64 v, f64 lo, f64 hi);
+    #overload
+    f64 clamp(f64 v, f64 lo, f64 hi) {
+        if (v < lo) {
+            return lo;
+        }
+        if (v > hi) {
+            return hi;
+        }
+        return v;
+    }
 
     /**
      * Computes `f16` linear interpolation.
@@ -953,8 +1151,9 @@ class Math {
      * @return a + t * (b - a)
      */
     #discrete
-    #intrinsic
-    f16 lerp(f16 a, f16 b, f16 t);
+    f16 lerp(f16 a, f16 b, f16 t) {
+        return a + (t * (b - a));
+    }
 
     /**
      * Computes `f32` linear interpolation.
@@ -965,8 +1164,10 @@ class Math {
      * @return a + t * (b - a)
      */
     #discrete
-    #intrinsic
-    f32 lerp(f32 a, f32 b, f32 t);
+    #overload
+    f32 lerp(f32 a, f32 b, f32 t) {
+        return a + (t * (b - a));
+    }
 
     /**
      * Computes `b16` linear interpolation.
@@ -976,8 +1177,10 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #intrinsic
-    b16 lerp(b16 a, b16 b, b16 t);
+    #overload
+    b16 lerp(b16 a, b16 b, b16 t) {
+        return a + (t * (b - a));
+    }
 
     /**
      * Computes `f64` linear interpolation.
@@ -987,8 +1190,10 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
-    #intrinsic
-    f64 lerp(f64 a, f64 b, f64 t);
+    #overload
+    f64 lerp(f64 a, f64 b, f64 t) {
+        return a + (t * (b - a));
+    }
 
     /**
      * Computes `f16` sign.
@@ -997,8 +1202,15 @@ class Math {
      * @return unit sign of v (-1, 0, or 1)
      */
     #discrete
-    #intrinsic
-    f16 sign(f16 v);
+    f16 sign(f16 v) {
+        if (v > ((f16) 0.0)) {
+            return ((f16) 1.0);
+        }
+        if (v < ((f16) 0.0)) {
+            return ((f16) -1.0);
+        }
+        return ((f16) 0.0);
+    }
 
     /**
      * Computes `f32` sign.
@@ -1007,8 +1219,16 @@ class Math {
      * @return unit sign of v (-1, 0, or 1)
      */
     #discrete
-    #intrinsic
-    f32 sign(f32 v);
+    #overload
+    f32 sign(f32 v) {
+        if (v > 0.0f) {
+            return 1.0f;
+        }
+        if (v < 0.0f) {
+            return -1.0f;
+        }
+        return 0.0f;
+    }
 
     /**
      * Computes `b16` sign.
@@ -1016,8 +1236,16 @@ class Math {
      * @param v input value
      * @return unit sign of v (-1, 0, or 1)
      */
-    #intrinsic
-    b16 sign(b16 v);
+    #overload
+    b16 sign(b16 v) {
+        if (v > ((b16) 0.0)) {
+            return ((b16) 1.0);
+        }
+        if (v < ((b16) 0.0)) {
+            return ((b16) -1.0);
+        }
+        return ((b16) 0.0);
+    }
 
     /**
      * Computes `f64` sign.
@@ -1025,8 +1253,16 @@ class Math {
      * @param v input value
      * @return unit sign of v (-1, 0, or 1)
      */
-    #intrinsic
-    f64 sign(f64 v);
+    #overload
+    f64 sign(f64 v) {
+        if (v > 0.0d) {
+            return 1.0d;
+        }
+        if (v < 0.0d) {
+            return -1.0d;
+        }
+        return 0.0d;
+    }
 
     /**
      * Computes `f16` Hermite smoothstep.
@@ -1037,8 +1273,19 @@ class Math {
      * @return smoothly interpolated value in [0, 1]
      */
     #discrete
-    #intrinsic
-    f16 smoothstep(f16 edge0, f16 edge1, f16 x);
+    f16 smoothstep(f16 edge0, f16 edge1, f16 x) {
+        f16 span = edge1 - edge0;
+        if (span == ((f16) 0.0)) {
+            return ((f16) 0.0);
+        }
+        f16 t = (x - edge0) / span;
+        if (t < ((f16) 0.0)) {
+            t = ((f16) 0.0);
+        } else if (t > ((f16) 1.0)) {
+            t = ((f16) 1.0);
+        }
+        return t * t * (((f16) 3.0) - (((f16) 2.0) * t));
+    }
 
     /**
      * Computes `f32` Hermite smoothstep.
@@ -1049,8 +1296,20 @@ class Math {
      * @return smoothly interpolated value in [0, 1]
      */
     #discrete
-    #intrinsic
-    f32 smoothstep(f32 edge0, f32 edge1, f32 x);
+    #overload
+    f32 smoothstep(f32 edge0, f32 edge1, f32 x) {
+        f32 span = edge1 - edge0;
+        if (span == 0.0f) {
+            return 0.0f;
+        }
+        f32 t = (x - edge0) / span;
+        if (t < 0.0f) {
+            t = 0.0f;
+        } else if (t > 1.0f) {
+            t = 1.0f;
+        }
+        return t * t * (3.0f - (2.0f * t));
+    }
 
     /**
      * Computes `b16` Hermite smoothstep.
@@ -1060,8 +1319,20 @@ class Math {
      * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
-    #intrinsic
-    b16 smoothstep(b16 edge0, b16 edge1, b16 x);
+    #overload
+    b16 smoothstep(b16 edge0, b16 edge1, b16 x) {
+        b16 span = edge1 - edge0;
+        if (span == ((b16) 0.0)) {
+            return ((b16) 0.0);
+        }
+        b16 t = (x - edge0) / span;
+        if (t < ((b16) 0.0)) {
+            t = ((b16) 0.0);
+        } else if (t > ((b16) 1.0)) {
+            t = ((b16) 1.0);
+        }
+        return t * t * (((b16) 3.0) - (((b16) 2.0) * t));
+    }
 
     /**
      * Computes `f64` Hermite smoothstep.
@@ -1071,8 +1342,20 @@ class Math {
      * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
-    #intrinsic
-    f64 smoothstep(f64 edge0, f64 edge1, f64 x);
+    #overload
+    f64 smoothstep(f64 edge0, f64 edge1, f64 x) {
+        f64 span = edge1 - edge0;
+        if (span == 0.0d) {
+            return 0.0d;
+        }
+        f64 t = (x - edge0) / span;
+        if (t < 0.0d) {
+            t = 0.0d;
+        } else if (t > 1.0d) {
+            t = 1.0d;
+        }
+        return t * t * (3.0d - (2.0d * t));
+    }
 
     /**
      * Computes `f16` degrees-to-radians conversion.
@@ -1092,6 +1375,7 @@ class Math {
      * @return angle in radians
      */
     #discrete
+    #overload
     f32 toRadians(f32 deg) {
         return deg * 0.017453292519943295f;
     }
@@ -1102,6 +1386,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     b16 toRadians(b16 deg) {
         return deg * ((b16) 0.017453292519943295);
     }
@@ -1112,6 +1397,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     f64 toRadians(f64 deg) {
         return deg * 0.017453292519943295;
     }
@@ -1134,6 +1420,7 @@ class Math {
      * @return angle in degrees
      */
     #discrete
+    #overload
     f32 toDegrees(f32 rad) {
         return rad * 57.29577951308232f;
     }
@@ -1144,6 +1431,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     b16 toDegrees(b16 rad) {
         return rad * ((b16) 57.29577951308232);
     }
@@ -1154,6 +1442,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     f64 toDegrees(f64 rad) {
         return rad * 57.29577951308232;
     }
@@ -1174,6 +1463,7 @@ class Math {
      * @param x angle in radians
      * @return approximate sin(x)
      */
+    #overload
     f32 fsin(f32 x) {
         return FastMath.sin(x);
     }
@@ -1184,6 +1474,7 @@ class Math {
      * @param x angle in radians
      * @return approximate sin(x)
      */
+    #overload
     f64 fsin(f64 x) {
         return FastMath.sin(x);
     }
@@ -1204,6 +1495,7 @@ class Math {
      * @param x angle in radians
      * @return approximate cos(x)
      */
+    #overload
     f32 fcos(f32 x) {
         return FastMath.cos(x);
     }
@@ -1214,6 +1506,7 @@ class Math {
      * @param x angle in radians
      * @return approximate cos(x)
      */
+    #overload
     f64 fcos(f64 x) {
         return FastMath.cos(x);
     }
@@ -1234,6 +1527,7 @@ class Math {
      * @param x angle in radians
      * @return approximate tan(x)
      */
+    #overload
     f32 ftan(f32 x) {
         return FastMath.tan(x);
     }
@@ -1244,6 +1538,7 @@ class Math {
      * @param x angle in radians
      * @return approximate tan(x)
      */
+    #overload
     f64 ftan(f64 x) {
         return FastMath.tan(x);
     }
@@ -1264,6 +1559,7 @@ class Math {
      * @param x input value
      * @return approximate atan(x) in radians
      */
+    #overload
     f32 fatan(f32 x) {
         return FastMath.atan(x);
     }
@@ -1274,6 +1570,7 @@ class Math {
      * @param x input value
      * @return approximate atan(x) in radians
      */
+    #overload
     f64 fatan(f64 x) {
         return FastMath.atan(x);
     }
@@ -1296,6 +1593,7 @@ class Math {
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
+    #overload
     f32 fatan2(f32 y, f32 x) {
         return FastMath.atan2(y, x);
     }
@@ -1307,6 +1605,7 @@ class Math {
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
+    #overload
     f64 fatan2(f64 y, f64 x) {
         return FastMath.atan2(y, x);
     }
@@ -1327,6 +1626,7 @@ class Math {
      * @param x input value
      * @return approximate 1 / sqrt(x)
      */
+    #overload
     f32 finvSqrt(f32 x) {
         return FastMath.invSqrt(x);
     }
@@ -1337,6 +1637,7 @@ class Math {
      * @param x input value
      * @return approximate 1 / sqrt(x)
      */
+    #overload
     f64 finvSqrt(f64 x) {
         return FastMath.invSqrt(x);
     }
@@ -1357,6 +1658,7 @@ class Math {
      * @param x input value
      * @return 1 / x, or 0 if x == 0
      */
+    #overload
     f32 finv(f32 x) {
         return FastMath.inv(x);
     }
@@ -1367,6 +1669,7 @@ class Math {
      * @param x input value
      * @return 1 / x, or 0 if x == 0
      */
+    #overload
     f64 finv(f64 x) {
         return FastMath.inv(x);
     }
@@ -1387,6 +1690,7 @@ class Math {
      * @param x input value
      * @return |x|
      */
+    #overload
     f32 fabs(f32 x) {
         return FastMath.abs(x);
     }
@@ -1397,6 +1701,7 @@ class Math {
      * @param x input value
      * @return |x|
      */
+    #overload
     f64 fabs(f64 x) {
         return FastMath.abs(x);
     }
@@ -1417,6 +1722,7 @@ class Math {
      * @param x input value
      * @return rounded value
      */
+    #overload
     f32 fround(f32 x) {
         return FastMath.round(x);
     }
@@ -1427,6 +1733,7 @@ class Math {
      * @param x input value
      * @return rounded value
      */
+    #overload
     f64 fround(f64 x) {
         return FastMath.round(x);
     }
@@ -1451,6 +1758,7 @@ class Math {
      * @param max inclusive upper bound
      * @return clamped value
      */
+    #overload
     f32 fclamp(f32 val, f32 min, f32 max) {
         return FastMath.clamp(val, min, max);
     }
@@ -1463,6 +1771,7 @@ class Math {
      * @param max inclusive upper bound
      * @return clamped value
      */
+    #overload
     f64 fclamp(f64 val, f64 min, f64 max) {
         return FastMath.clamp(val, min, max);
     }
@@ -1487,6 +1796,7 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
+    #overload
     f32 flerp(f32 a, f32 b, f32 t) {
         return FastMath.lerp(a, b, t);
     }
@@ -1499,6 +1809,7 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
+    #overload
     f64 flerp(f64 a, f64 b, f64 t) {
         return FastMath.lerp(a, b, t);
     }
@@ -1523,6 +1834,7 @@ class Math {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
+    #overload
     bool fapproxEqual(f32 a, f32 b, f32 epsilon) {
         return FastMath.approxEqual(a, b, epsilon);
     }
@@ -1535,6 +1847,7 @@ class Math {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
+    #overload
     bool fapproxEqual(f64 a, f64 b, f64 epsilon) {
         return FastMath.approxEqual(a, b, epsilon);
     }
@@ -1555,6 +1868,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     f32 ftoRadians(f32 deg) {
         return FastMath.toRadians(deg);
     }
@@ -1565,6 +1879,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     f64 ftoRadians(f64 deg) {
         return FastMath.toRadians(deg);
     }
@@ -1585,6 +1900,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     f32 ftoDegrees(f32 rad) {
         return FastMath.toDegrees(rad);
     }
@@ -1595,6 +1911,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     f64 ftoDegrees(f64 rad) {
         return FastMath.toDegrees(rad);
     }
@@ -1615,6 +1932,7 @@ class Math {
      * @param x input value
      * @return approximate sqrt(x)
      */
+    #overload
     f32 fsqrt(f32 x) {
         return FastMath.sqrt(x);
     }
@@ -1625,6 +1943,7 @@ class Math {
      * @param x input value
      * @return approximate sqrt(x)
      */
+    #overload
     f64 fsqrt(f64 x) {
         return FastMath.sqrt(x);
     }
@@ -1645,6 +1964,7 @@ class Math {
      * @param x positive input value
      * @return approximate ln(x)
      */
+    #overload
     f32 flog(f32 x) {
         return FastMath.log(x);
     }
@@ -1655,6 +1975,7 @@ class Math {
      * @param x positive input value
      * @return approximate ln(x)
      */
+    #overload
     f64 flog(f64 x) {
         return FastMath.log(x);
     }
@@ -1675,6 +1996,7 @@ class Math {
      * @param x exponent value
      * @return approximate e^x
      */
+    #overload
     f32 fexp(f32 x) {
         return FastMath.exp(x);
     }
@@ -1685,6 +2007,7 @@ class Math {
      * @param x exponent value
      * @return approximate e^x
      */
+    #overload
     f64 fexp(f64 x) {
         return FastMath.exp(x);
     }
@@ -1707,6 +2030,7 @@ class Math {
      * @param exp exponent value
      * @return approximate base raised to exp
      */
+    #overload
     f32 fpow(f32 base, f32 exp) {
         return FastMath.pow(base, exp);
     }
@@ -1718,13 +2042,14 @@ class Math {
      * @param exp exponent value
      * @return approximate base raised to exp
      */
+    #overload
     f64 fpow(f64 base, f64 exp) {
         return FastMath.pow(base, exp);
     }
 
     /**
-     * Rebases a Q32.32 fixed-point `vec2q` world position relative to `origin`
-     * and converts the local delta to single-precision `vec2f`.
+     * Rebases a Q32.32 fixed-point `vec2<fix64>` world position relative to
+     * `origin` and converts the local delta to single-precision `vec2<f32>`.
      *
      * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
      * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
@@ -1732,16 +2057,17 @@ class Math {
      *
      * @param pos    world-space position in Q32.32 fixed point
      * @param origin local camera or frame origin in Q32.32 fixed point
-     * @return camera-relative delta as `vec2f`
+     * @return camera-relative delta as `vec2<f32>`
      */
     #discrete
-    vec2f rebase(vec2q pos, vec2q origin) {
-        return (vec2f) (pos - origin);
+    vec2<f32> rebase(vec2<fix64> pos, vec2<fix64> origin) {
+        vec2<fix64> d = pos - origin;
+        return vec2<f32>((f32) d.x, (f32) d.y);
     }
 
     /**
-     * Rebases a Q32.32 fixed-point `vec3q` world position relative to `origin`
-     * and converts the local delta to single-precision `vec3f`.
+     * Rebases a Q32.32 fixed-point `vec3<fix64>` world position relative to
+     * `origin` and converts the local delta to single-precision `vec3<f32>`.
      *
      * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
      * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
@@ -1749,16 +2075,18 @@ class Math {
      *
      * @param pos    world-space position in Q32.32 fixed point
      * @param origin local camera or frame origin in Q32.32 fixed point
-     * @return camera-relative delta as `vec3f`
+     * @return camera-relative delta as `vec3<f32>`
      */
     #discrete
-    vec3f rebase(vec3q pos, vec3q origin) {
-        return (vec3f) (pos - origin);
+    #overload
+    vec3<f32> rebase(vec3<fix64> pos, vec3<fix64> origin) {
+        vec3<fix64> d = pos - origin;
+        return vec3<f32>((f32) d.x, (f32) d.y, (f32) d.z);
     }
 
     /**
-     * Rebases a Q32.32 fixed-point `vec4q` world position relative to `origin`
-     * and converts the local delta to single-precision `vec4f`.
+     * Rebases a Q32.32 fixed-point `vec4<fix64>` world position relative to
+     * `origin` and converts the local delta to single-precision `vec4<f32>`.
      *
      * Subtracts `origin` from `pos` in full Q32.32 precision before scaling to
      * `f32`, avoiding precision loss at large world coordinates. Runs in O(1)
@@ -1766,10 +2094,12 @@ class Math {
      *
      * @param pos    world-space position in Q32.32 fixed point
      * @param origin local camera or frame origin in Q32.32 fixed point
-     * @return camera-relative delta as `vec4f`
+     * @return camera-relative delta as `vec4<f32>`
      */
     #discrete
-    vec4f rebase(vec4q pos, vec4q origin) {
-        return (vec4f) (pos - origin);
+    #overload
+    vec4<f32> rebase(vec4<fix64> pos, vec4<fix64> origin) {
+        vec4<fix64> d = pos - origin;
+        return vec4<f32>((f32) d.x, (f32) d.y, (f32) d.z, (f32) d.w);
     }
 }

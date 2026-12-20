@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
  * Immutable half-open integer interval `[min, max)` (`#final i64 min, max`) with
@@ -52,8 +52,8 @@
  *
  * @field min inclusive lower bound
  * @field max exclusive upper bound
- * @see core.lang.Number
- * @see core.lang.Rectangle
+ * @see vex.lang.Number
+ * @see vex.lang.Rectangle
  */
 class Range {
     struct {

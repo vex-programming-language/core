@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.UTF8
+#import vex.lang.UTF8
 
 /**
  * Utility library for immutable, NUL-terminated UTF-8 `string` values.
@@ -65,8 +65,8 @@
  * deconstruct(parts);
  * ```
  *
- * @see core.lang.UTF8
- * @see core.re.StringBuilder
+ * @see vex.lang.UTF8
+ * @see vex.re.StringBuilder
  */
 class String {
     /**
@@ -86,7 +86,7 @@ class String {
         if (total == 0) {
             return "";
         }
-        utf8[] out = utf8[total];
+        array<utf8> out = Array(total);
         bytes pos = 0;
         for (bytes i = 0; i < parts.len; i++) {
             string p = parts[i];
@@ -97,7 +97,7 @@ class String {
                 }
             }
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**
@@ -125,7 +125,7 @@ class String {
         if (total == 0) {
             return "";
         }
-        utf8[] out = utf8[total];
+        array<utf8> out = Array(total);
         bytes pos = 0;
         for (bytes i = 0; i < parts.len; i++) {
             if (i > 0 && sep != null) {
@@ -142,7 +142,7 @@ class String {
                 }
             }
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**
@@ -152,9 +152,10 @@ class String {
      * @param delim delimiter byte
      * @return string[] slice of segments
      */
-    string[] split(string text, utf8 delim) {
+    array<string> split(string text, utf8 delim) {
         if (text == null) {
-            return string[0];
+            array<string> emptySlice = Array(0);
+            return emptySlice;
         }
         bytes n = text.len;
         bytes count = 1;
@@ -163,7 +164,7 @@ class String {
                 count = count + 1;
             }
         }
-        string[] out = string[count];
+        array<string> out = Array(count);
         bytes segIdx = 0;
         bytes start = 0;
         for (bytes i = 0; i <= n; i++) {
@@ -192,9 +193,10 @@ class String {
      * @param text source string
      * @return string[] slice of lines
      */
-    string[] splitLine(string text) {
+    array<string> splitLine(string text) {
         if (text == null || text.len == 0) {
-            return string[0];
+            array<string> emptySlice = Array(0);
+            return emptySlice;
         }
         bytes n = text.len;
         bytes count = 1;
@@ -203,7 +205,7 @@ class String {
                 count = count + 1;
             }
         }
-        string[] out = string[count];
+        array<string> out = Array(count);
         bytes lineIdx = 0;
         bytes start = 0;
         for (bytes i = 0; i <= n; i++) {
@@ -518,7 +520,7 @@ class String {
         if (text == null || text.len == 0) {
             return "";
         }
-        utf8[] out = utf8[text.len];
+        array<utf8> out = Array(text.len);
         for (bytes i = 0; i < text.len; i++) {
             u8 c = (u8) text[i];
             if (c >= (u8) 'a' && c <= (u8) 'z') {
@@ -526,7 +528,7 @@ class String {
             }
             out[i] = (utf8) c;
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**
@@ -539,7 +541,7 @@ class String {
         if (text == null || text.len == 0) {
             return "";
         }
-        utf8[] out = utf8[text.len];
+        array<utf8> out = Array(text.len);
         for (bytes i = 0; i < text.len; i++) {
             u8 c = (u8) text[i];
             if (c >= (u8) 'A' && c <= (u8) 'Z') {
@@ -547,7 +549,7 @@ class String {
             }
             out[i] = (utf8) c;
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**
@@ -562,7 +564,7 @@ class String {
             return "";
         }
         bytes total = text.len * count;
-        utf8[] out = utf8[total];
+        array<utf8> out = Array(total);
         bytes pos = 0;
         for (bytes c = 0; c < count; c++) {
             for (bytes i = 0; i < text.len && pos < out.len; i++) {
@@ -570,7 +572,7 @@ class String {
                 pos = pos + 1;
             }
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**

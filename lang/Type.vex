@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
  * Universal immutable runtime type descriptor covering every vex lang type:
@@ -62,9 +62,10 @@
  * @field size        byte size of values of this type
  * @field isClass     true when this type is a class
  * @field isPrimitive true when this type is a built-in primitive
- * @see core.lang.Class
- * @see core.primitive.Coexist
- * @see core.lang.Object
+ * @see vex.lang.Class
+ * @see vex.primitive.Coexist
+ * @see vex.lang.Object
+ * @see vex.error.IoError
  */
 class Type {
     struct {

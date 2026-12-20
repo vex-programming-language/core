@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.DateTime
+#import vex.lang.DateTime
 
 /**
  * Proleptic Gregorian calendar arithmetic and weekday helpers operating on UTC `DateTime`.
@@ -56,8 +56,8 @@
  * deconstruct(dt);
  * ```
  *
- * @see core.lang.DateTime
- * @see core.lang.Clock
+ * @see vex.lang.DateTime
+ * @see vex.lang.Clock
  */
 class Calendar {
     /**

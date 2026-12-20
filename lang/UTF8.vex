@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
  * Operations on 8-bit UTF-8 code units (`utf8`) and mutable byte buffers (`utf8[]`).
@@ -58,8 +58,8 @@
  * deconstruct(buf);
  * ```
  *
- * @see core.lang.String
- * @see core.re.StringBuilder
+ * @see vex.lang.String
+ * @see vex.re.StringBuilder
  */
 class UTF8 {
     /**
@@ -85,7 +85,7 @@ class UTF8 {
      * @param s source immutable string (null or "" returns an empty utf8[] slice)
      * @return newly allocated mutable utf8[] copy
      * @see UTF8.toString
-     * @see core.lang.String.toUtf8
+     * @see vex.lang.String.toUtf8
      */
     #intrinsic utf8[] fromString(string s);
 
@@ -98,8 +98,8 @@ class UTF8 {
      * @param buf source utf8[] buffer
      * @return newly allocated utf8[] copy with identical length and bytes
      */
-    utf8[] copy(utf8[] buf) {
-        utf8[] out = utf8[buf.len];
+    array<utf8> copy(utf8[] buf) {
+        array<utf8> out = Array(buf.len);
         for (bytes i = 0; i < buf.len; ++i) {
             out[i] = buf[i];
         }

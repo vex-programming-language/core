@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 /**
  * Relational and Structure-of-Arrays (SoA) database join operations over `i64[]`
@@ -64,7 +64,7 @@
  * deconstruct(leftPairs);
  * ```
  *
- * @see core.primitive.Array
+ * @see vex.primitive.Array
  */
 class Struct {
     /**
@@ -74,7 +74,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] innerJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> innerJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -83,7 +83,7 @@ class Struct {
                 }
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -109,7 +109,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] join(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> join(i64[] leftKeys, i64[] rightKeys) {
         return innerJoin(leftKeys, rightKeys);
     }
 
@@ -122,7 +122,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] leftJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> leftJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -136,7 +136,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -176,7 +176,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] rightJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> rightJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes j = 0; j < rightKeys.len; j++) {
             bool matched = false;
@@ -190,7 +190,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes j = 0; j < rightKeys.len; j++) {
             bool matched = false;
@@ -231,7 +231,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] fullJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> fullJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -257,7 +257,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -315,7 +315,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return matching left row indices in a caller-owned `i64[]`
      */
-    i64[] semiJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> semiJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -325,7 +325,7 @@ class Struct {
                 }
             }
         }
-        i64[] out = i64[count];
+        array<i64> out = Array(count);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -349,7 +349,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return unmatched left row indices in a caller-owned `i64[]`
      */
-    i64[] antiJoin(i64[] leftKeys, i64[] rightKeys) {
+    array<i64> antiJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -363,7 +363,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count];
+        array<i64> out = Array(count);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -390,7 +390,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] innerJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> innerJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -399,7 +400,7 @@ class Struct {
                 }
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -425,7 +426,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] join(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> join(string[] leftKeys, string[] rightKeys) {
         return innerJoin(leftKeys, rightKeys);
     }
 
@@ -438,7 +440,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] leftJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> leftJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -452,7 +455,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -492,7 +495,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] rightJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> rightJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes j = 0; j < rightKeys.len; j++) {
             bool matched = false;
@@ -506,7 +510,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes j = 0; j < rightKeys.len; j++) {
             bool matched = false;
@@ -547,7 +551,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
-    i64[] fullJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> fullJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -573,7 +578,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count * 2];
+        array<i64> out = Array(count * 2);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -631,7 +636,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return matching left row indices in a caller-owned `i64[]`
      */
-    i64[] semiJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> semiJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -641,7 +647,7 @@ class Struct {
                 }
             }
         }
-        i64[] out = i64[count];
+        array<i64> out = Array(count);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             for (bytes j = 0; j < rightKeys.len; j++) {
@@ -665,7 +671,8 @@ class Struct {
      * @param rightKeys right-side string key column
      * @return unmatched left row indices in a caller-owned `i64[]`
      */
-    i64[] antiJoin(string[] leftKeys, string[] rightKeys) {
+    #overload
+    array<i64> antiJoin(string[] leftKeys, string[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;
@@ -679,7 +686,7 @@ class Struct {
                 count = count + 1;
             }
         }
-        i64[] out = i64[count];
+        array<i64> out = Array(count);
         bytes pos = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
             bool matched = false;

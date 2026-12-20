@@ -16,7 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
+
+#import vex.lang.System
 
 /**
  * UTC calendar date/time value decomposed from Unix epoch milliseconds.
@@ -32,7 +34,7 @@
  * Stores `i64 epochMillis` alongside the eight decomposed `i32` UTC fields. `setEpochMillis`
  * converts negative and non-negative timestamps using Euclidean floor division and
  * Hinnant's proleptic Gregorian civil-from-days algorithm. `set(self)` reads the host
- * realtime clock via the class-private `#extern "shim/time_os.h"` `vex_time_wall_millis()`.
+ * realtime clock via `core.lang.System.wallClockMillis()` with zero C shims.
  *
  * Memory, Ownership & `#hotcode`:
  * `construct` allocates the instance handle in the active arena (not `#hotcode`-safe);
@@ -48,7 +50,7 @@
  *   leap seconds, or string parsing/formatting.
  * - Host wall clock (`set`) is non-monotonic and may jump on NTP or system clock changes.
  * - Not thread-safe; synchronize external mutations across threads.
- * - `#extern "shim/time_os.h"` is class-private and not callable outside `DateTime`.
+ * - Wall-clock capture delegates to `core.lang.System` with zero C shim dependencies.
  *
  * Example:
  * ```vex
@@ -68,14 +70,11 @@
  * @field second      UTC second (0-59)
  * @field millisecond millisecond component (0-999)
  * @field dayOfWeek   ISO-8601 weekday (1 = Monday .. 7 = Sunday)
- * @see core.lang.Calendar
- * @see core.lang.Clock
- * @see core.lang.Nanotime
+ * @see vex.lang.Calendar
+ * @see vex.lang.Clock
+ * @see vex.lang.Nanotime
  */
 class DateTime {
-    #extern "shim/time_os.h" {
-        u64 vex_time_wall_millis();
-    }
 
     struct {
         i64 epochMillis,
@@ -193,7 +192,7 @@ class DateTime {
      * @param self target DateTime
      */
     fn set(self) {
-        DateTime.setEpochMillis(self, (i64) vex_time_wall_millis());
+        DateTime.setEpochMillis(self, (i64) System.wallClockMillis());
     }
 
     /**

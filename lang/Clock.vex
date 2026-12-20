@@ -16,9 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.re.SpinLock
+#import vex.re.SpinLock
+#import vex.lang.System
 
 /**
  * Thread-safe monotonic simulation clock with pause, time scaling, and seqlock reads.
@@ -28,22 +29,22 @@
  * for raw unscaled monotonic timestamps or `DateTime` for UTC calendar dates.
  *
  * How it works:
- * - Captures monotonic nanoseconds (`vex_time_mono_nanos`) and a wall-clock anchor
- *   (`vex_time_wall_millis`) via class-private `#extern "shim/time_os.h"`.
+ * - Captures monotonic nanoseconds (`System.monotonicNanos`) and a wall-clock anchor
+ *   (`System.wallClockMillis`) directly through `core.lang.System` with zero C shims.
  * - Writers (`stepNanos`, `setTimeScale`, `setPaused`, `reset`) serialize via `SpinLock`
  *   and bracket mutations with odd/even increments of `atomic<u64> seq`.
  * - Readers (`timeScale`, `isPaused`, `virtualTimeMillis`, `virtualNanos`, `virtualSeconds`,
- *   `baseRealMillis`) retry a seqlock loop (yielding via `vex_time_yield`) until two even
+ *   `baseRealMillis`) retry a seqlock loop (yielding via `System.yieldThread`) until two even
  *   `seq` readings match.
  *
  * Memory, Ownership & `#hotcode`:
  * - `construct` allocates the `Clock` handle and its internal `SpinLock` in the active arena
  *   (not `#hotcode`-safe).
- * - All post-construction tick, query, pause, scale, and reset methods perform zero arena
- *   allocations (`#hotcode`-safe). Call `close(self)` before `deconstruct(clk)`.
+ * - All post-construction tick, query, pause, scale, and reset methods delegate to
+ *   `core.lang.System`. Call `close(self)` before `deconstruct(clk)`.
  *
  * Scope and Limitations:
- * - `#extern "shim/time_os.h"` is strictly class-private.
+ * - Delegates OS clock reads and thread yields to `core.lang.System` with zero C shim files.
  * - Writer methods use non-blocking `SpinLock.tryLock(self.writeLock, 0)`: if another writer
  *   holds `writeLock`, `stepNanos` returns `0` and `setTimeScale`/`setPaused`/`reset` return
  *   without applying the update.
@@ -66,17 +67,11 @@
  * @field lastTickRealNanos previous tick monotonic nanosecond reading
  * @field virtualTimeNanos  accumulated scaled virtual nanoseconds
  * @field paused            freezes accrual when true
- * @see core.lang.Nanotime
- * @see core.lang.Timer
- * @see core.lang.DateTime
+ * @see vex.lang.Nanotime
+ * @see vex.lang.Timer
+ * @see vex.lang.DateTime
  */
 class Clock {
-    #extern "shim/time_os.h" {
-        u64 vex_time_mono_nanos();
-        u64 vex_time_wall_millis();
-        fn vex_time_yield();
-    }
-
     #final u64 U64_MAX = 0xFFFFFFFFFFFFFFFF;
 
     struct {
@@ -99,8 +94,8 @@ class Clock {
         self.seq = ((u64) 0);
         self.writeLock = SpinLock();
         self.timeScale = 1.0;
-        self.baseRealMillis = vex_time_wall_millis();
-        self.lastTickRealNanos = vex_time_mono_nanos();
+        self.baseRealMillis = System.wallClockMillis();
+        self.lastTickRealNanos = System.monotonicNanos();
         self.virtualTimeNanos = 0;
         self.paused = false;
     }
@@ -185,7 +180,7 @@ class Clock {
      * @return scaled delta in nanoseconds (0 when paused)
      */
     u64 stepNanos(self) {
-        u64 now = vex_time_mono_nanos();
+        u64 now = System.monotonicNanos();
         if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
             return 0;
         }
@@ -221,7 +216,7 @@ class Clock {
         if (!Clock.isFinite(scale) || scale < 0.0) {
             return;
         }
-        u64 now = vex_time_mono_nanos();
+        u64 now = System.monotonicNanos();
         if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
             return;
         }
@@ -244,7 +239,7 @@ class Clock {
         for (;;) {
             u64 s1 = self.seq;
             if ((s1 & 1) != 0) {
-                vex_time_yield();
+                System.yieldThread();
                 continue;
             }
             f64 sc = self.timeScale;
@@ -265,7 +260,7 @@ class Clock {
      * @param paused true to freeze accrual
      */
     fn setPaused(self, bool paused) {
-        u64 now = vex_time_mono_nanos();
+        u64 now = System.monotonicNanos();
         if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
             return;
         }
@@ -288,7 +283,7 @@ class Clock {
         for (;;) {
             u64 s1 = self.seq;
             if ((s1 & 1) != 0) {
-                vex_time_yield();
+                System.yieldThread();
                 continue;
             }
             bool pa = self.paused;
@@ -311,7 +306,7 @@ class Clock {
         for (;;) {
             u64 s1 = self.seq;
             if ((s1 & 1) != 0) {
-                vex_time_yield();
+                System.yieldThread();
                 continue;
             }
             u64 vn = self.virtualTimeNanos;
@@ -338,7 +333,7 @@ class Clock {
         for (;;) {
             u64 s1 = self.seq;
             if ((s1 & 1) != 0) {
-                vex_time_yield();
+                System.yieldThread();
                 continue;
             }
             vn = self.virtualTimeNanos;
@@ -354,7 +349,7 @@ class Clock {
         if (pa) {
             return vn;
         }
-        u64 now = vex_time_mono_nanos();
+        u64 now = System.monotonicNanos();
         if (now <= lr) {
             return vn;
         }
@@ -389,7 +384,7 @@ class Clock {
         for (;;) {
             u64 s1 = self.seq;
             if ((s1 & 1) != 0) {
-                vex_time_yield();
+                System.yieldThread();
                 continue;
             }
             u64 bm = self.baseRealMillis;
@@ -408,8 +403,8 @@ class Clock {
      * @param self target Clock
      */
     fn reset(self) {
-        u64 wall = vex_time_wall_millis();
-        u64 mono = vex_time_mono_nanos();
+        u64 wall = System.wallClockMillis();
+        u64 mono = System.monotonicNanos();
         if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
             return;
         }

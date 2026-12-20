@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
-#import core.lang.StrictMath
+#import vex.lang.StrictMath
 
 /**
  * Numerically stable descriptive and online statistics utility over `f64[]` (and
@@ -62,8 +62,8 @@
  * deconstruct(xs);
  * ```
  *
- * @see core.lang.StrictMath
- * @see core.primitive.Array
+ * @see vex.lang.StrictMath
+ * @see vex.primitive.Array
  */
 class Stats {
     /**
@@ -676,12 +676,12 @@ class Stats {
         if (values.len < 1) {
             return 0.0d;
         }
-        f64[] copy = f64[values.len];
+        array<f64> copy = Array(values.len);
         for (bytes i = 0; i < values.len && i < copy.len; i++) {
             copy[i] = values[i];
         }
-        Stats.sortF64InPlace(copy);
-        f64 res = Stats.percentileSorted(copy, p);
+        Stats.sortF64InPlace(copy.view());
+        f64 res = Stats.percentileSorted(copy.view(), p);
         deconstruct(copy);
         return res;
     }
@@ -712,13 +712,13 @@ class Stats {
         if (values.len < 1) {
             return 0.0d;
         }
-        f64[] copy = f64[values.len];
+        array<f64> copy = Array(values.len);
         for (bytes i = 0; i < values.len && i < copy.len; i++) {
             copy[i] = values[i];
         }
-        Stats.sortF64InPlace(copy);
-        f64 q1 = Stats.percentileSorted(copy, 25.0d);
-        f64 q3 = Stats.percentileSorted(copy, 75.0d);
+        Stats.sortF64InPlace(copy.view());
+        f64 q1 = Stats.percentileSorted(copy.view(), 25.0d);
+        f64 q3 = Stats.percentileSorted(copy.view(), 75.0d);
         deconstruct(copy);
         return q3 - q1;
     }
@@ -738,12 +738,12 @@ class Stats {
             return 0.0d;
         }
         f64 med = Stats.median(values);
-        f64[] devs = f64[values.len];
+        array<f64> devs = Array(values.len);
         for (bytes i = 0; i < values.len && i < devs.len; i++) {
             devs[i] = StrictMath.abs(values[i] - med);
         }
-        Stats.sortF64InPlace(devs);
-        f64 res = Stats.percentileSorted(devs, 50.0d);
+        Stats.sortF64InPlace(devs.view());
+        f64 res = Stats.percentileSorted(devs.view(), 50.0d);
         deconstruct(devs);
         return res;
     }

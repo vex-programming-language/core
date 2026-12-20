@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.lang
+#package vex.lang
 
 
 /**
@@ -60,8 +60,8 @@
  * string line = Console.readLine();
  * ```
  *
- * @see core.lang.System
- * @see core.terminal.Terminal
+ * @see vex.lang.System
+ * @see vex.terminal.Terminal
  */
 class Console {
     /**
@@ -106,6 +106,7 @@ class Console {
      * @param c foreground color as packed `rgba8`
      */
     #intrinsic
+    #overload
     fn cprint(rgba8 c, ...);
 
     /**
@@ -124,6 +125,7 @@ class Console {
      * @param c foreground color as packed `rgba8`
      */
     #intrinsic
+    #overload
     fn cwrite(rgba8 c, ...);
 
     /**
@@ -146,7 +148,7 @@ class Console {
      * Forbidden inside `#hotcode` functions (`[HOT]`).
      *
      * @param ... diagnostic fragments to write to stderr
-     * @see core.lang.System.crash
+     * @see vex.lang.System.crash
      * @see Console.error
      */
     #intrinsic
