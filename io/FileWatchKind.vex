@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
 /**
  * Exhaustive filesystem event kinds emitted by `core.io.FileWatcher` and carried
@@ -45,8 +45,8 @@
  * }
  * ```
  *
- * @see core.io.FileWatchEvent
- * @see core.io.FileWatcher
+ * @see vex.io.FileWatchEvent
+ * @see vex.io.FileWatcher
  */
 class FileWatchKind {
     enum CREATED;

@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.FileWatchKind
-#import core.lang.Object
-#import core.lang.String
+#import vex.io.FileWatchKind
+#import vex.lang.Object
+#import vex.lang.String
 
 /**
  * Immutable filesystem change notification emitted by `core.io.FileWatcher`.
@@ -62,9 +62,9 @@
  * @field isDir        true when the affected entry is a directory
  * @field timestampMs  Unix epoch timestamp in milliseconds when observed
  * @field inode        OS inode identifier (0 when unavailable or deleted)
- * @see core.io.FileWatchKind
- * @see core.io.FileWatcher
- * @see core.io.FileWatchProps
+ * @see vex.io.FileWatchKind
+ * @see vex.io.FileWatcher
+ * @see vex.io.FileWatchProps
  */
 class FileWatchEvent {
     struct {

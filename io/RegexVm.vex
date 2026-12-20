@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.CharClass
-#import core.io.RegexProgram
-#import core.io.Span
+#import vex.io.CharClass
+#import vex.io.RegexProgram
+#import vex.io.Span
 
 /**
  * Linear-time Pike-style NFA virtual machine executing `RegexProgram` bytecode with capture groups.
@@ -82,31 +82,31 @@
  * @field capRowCount   capture rows per region
  * @field stackCapacity epsilon-closure work stack capacity
  * @field valid         true if VM scratch buffers were initialized
- * @see core.io.Regex
- * @see core.io.RegexProgram
- * @see core.io.Span
+ * @see vex.io.Regex
+ * @see vex.io.RegexProgram
+ * @see vex.io.Span
  */
 class RegexVm {
     struct {
         RegexProgram program,
-        u32[] clistPc,
-        u32[] clistCap,
-        u32[] clistSeen,
+        array<u32> clistPc,
+        array<u32> clistCap,
+        array<u32> clistSeen,
         u32 clistCount,
         u32 clistCapBase,
-        u32[] nlistPc,
-        u32[] nlistCap,
-        u32[] nlistSeen,
+        array<u32> nlistPc,
+        array<u32> nlistCap,
+        array<u32> nlistSeen,
         u32 nlistCount,
         u32 nlistCapBase,
-        u32[] stackPc,
-        u32[] stackSlot,
-        bytes[] stackValue,
-        u8[] stackRestore,
-        bytes[] caps,
-        bytes[] work,
-        bytes[] seed,
-        bytes[] best,
+        array<u32> stackPc,
+        array<u32> stackSlot,
+        array<bytes> stackValue,
+        array<u8> stackRestore,
+        array<bytes> caps,
+        array<bytes> work,
+        array<bytes> seed,
+        array<bytes> best,
         u32 capStride,
         u32 capRowCount,
         u32 stackCapacity,
@@ -130,20 +130,20 @@ class RegexVm {
         self.nlistCapBase = (u32) 0;
         u32 n = RegexProgram.count(program);
         if (n == (u32) 0) {
-            self.clistPc = u32[0];
-            self.clistCap = u32[0];
-            self.clistSeen = u32[0];
-            self.nlistPc = u32[0];
-            self.nlistCap = u32[0];
-            self.nlistSeen = u32[0];
-            self.stackPc = u32[0];
-            self.stackSlot = u32[0];
-            self.stackValue = bytes[0];
-            self.stackRestore = u8[0];
-            self.caps = bytes[0];
-            self.work = bytes[0];
-            self.seed = bytes[0];
-            self.best = bytes[0];
+            self.clistPc = Array(0);
+            self.clistCap = Array(0);
+            self.clistSeen = Array(0);
+            self.nlistPc = Array(0);
+            self.nlistCap = Array(0);
+            self.nlistSeen = Array(0);
+            self.stackPc = Array(0);
+            self.stackSlot = Array(0);
+            self.stackValue = Array(0);
+            self.stackRestore = Array(0);
+            self.caps = Array(0);
+            self.work = Array(0);
+            self.seed = Array(0);
+            self.best = Array(0);
             self.capStride = (u32) 0;
             self.capRowCount = (u32) 0;
             self.stackCapacity = (u32) 0;
@@ -159,20 +159,20 @@ class RegexVm {
         bytes bstride = (bytes) stride;
         bytes totalCaps = (bytes) 2 * bn * bstride;
 
-        self.clistPc = u32[bn];
-        self.clistCap = u32[bn];
-        self.clistSeen = u32[bn];
-        self.nlistPc = u32[bn];
-        self.nlistCap = u32[bn];
-        self.nlistSeen = u32[bn];
-        self.stackPc = u32[(bytes) stackCap];
-        self.stackSlot = u32[(bytes) stackCap];
-        self.stackValue = bytes[(bytes) stackCap];
-        self.stackRestore = u8[(bytes) stackCap];
-        bytes[] c = bytes[totalCaps];
-        bytes[] w = bytes[bstride];
-        bytes[] s = bytes[bstride];
-        bytes[] b = bytes[bstride];
+        self.clistPc = Array(bn);
+        self.clistCap = Array(bn);
+        self.clistSeen = Array(bn);
+        self.nlistPc = Array(bn);
+        self.nlistCap = Array(bn);
+        self.nlistSeen = Array(bn);
+        self.stackPc = Array((bytes) stackCap);
+        self.stackSlot = Array((bytes) stackCap);
+        self.stackValue = Array((bytes) stackCap);
+        self.stackRestore = Array((bytes) stackCap);
+        array<bytes> c = Array(totalCaps);
+        array<bytes> w = Array(bstride);
+        array<bytes> s = Array(bstride);
+        array<bytes> b = Array(bstride);
 
         for (bytes i = 0; i < totalCaps && i < c.len; i++) {
             c[i] = Span.UNSET;
@@ -200,59 +200,59 @@ class RegexVm {
     fn close(self) {
         if (self.clistPc.len > 0) {
             deconstruct(self.clistPc);
-            self.clistPc = u32[0];
+            self.clistPc = Array(0);
         }
         if (self.clistCap.len > 0) {
             deconstruct(self.clistCap);
-            self.clistCap = u32[0];
+            self.clistCap = Array(0);
         }
         if (self.clistSeen.len > 0) {
             deconstruct(self.clistSeen);
-            self.clistSeen = u32[0];
+            self.clistSeen = Array(0);
         }
         if (self.nlistPc.len > 0) {
             deconstruct(self.nlistPc);
-            self.nlistPc = u32[0];
+            self.nlistPc = Array(0);
         }
         if (self.nlistCap.len > 0) {
             deconstruct(self.nlistCap);
-            self.nlistCap = u32[0];
+            self.nlistCap = Array(0);
         }
         if (self.nlistSeen.len > 0) {
             deconstruct(self.nlistSeen);
-            self.nlistSeen = u32[0];
+            self.nlistSeen = Array(0);
         }
         if (self.stackPc.len > 0) {
             deconstruct(self.stackPc);
-            self.stackPc = u32[0];
+            self.stackPc = Array(0);
         }
         if (self.stackSlot.len > 0) {
             deconstruct(self.stackSlot);
-            self.stackSlot = u32[0];
+            self.stackSlot = Array(0);
         }
         if (self.stackValue.len > 0) {
             deconstruct(self.stackValue);
-            self.stackValue = bytes[0];
+            self.stackValue = Array(0);
         }
         if (self.stackRestore.len > 0) {
             deconstruct(self.stackRestore);
-            self.stackRestore = u8[0];
+            self.stackRestore = Array(0);
         }
         if (self.caps.len > 0) {
             deconstruct(self.caps);
-            self.caps = bytes[0];
+            self.caps = Array(0);
         }
         if (self.work.len > 0) {
             deconstruct(self.work);
-            self.work = bytes[0];
+            self.work = Array(0);
         }
         if (self.seed.len > 0) {
             deconstruct(self.seed);
-            self.seed = bytes[0];
+            self.seed = Array(0);
         }
         if (self.best.len > 0) {
             deconstruct(self.best);
-            self.best = bytes[0];
+            self.best = Array(0);
         }
         self.valid = false;
     }
@@ -318,19 +318,19 @@ class RegexVm {
     private fn addThread(self, bool toNext, u32 pc0, bool parentIsSeed, bytes parentOffset, bytes pos, string subject, bytes length, bool multiline) {
         bytes stride = (bytes) self.capStride;
         u32 programCount = RegexProgram.count(self.program);
-        bytes[] work = self.work;
-        bytes[] seed = self.seed;
-        bytes[] caps = self.caps;
-        u32[] stackPc = self.stackPc;
-        u32[] stackSlot = self.stackSlot;
-        bytes[] stackValue = self.stackValue;
-        u8[] stackRestore = self.stackRestore;
-        u32[] clistSeen = self.clistSeen;
-        u32[] nlistSeen = self.nlistSeen;
-        u32[] clistPc = self.clistPc;
-        u32[] clistCap = self.clistCap;
-        u32[] nlistPc = self.nlistPc;
-        u32[] nlistCap = self.nlistCap;
+        bytes[] work = self.work.view();
+        bytes[] seed = self.seed.view();
+        bytes[] caps = self.caps.view();
+        u32[] stackPc = self.stackPc.view();
+        u32[] stackSlot = self.stackSlot.view();
+        bytes[] stackValue = self.stackValue.view();
+        u8[] stackRestore = self.stackRestore.view();
+        u32[] clistSeen = self.clistSeen.view();
+        u32[] nlistSeen = self.nlistSeen.view();
+        u32[] clistPc = self.clistPc.view();
+        u32[] clistCap = self.clistCap.view();
+        u32[] nlistPc = self.nlistPc.view();
+        u32[] nlistCap = self.nlistCap.view();
 
         if (work.len < stride || seed.len < stride || (!parentIsSeed && parentOffset + stride > caps.len)) {
             return;
@@ -470,15 +470,15 @@ class RegexVm {
      * @param self RegexVm instance
      */
     private fn swapLists(self) {
-        u32[] tmpPc = self.clistPc;
+        array<u32> tmpPc = self.clistPc;
         self.clistPc = self.nlistPc;
         self.nlistPc = tmpPc;
 
-        u32[] tmpCap = self.clistCap;
+        array<u32> tmpCap = self.clistCap;
         self.clistCap = self.nlistCap;
         self.nlistCap = tmpCap;
 
-        u32[] tmpSeen = self.clistSeen;
+        array<u32> tmpSeen = self.clistSeen;
         self.clistSeen = self.nlistSeen;
         self.nlistSeen = tmpSeen;
 
@@ -515,8 +515,8 @@ class RegexVm {
         self.clistCapBase = (u32) 0;
         self.nlistCount = (u32) 0;
         self.nlistCapBase = n;
-        u32[] cSeen = self.clistSeen;
-        u32[] nSeen = self.nlistSeen;
+        u32[] cSeen = self.clistSeen.view();
+        u32[] nSeen = self.nlistSeen.view();
         for (u32 i = 0; i < n && (bytes) i < cSeen.len && (bytes) i < nSeen.len; i++) {
             cSeen[(bytes) i] = (u32) 0;
             nSeen[(bytes) i] = (u32) 0;
@@ -532,14 +532,14 @@ class RegexVm {
                 RegexVm.addThread(self, false, (u32) 0, true, 0, pos, subject, length, multiline);
             }
             self.nlistCount = (u32) 0;
-            nSeen = self.nlistSeen;
+            nSeen = self.nlistSeen.view();
             for (u32 i = 0; i < n && (bytes) i < nSeen.len; i++) {
                 nSeen[(bytes) i] = (u32) 0;
             }
-            u32[] cPc = self.clistPc;
-            u32[] cCap = self.clistCap;
-            bytes[] caps = self.caps;
-            bytes[] best = self.best;
+            u32[] cPc = self.clistPc.view();
+            u32[] cCap = self.clistCap.view();
+            bytes[] caps = self.caps.view();
+            bytes[] best = self.best.view();
             for (u32 i = 0; i < self.clistCount && (bytes) i < cPc.len && (bytes) i < cCap.len; i++) {
                 u32 pc = cPc[(bytes) i];
                 if (pc >= RegexProgram.count(self.program)) {
@@ -632,7 +632,7 @@ class RegexVm {
      */
     Span span(self, u32 group) {
         bytes slot = (bytes) 2 * (bytes) group;
-        bytes[] b = self.best;
+        bytes[] b = self.best.view();
         if (!self.valid || slot + 1 >= (bytes) self.capStride || slot + 1 >= b.len) {
             return Span.none();
         }

@@ -16,15 +16,15 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.FileWatchEvent
-#import core.io.FileWatchKind
-#import core.io.FileWatchProps
-#import core.lang.Object
-#import core.lang.String
-#import core.structures.ArrayList
-#import core.structures.StringMap
+#import vex.io.FileWatchEvent
+#import vex.io.FileWatchKind
+#import vex.io.FileWatchProps
+#import vex.lang.Object
+#import vex.lang.String
+#import vex.structures.ArrayList
+#import vex.structures.StringMap
 
 /**
  * Cross-platform OS filesystem event watcher (`core.io.FileWatcher`) with non-blocking
@@ -79,8 +79,8 @@
  * @field rootPath       normalized root directory path being watched
  * @field props          owned `FileWatchProps` configuration clone
  * @field lastEventMs    per-relative-path last delivery timestamp for debouncing
- * @see core.io.FileWatchEvent
- * @see core.io.FileWatchProps
+ * @see vex.io.FileWatchEvent
+ * @see vex.io.FileWatchProps
  */
 class FileWatcher {
     #extern "shim/watch_os.h" {

@@ -16,9 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.IoError
+#import vex.error.IoError
+#import vex.lang.UTF8
+#import vex.lang.System
 
 /**
  * Host OS file descriptor wrapper for blocking binary and UTF-8 file I/O.
@@ -27,10 +29,11 @@
  * operations on host files. Use `core.io.Directory` for folder operations.
  *
  * How it works: wraps a raw OS file descriptor (`fd`; `-1` when closed) and `path` over
- * class-private `#extern "vex_os_shim.h"` syscalls. `open*` and `create` return
- * `coexist<File, IoError>` so callers handle missing or unreadable files exhaustively at
- * compile time. Platform separators are exposed as `#final #intrinsic` constants
- * `File.separator` (`/` on POSIX, `\` on Windows) and `File.pathSeparator` (`:` / `;`).
+ * `core.lang.System` dynamic-library OS syscalls with zero C shim headers. `open*` and
+ * `create` return `coexist<File, IoError>` so callers handle missing or unreadable files
+ * exhaustively at compile time. Platform separators are exposed as `#final #intrinsic`
+ * constants `File.separator` (`/` on POSIX, `\` on Windows) and `File.pathSeparator`
+ * (`:` / `;`).
  *
  * Memory, Ownership & `#hotcode`: `File` owns an OS descriptor (`fd`). Unpack
  * `coexist<File, IoError>` with `switch`, call `File.close(f)` (idempotent) to release
@@ -39,10 +42,10 @@
  * OS syscalls and are not `#hotcode`-safe (`isOpen`/`path` are O(1) queries).
  *
  * Scope and Limitations:
- * - `#extern "vex_os_shim.h"` bindings are strictly class-private.
+ * - Zero C shim dependencies; all OS calls route through `core.lang.System`.
  * - `File` cannot be constructed directly; use `open`, `openRead`, `create`,
  *   `openReadWrite`, or `openAppend`.
- * - `lock`/`unlock` use OS advisory `flock` (cooperative across processes only).
+ * - `lock`/`unlock` use OS advisory `flock` / `LockFileEx` (cooperative across processes).
  * - `readAllBytes` loads the entire file into memory at once.
  *
  * Example:
@@ -63,41 +66,12 @@
  *
  * @field fd   OS file descriptor (`>= 0` when open, `-1` when closed)
  * @field path path string passed when opening the file
- * @see core.io.IoError
- * @see core.io.Directory
- * @see core.io.VexHome
+ * @see vex.error.IoError
+ * @see vex.io.Directory
+ * @see vex.io.VexHome
+ * @see vex.lang.System
  */
 class File {
-    #extern "vex_os_shim.h" {
-        i32 vex_os_file_open(string path, i32 mode);
-        i32 vex_os_file_last_error();
-        i64 vex_os_file_read(i32 fd, utf8[] buf, bytes maxBytes);
-        i64 vex_os_file_read_u8(i32 fd, u8[] buf, bytes maxBytes);
-        i64 vex_os_file_pread_u8(i32 fd, u8[] buf, bytes maxBytes, i64 offset);
-        i64 vex_os_file_write_str(i32 fd, string data, bytes len);
-        i64 vex_os_file_write_utf8(i32 fd, utf8[] data);
-        i64 vex_os_file_write_u8(i32 fd, u8[] data);
-        i64 vex_os_file_pwrite_u8(i32 fd, u8[] data, i64 offset);
-        u8[] vex_os_file_read_all_u8(string path);
-        bool vex_os_file_is_binary(string path, bytes probeBytes);
-        string vex_os_file_read_all_text(string path);
-        bool vex_os_file_write_all_u8(string path, u8[] data);
-        i64 vex_os_file_seek(i32 fd, i64 offset, i32 whence);
-        bool vex_os_file_sync(i32 fd);
-        bool vex_os_file_truncate(i32 fd, i64 size);
-        bool vex_os_file_lock(i32 fd, bool nonBlocking);
-        bool vex_os_file_unlock(i32 fd);
-        u64 vex_os_file_fd_inode(i32 fd);
-        i64 vex_os_file_size(string path);
-        bool vex_os_file_exists(string path);
-        bool vex_os_file_remove(string path);
-        bool vex_os_file_rename(string from, string to);
-        bool vex_os_file_copy(string from, string to);
-        u64 vex_os_file_inode(string path);
-        i64 vex_os_file_mtime_ms(string path);
-        fn vex_os_file_close(i32 fd);
-    }
-
     #final #intrinsic utf8[] separator;
     #final #intrinsic utf8[] pathSeparator;
 
@@ -127,14 +101,14 @@ class File {
     /**
      * Opens `path` with the requested `File.OpenMode`.
      *
-     * Returns `File` on success or an `IoError` variant describing why the OS
-     * refused to open the path. Callers must handle both arms via `switch` or
-     * `Type.is`.
+     * Returns `File` on success or an `IoError` carrying kind, message, and
+     * `path` context describing why the OS refused to open the path. Callers
+     * must handle both arms via `switch` or `Type.is`.
      *
      * @param path filesystem path to open
      * @param mode open mode (`readOnly`, `writeTruncate`, `readWrite`, or `append`)
      * @return `coexist<File, IoError>` holding the opened `File` or an `IoError`
-     * @see core.io.IoError
+     * @see vex.error.IoError
      * @see File.close
      */
     coexist<File, IoError> open(string path, OpenMode mode) {
@@ -145,19 +119,12 @@ class File {
             case OpenMode.readWrite: { m = 2; }
             case OpenMode.append: { m = 3; }
         }
-        i32 rawFd = vex_os_file_open(path, m);
+        i64 rawFd = System.openFileMode(path, m);
         if (rawFd < 0) {
-            i32 errCode = vex_os_file_last_error();
-            switch (errCode) {
-                case 0: { return IoError.NOT_FOUND; }
-                case 1: { return IoError.PERMISSION_DENIED; }
-                case 2: { return IoError.ALREADY_EXISTS; }
-                case 3: { return IoError.IS_DIR; }
-                case 5: { return IoError.INVALID_PATH; }
-                else: { return IoError.IO_FAULT; }
-            }
+            i32 errCode = System.lastErrorCode();
+            return IoError.fromSystemCode(errCode, path);
         }
-        return File(rawFd, path);
+        return File((i32) rawFd, path);
     }
 
     /**
@@ -231,7 +198,22 @@ class File {
      * @return bytes read (`>= 0`), 0 on EOF, or negative on error
      */
     i64 readInto(self, utf8[] buf, bytes maxBytes) {
-        return vex_os_file_read(self.fd, buf, maxBytes);
+        if (self.fd < 0 || buf.len == 0 || maxBytes == 0) {
+            return 0;
+        }
+        bytes cap = maxBytes < buf.len ? maxBytes : buf.len;
+        array<u8> tmp = Array(cap);
+        i64 n = System.readFdMax((i64) self.fd, tmp.view(), cap);
+        if (n > 0) {
+            bytes i = 0;
+            bytes lim = (bytes) n;
+            while (i < lim && i < buf.len && i < tmp.len) {
+                buf[i] = (utf8) tmp[i];
+                i = i + 1;
+            }
+        }
+        deconstruct(tmp);
+        return n;
     }
 
     /**
@@ -243,7 +225,7 @@ class File {
      * @return bytes read (`>= 0`), 0 on EOF, or negative on error
      */
     i64 readBytes(self, u8[] buf, bytes maxBytes) {
-        return vex_os_file_read_u8(self.fd, buf, maxBytes);
+        return System.readFdMax((i64) self.fd, buf, maxBytes);
     }
 
     /**
@@ -256,7 +238,7 @@ class File {
      * @return bytes read (`>= 0`), 0 on EOF, or negative on error
      */
     i64 preadBytes(self, u8[] buf, bytes maxBytes, i64 offset) {
-        return vex_os_file_pread_u8(self.fd, buf, maxBytes, offset);
+        return System.preadFd((i64) self.fd, buf, maxBytes, offset);
     }
 
     /**
@@ -267,7 +249,18 @@ class File {
      * @return bytes written (`>= 0`), or negative on error
      */
     i64 writeString(self, string data) {
-        return vex_os_file_write_str(self.fd, data, data.len);
+        if (self.fd < 0 || data.len == 0) {
+            return 0;
+        }
+        array<u8> tmp = Array(data.len);
+        bytes i = 0;
+        while (i < data.len) {
+            tmp[i] = (u8) data[i];
+            i = i + 1;
+        }
+        i64 n = System.writeFdMax((i64) self.fd, tmp.view(), data.len);
+        deconstruct(tmp);
+        return n;
     }
 
     /**
@@ -278,7 +271,18 @@ class File {
      * @return bytes written (`>= 0`), or negative on error
      */
     i64 writeUtf8(self, utf8[] data) {
-        return vex_os_file_write_utf8(self.fd, data);
+        if (self.fd < 0 || data.len == 0) {
+            return 0;
+        }
+        array<u8> tmp = Array(data.len);
+        bytes i = 0;
+        while (i < data.len) {
+            tmp[i] = (u8) data[i];
+            i = i + 1;
+        }
+        i64 n = System.writeFdMax((i64) self.fd, tmp.view(), data.len);
+        deconstruct(tmp);
+        return n;
     }
 
     /**
@@ -289,7 +293,7 @@ class File {
      * @return bytes written (`>= 0`), or negative on error
      */
     i64 writeBytes(self, u8[] data) {
-        return vex_os_file_write_u8(self.fd, data);
+        return System.writeFdMax((i64) self.fd, data, data.len);
     }
 
     /**
@@ -301,7 +305,7 @@ class File {
      * @return bytes written (`>= 0`), or negative on error
      */
     i64 pwriteBytes(self, u8[] data, i64 offset) {
-        return vex_os_file_pwrite_u8(self.fd, data, offset);
+        return System.pwriteFd((i64) self.fd, data, offset);
     }
 
     /**
@@ -313,7 +317,7 @@ class File {
      * @return new absolute byte offset from start of file, or negative on error
      */
     i64 seek(self, i64 offset, i32 whence) {
-        return vex_os_file_seek(self.fd, offset, whence);
+        return System.seekFd((i64) self.fd, offset, whence);
     }
 
     /**
@@ -323,7 +327,7 @@ class File {
      * @return true if fsync succeeded, false on error
      */
     bool sync(self) {
-        return vex_os_file_sync(self.fd);
+        return System.syncFd((i64) self.fd);
     }
 
     /**
@@ -334,7 +338,7 @@ class File {
      * @return true on success, false on error
      */
     bool truncate(self, i64 size) {
-        return vex_os_file_truncate(self.fd, size);
+        return System.truncateFd((i64) self.fd, size);
     }
 
     /**
@@ -345,7 +349,7 @@ class File {
      * @return true if the lock was acquired, false otherwise
      */
     bool lock(self, bool nonBlocking) {
-        return vex_os_file_lock(self.fd, nonBlocking);
+        return System.lockFd((i64) self.fd, nonBlocking);
     }
 
     /**
@@ -355,7 +359,7 @@ class File {
      * @return true on success, false on error
      */
     bool unlock(self) {
-        return vex_os_file_unlock(self.fd);
+        return System.unlockFd((i64) self.fd);
     }
 
     /**
@@ -365,7 +369,7 @@ class File {
      * @return inode number, or `0` if closed or stat failed
      */
     u64 fdInode(self) {
-        return vex_os_file_fd_inode(self.fd);
+        return System.fdInode((i64) self.fd);
     }
 
     /**
@@ -377,7 +381,7 @@ class File {
      */
     fn close(self) {
         if (self.fd >= 0) {
-            vex_os_file_close(self.fd);
+            System.closeFd((i64) self.fd);
             self.fd = -1;
         }
     }
@@ -388,30 +392,93 @@ class File {
      * @param path filesystem path to read
      * @return byte slice containing the file contents
      */
-    u8[] readAllBytes(string path) {
-        return vex_os_file_read_all_u8(path);
+    array<u8> readAllBytes(string path) {
+        i64 sz = System.fileSize(path);
+        if (sz <= 0) {
+            array<u8> emptySlice = Array(0);
+            return emptySlice;
+        }
+        i64 rawFd = System.openFileMode(path, 0);
+        if (rawFd < 0) {
+            array<u8> emptySlice = Array(0);
+            return emptySlice;
+        }
+        bytes total = (bytes) sz;
+        array<u8> out = Array(total);
+        bytes off = 0;
+        array<u8> chunk = Array(65536);
+        while (off < total) {
+            bytes rem = total - off;
+            bytes want = rem < 65536 ? rem : (bytes) 65536;
+            i64 got = System.readFdMax(rawFd, chunk.view(), want);
+            if (got <= 0) {
+                break;
+            }
+            bytes k = 0;
+            bytes n = (bytes) got;
+            while (k < n && k < chunk.len && (off + k) < out.len) {
+                out[off + k] = chunk[k];
+                k = k + 1;
+            }
+            off = off + n;
+        }
+        deconstruct(chunk);
+        System.closeFd(rawFd);
+        return out;
     }
 
     /**
-     * Probes the first 4 KiB of `path` on the stack for NUL bytes without
-     * allocating heap memory.
+     * Probes the first 4 KiB of `path` for NUL bytes.
      *
      * @param path filesystem path to probe
      * @return true when a NUL byte is detected in the leading 4 KiB
      */
     bool isBinary(string path) {
-        return vex_os_file_is_binary(path, (bytes) 4096);
+        i64 rawFd = System.openFileMode(path, 0);
+        if (rawFd < 0) {
+            return false;
+        }
+        array<u8> probe = Array(4096);
+        i64 got = System.readFdMax(rawFd, probe.view(), (bytes) 4096);
+        System.closeFd(rawFd);
+        bool found = false;
+        if (got > 0) {
+            bytes i = 0;
+            bytes n = (bytes) got;
+            while (i < n && i < probe.len) {
+                if (probe[i] == 0) {
+                    found = true;
+                    break;
+                }
+                i = i + 1;
+            }
+        }
+        deconstruct(probe);
+        return found;
     }
 
     /**
-     * Reads the entire UTF-8 text file at `path` into a single arena-allocated
-     * `string` without intermediate byte-slice copies.
+     * Reads the entire UTF-8 text file at `path` into an arena-allocated `string`.
      *
      * @param path filesystem path to read
      * @return file contents as a string, or `""` when empty or unreadable
      */
     string readAllText(string path) {
-        return vex_os_file_read_all_text(path);
+        array<u8> raw = File.readAllBytes(path);
+        if (raw.len == 0) {
+            deconstruct(raw);
+            return "";
+        }
+        array<utf8> chars = Array(raw.len);
+        bytes i = 0;
+        while (i < raw.len) {
+            chars[i] = (utf8) raw[i];
+            i = i + 1;
+        }
+        string s = UTF8.toString(chars.view());
+        deconstruct(chars);
+        deconstruct(raw);
+        return s;
     }
 
     /**
@@ -422,7 +489,20 @@ class File {
      * @return true if all bytes were written and synced
      */
     bool writeAllBytes(string path, u8[] data) {
-        return vex_os_file_write_all_u8(path, data);
+        i64 rawFd = System.openFileMode(path, 1);
+        if (rawFd < 0) {
+            return false;
+        }
+        bool ok = true;
+        if (data.len > 0) {
+            i64 written = System.writeFdMax(rawFd, data, data.len);
+            ok = written == (i64) data.len;
+        }
+        if (ok) {
+            System.syncFd(rawFd);
+        }
+        System.closeFd(rawFd);
+        return ok;
     }
 
     /**
@@ -432,7 +512,7 @@ class File {
      * @return true if `path` exists
      */
     bool exists(string path) {
-        return vex_os_file_exists(path);
+        return System.pathExists(path);
     }
 
     /**
@@ -442,7 +522,7 @@ class File {
      * @return file size in bytes (`>= 0`), or `-1` on error
      */
     i64 sizeOf(string path) {
-        return vex_os_file_size(path);
+        return System.fileSize(path);
     }
 
     /**
@@ -452,7 +532,7 @@ class File {
      * @return true if removed, false otherwise
      */
     bool remove(string path) {
-        return vex_os_file_remove(path);
+        return System.removeFile(path);
     }
 
     /**
@@ -463,7 +543,7 @@ class File {
      * @return true on success, false on error
      */
     bool rename(string from, string to) {
-        return vex_os_file_rename(from, to);
+        return System.renamePath(from, to);
     }
 
     /**
@@ -474,7 +554,36 @@ class File {
      * @return true on success, false on error
      */
     bool copy(string from, string to) {
-        return vex_os_file_copy(from, to);
+        i64 srcFd = System.openFileMode(from, 0);
+        if (srcFd < 0) {
+            return false;
+        }
+        i64 dstFd = System.openFileMode(to, 1);
+        if (dstFd < 0) {
+            System.closeFd(srcFd);
+            return false;
+        }
+        array<u8> buf = Array(65536);
+        bool ok = true;
+        i64 got = System.readFdMax(srcFd, buf.view(), (bytes) 65536);
+        while (got > 0) {
+            i64 put = System.writeFdMax(dstFd, buf.view(), (bytes) got);
+            if (put != got) {
+                ok = false;
+                break;
+            }
+            got = System.readFdMax(srcFd, buf.view(), (bytes) 65536);
+        }
+        if (got < 0) {
+            ok = false;
+        }
+        deconstruct(buf);
+        if (ok) {
+            System.syncFd(dstFd);
+        }
+        System.closeFd(dstFd);
+        System.closeFd(srcFd);
+        return ok;
     }
 
     /**
@@ -484,7 +593,7 @@ class File {
      * @return inode number, or `0` on error
      */
     u64 inode(string path) {
-        return vex_os_file_inode(path);
+        return System.fileInode(path);
     }
 
     /**
@@ -495,6 +604,6 @@ class File {
      * @return modification time in milliseconds, or `-1` on error
      */
     i64 mtimeMs(string path) {
-        return vex_os_file_mtime_ms(path);
+        return System.fileMtimeMs(path);
     }
 }

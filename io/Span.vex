@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
 /**
  * Half-open byte offset range `[start, end)` representing a regex match or capture group.
@@ -47,8 +47,8 @@
  *
  * @field start inclusive byte offset within the subject
  * @field end   exclusive byte offset within the subject
- * @see core.io.Regex
- * @see core.io.RegexVm
+ * @see vex.io.Regex
+ * @see vex.io.RegexVm
  */
 class Span {
     #final bytes UNSET = 0xFFFFFFFFFFFFFFFF;

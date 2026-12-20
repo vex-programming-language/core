@@ -16,7 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
+
+#import vex.lang.System
 
 /**
  * Host OS filesystem directory handle and static folder operations.
@@ -25,9 +27,9 @@
  * entries, and removing empty directories. Use `core.io.File` for file I/O.
  *
  * How it works: wraps a filesystem `path` and creation-time `valid` flag around
- * class-private `#extern "vex_os_shim.h"` OS directory syscalls (`vex_os_dir_*`).
- * `Directory` cannot be constructed directly -- obtain a handle through
- * `Directory.open(path)` or `Directory.create(path)`.
+ * `core.lang.System` dynamic-library OS syscalls with zero C shim headers. `Directory`
+ * cannot be constructed directly -- obtain a handle through `Directory.open(path)`
+ * or `Directory.create(path)`.
  *
  * Memory, Ownership & `#hotcode`: `open` and `create` allocate a `Directory` handle in
  * the active arena; `list` and `listEntries` allocate a `string[]` slice of entry names
@@ -35,7 +37,7 @@
  * perform synchronous OS syscalls and are not `#hotcode`-safe.
  *
  * Scope and Limitations:
- * - `#extern "vex_os_shim.h"` bindings are strictly class-private.
+ * - Zero C shim dependencies; all OS calls route through `core.lang.System`.
  * - `remove(path)` only removes empty directories; recursive directory deletion is not
  *   provided.
  * - `list` / `listEntries` omit `.` and `..` in unspecified OS directory order.
@@ -53,20 +55,11 @@
  *
  * @field path  filesystem path bound to this directory handle
  * @field valid true when the path existed as a directory when opened or created
- * @see core.io.File
- * @see core.io.VexHome
+ * @see vex.io.File
+ * @see vex.io.VexHome
+ * @see vex.lang.System
  */
 class Directory {
-    #extern "vex_os_shim.h" {
-        bool vex_os_dir_exists(string path);
-        bool vex_os_dir_create(string path);
-        bool vex_os_dir_create_all(string path);
-        bool vex_os_dir_remove(string path);
-        string[] vex_os_dir_list(string path);
-        string vex_os_dir_cwd();
-        string vex_os_local_hms();
-    }
-
     struct {
         string path,
         bool valid
@@ -92,7 +85,7 @@ class Directory {
      * @return `Directory` handle (`isValid == true` iff `path` is an existing directory)
      */
     Directory open(string path) {
-        bool ok = vex_os_dir_exists(path);
+        bool ok = System.dirExists(path);
         return Directory(path, ok);
     }
 
@@ -103,7 +96,7 @@ class Directory {
      * @return `Directory` handle (`isValid == true` on success)
      */
     Directory create(string path) {
-        bool ok = vex_os_dir_create_all(path);
+        bool ok = System.createDirAll(path);
         return Directory(path, ok);
     }
 
@@ -114,7 +107,7 @@ class Directory {
      * @return true if valid and exists on disk
      */
     bool isValid(self) {
-        return self.valid && vex_os_dir_exists(self.path);
+        return self.valid && System.dirExists(self.path);
     }
 
     /**
@@ -133,8 +126,8 @@ class Directory {
      * @param self directory instance
      * @return arena-allocated slice of entry names
      */
-    string[] list(self) {
-        return vex_os_dir_list(self.path);
+    array<string> list(self) {
+        return System.listDir(self.path);
     }
 
     /**
@@ -144,7 +137,7 @@ class Directory {
      * @return true if `path` is an existing directory
      */
     bool exists(string path) {
-        return vex_os_dir_exists(path);
+        return System.dirExists(path);
     }
 
     /**
@@ -154,7 +147,11 @@ class Directory {
      * @return true if created or already exists as a directory
      */
     bool createDir(string path) {
-        return vex_os_dir_create(path);
+        if (System.dirExists(path)) {
+            return true;
+        }
+        System.createDir(path, (u32) 493);
+        return System.dirExists(path);
     }
 
     /**
@@ -164,7 +161,7 @@ class Directory {
      * @return true if all directories exist or were created
      */
     bool createDirs(string path) {
-        return vex_os_dir_create_all(path);
+        return System.createDirAll(path);
     }
 
     /**
@@ -174,7 +171,7 @@ class Directory {
      * @return true if removed, false if non-empty, missing, or permission denied
      */
     bool remove(string path) {
-        return vex_os_dir_remove(path);
+        return System.removeDir(path);
     }
 
     /**
@@ -183,8 +180,8 @@ class Directory {
      * @param path directory path to read
      * @return arena-allocated slice of entry names
      */
-    string[] listEntries(string path) {
-        return vex_os_dir_list(path);
+    array<string> listEntries(string path) {
+        return System.listDir(path);
     }
 
     /**
@@ -193,7 +190,7 @@ class Directory {
      * @return absolute current working directory path
      */
     string cwd() {
-        return vex_os_dir_cwd();
+        return System.currentWorkingDir();
     }
 
     /**
@@ -202,6 +199,6 @@ class Directory {
      * @return local `HH:MM:SS` timestamp string
      */
     string localHms() {
-        return vex_os_local_hms();
+        return System.localHms();
     }
 }

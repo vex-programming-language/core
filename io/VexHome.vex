@@ -16,13 +16,13 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.Directory
-#import core.io.File
-#import core.io.IoError
-#import core.re.StringBuilder
-#import core.lang.System
+#import vex.io.Directory
+#import vex.io.File
+#import vex.error.IoError
+#import vex.re.StringBuilder
+#import vex.lang.System
 
 /**
  * Standardized Vex user-directory layout resolver (`root`, `projects`, `logs`, `fonts`, etc.).
@@ -32,8 +32,8 @@
  * hardcoding OS-specific home paths. Use `core.io.Manifest` for per-app data/cache
  * isolation and 4-slot hot-swap ladders.
  *
- * How it works: resolves the base directory via class-private `#extern` POSIX/C
- * bindings (`getenv`, `mkdir`, `time`) with precedence `VEX_HOME` -> OS app-data
+ * How it works: resolves the base directory via `core.lang.System` (`getEnv`, `createDir`,
+ * `wallClockMillis`) with precedence `VEX_HOME` -> OS app-data
  * (`~/Library/Application Support/vexgraph` on macOS, `%LOCALAPPDATA%\vexgraph` or
  * `%USERPROFILE%\vexgraph` on Windows, `$XDG_DATA_HOME/vexgraph` or
  * `~/.local/share/vexgraph` on Linux), and builds paths with `StringBuilder`.
@@ -43,10 +43,9 @@
  * `#hotcode`-safe. Release instances with `deconstruct(vh)`.
  *
  * Scope and Limitations:
- * - Directories are created with mode `0755` (`0x1ED`); no cross-process lock is taken.
+ * - Directories are created with mode `0755` (`493`); no cross-process lock is taken.
  * - `cacheEnsure` writes a default `dictionary.ini` with UTC date only when absent.
- * - `#extern "stdlib.h"`, `#extern "sys/stat.h"`, and `#extern "time.h"` bindings are
- *   strictly class-private.
+ * - Uses `core.lang.System` directly with zero C header `#extern` blocks.
  *
  * Example:
  * ```vex
@@ -54,21 +53,10 @@
  * ```
  *
  * @field ensured true once ensure(self) has created the standard layout
- * @see core.io.File
- * @see core.io.Manifest
+ * @see vex.io.File
+ * @see vex.io.Manifest
  */
 class VexHome {
-    #extern "stdlib.h" {
-        string getenv(string name);
-    }
-
-    #extern "sys/stat.h" {
-        i32 mkdir(string path, u32 mode);
-    }
-
-    #extern "time.h" {
-        i64 time(u64 ptr);
-    }
 
     struct {
         bool ensured
@@ -93,13 +81,13 @@ class VexHome {
      */
     private string resolveWindowsBase(string home) {
         StringBuilder sb = StringBuilder(128);
-        string localAppData = getenv("LOCALAPPDATA");
+        string localAppData = System.getEnv("LOCALAPPDATA");
         if (localAppData != null && localAppData.len > 0) {
             StringBuilder.append(sb, localAppData);
             StringBuilder.append(sb, "\\vexgraph");
             return StringBuilder.toString(sb);
         }
-        string userProfile = getenv("USERPROFILE");
+        string userProfile = System.getEnv("USERPROFILE");
         if (userProfile != null && userProfile.len > 0) {
             StringBuilder.append(sb, userProfile);
             StringBuilder.append(sb, "\\vexgraph");
@@ -116,12 +104,12 @@ class VexHome {
      * @return resolved root directory path
      */
     private string resolveBase() {
-        string vexHome = getenv("VEX_HOME");
+        string vexHome = System.getEnv("VEX_HOME");
         if (vexHome != null && vexHome.len > 0) {
             return vexHome;
         }
 
-        string home = getenv("HOME");
+        string home = System.getEnv("HOME");
         if (home == null || home.len == 0) {
             home = ".";
         }
@@ -136,7 +124,7 @@ class VexHome {
         if (os == "windows") {
             return VexHome.resolveWindowsBase(home);
         }
-        string xdgDataHome = getenv("XDG_DATA_HOME");
+        string xdgDataHome = System.getEnv("XDG_DATA_HOME");
         if (xdgDataHome != null && xdgDataHome.len > 0) {
             StringBuilder.append(sb, xdgDataHome);
             StringBuilder.append(sb, "/vexgraph");
@@ -202,14 +190,14 @@ class VexHome {
             if (i > 0 && (ch == (utf8) '/' || ch == (utf8) '\\')) {
                 string prefix = StringBuilder.toString(sb);
                 if (!File.exists(prefix)) {
-                    mkdir(prefix, 0x1ED);
+                    System.createDir(prefix, 493);
                 }
             }
             StringBuilder.appendChar(sb, ch);
         }
         string full = StringBuilder.toString(sb);
         if (!File.exists(full)) {
-            mkdir(full, 0x1ED);
+            System.createDir(full, 493);
         }
         return File.exists(full);
     }
@@ -220,7 +208,7 @@ class VexHome {
      * @return formatted date string
      */
     private string currentDate() {
-        i64 now = time(0);
+        i64 now = (i64) (System.wallClockMillis() / 1000);
         i64 days = (now / 86400) + 719468;
         i64 era = (days >= 0 ? days : days - 146096) / 146097;
         u64 doe = (u64) (days - era * 146097);
@@ -375,6 +363,7 @@ class VexHome {
                 return ok;
             }
             case IoError err: {
+                deconstruct(err);
                 return false;
             }
         }

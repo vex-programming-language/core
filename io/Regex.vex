@@ -16,15 +16,15 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.re.StringBuilder
-#import core.io.CharClass
-#import core.io.NodeList
-#import core.io.RegexParser
-#import core.io.RegexProgram
-#import core.io.RegexVm
-#import core.io.Span
+#import vex.re.StringBuilder
+#import vex.io.CharClass
+#import vex.io.NodeList
+#import vex.io.RegexParser
+#import vex.io.RegexProgram
+#import vex.io.RegexVm
+#import vex.io.Span
 
 /**
  * Compiled regular expression engine built on Thompson/Pike NFA bytecode (`RegexVm`).
@@ -72,9 +72,9 @@
  * @field classCount number of active character class bitmaps
  * @field valid      true if pattern compiled without error
  * @field error      compile error message if valid is false
- * @see core.io.Span
- * @see core.io.RegexParser
- * @see core.io.RegexVm
+ * @see vex.io.Span
+ * @see vex.io.RegexParser
+ * @see vex.io.RegexVm
  */
 class Regex {
     #final u32 DEFAULT = (u32) 0;
@@ -87,7 +87,7 @@ class Regex {
         u32 flags,
         u32 groupCount,
         RegexProgram program,
-        CharClass[] classes,
+        array<CharClass> classes,
         u32 classCount,
         bool valid,
         string error
@@ -106,7 +106,7 @@ class Regex {
         self.flags = Regex.DEFAULT;
         self.groupCount = (u32) 0;
         self.program = RegexProgram();
-        self.classes = CharClass[0];
+        self.classes = Array(0);
         self.classCount = (u32) 0;
         self.valid = false;
         self.error = "";
@@ -127,7 +127,7 @@ class Regex {
         self.flags = flags;
         self.groupCount = (u32) 0;
         self.program = RegexProgram();
-        self.classes = CharClass[0];
+        self.classes = Array(0);
         self.classCount = (u32) 0;
         self.valid = false;
         self.error = "";
@@ -145,7 +145,7 @@ class Regex {
     fn close(self) {
         RegexProgram.close(self.program);
         if (self.classes.len > 0) {
-            CharClass[] cls = self.classes;
+            CharClass[] cls = self.classes.view();
             bytes n = (bytes) self.classCount;
             if (n > cls.len) {
                 n = cls.len;
@@ -154,7 +154,7 @@ class Regex {
                 CharClass.close(cls[i]);
             }
             deconstruct(self.classes);
-            self.classes = CharClass[0];
+            self.classes = Array(0);
         }
         self.classCount = (u32) 0;
         self.valid = false;
@@ -183,7 +183,7 @@ class Regex {
         }
         if (ok) {
             u32 cc = RegexParser.classCount(parser);
-            CharClass[] released = RegexParser.releaseClasses(parser);
+            array<CharClass> released = RegexParser.releaseClasses(parser);
             if (self.classes.len > 0) {
                 deconstruct(self.classes);
             }
@@ -299,7 +299,7 @@ class Regex {
         bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
         bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
         bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
-        bool hit = RegexVm.run(vm, self.classes, subject, subject.len, false, ignoreCase, dotall, multiline);
+        bool hit = RegexVm.run(vm, self.classes.view(), subject, subject.len, false, ignoreCase, dotall, multiline);
         RegexVm.close(vm);
         return hit;
     }
@@ -322,7 +322,7 @@ class Regex {
         bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
         bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
         bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
-        bool hit = RegexVm.runFull(vm, self.classes, subject, subject.len, ignoreCase, dotall, multiline);
+        bool hit = RegexVm.runFull(vm, self.classes.view(), subject, subject.len, ignoreCase, dotall, multiline);
         bool fullOk = false;
         if (hit) {
             Span whole = RegexVm.span(vm, (u32) 0);
@@ -351,7 +351,7 @@ class Regex {
         bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
         bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
         bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
-        bool hit = RegexVm.run(vm, self.classes, subject, clamped, false, ignoreCase, dotall, multiline);
+        bool hit = RegexVm.run(vm, self.classes.view(), subject, clamped, false, ignoreCase, dotall, multiline);
         Span out = hit ? RegexVm.span(vm, (u32) 0) : Span.none();
         RegexVm.close(vm);
         return out;
@@ -378,7 +378,7 @@ class Regex {
         bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
         bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
         bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
-        bool hit = RegexVm.run(vm, self.classes, subject, clamped, false, ignoreCase, dotall, multiline);
+        bool hit = RegexVm.run(vm, self.classes.view(), subject, clamped, false, ignoreCase, dotall, multiline);
         if (!hit) {
             RegexVm.close(vm);
             return (u32) 0;

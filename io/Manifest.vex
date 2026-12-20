@@ -16,13 +16,13 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.Directory
-#import core.io.File
-#import core.io.IoError
-#import core.lang.String
-#import core.lang.System
+#import vex.io.Directory
+#import vex.io.File
+#import vex.error.IoError
+#import vex.lang.String
+#import vex.lang.System
 
 /**
  * Per-app on-disk storage, cache, and 4-slot hot-swap generation authority.
@@ -73,9 +73,9 @@
  * @field orgName  validated organization segment
  * @field appName  validated application segment
  * @field mounted  true when the manifest tree is mounted and verified
- * @see core.io.File
- * @see core.io.Directory
- * @see core.io.VexHome
+ * @see vex.io.File
+ * @see vex.io.Directory
+ * @see vex.io.VexHome
  */
 class Manifest {
     struct {
@@ -216,6 +216,7 @@ class Manifest {
                 return wrote == (i64) body.len;
             }
             case IoError err: {
+                deconstruct(err);
                 return false;
             }
         }
@@ -252,7 +253,7 @@ class Manifest {
         if (!Directory.exists(dirPath)) {
             return true;
         }
-        string[] entries = Directory.listEntries(dirPath);
+        string[] entries = Directory.listEntries(dirPath).view();
         for (bytes i = 0; i < entries.len; i++) {
             string child = Manifest.joinPath(dirPath, entries[i]);
             if (Directory.exists(child)) {
@@ -290,7 +291,7 @@ class Manifest {
 
         if (Directory.exists(fullRoot)) {
             if (!File.exists(catalogPath)) {
-                string[] existing = Directory.listEntries(fullRoot);
+                string[] existing = Directory.listEntries(fullRoot).view();
                 if (existing.len > 0) {
                     return Manifest("", "", "", "", false);
                 }
@@ -466,10 +467,10 @@ class Manifest {
      * @param name single filename inside `data/`
      * @return arena-allocated byte slice
      */
-    u8[] loadBytes(self, string name) {
+    array<u8> loadBytes(self, string name) {
         string src = self.dataPath(name);
         if (src.len == 0 || !File.exists(src)) {
-            u8[] empty = u8[0];
+            array<u8> empty = Array(0);
             return empty;
         }
         return File.readAllBytes(src);
@@ -503,10 +504,10 @@ class Manifest {
      * @param name single filename inside `cache/`
      * @return arena-allocated byte slice
      */
-    u8[] loadCacheBytes(self, string name) {
+    array<u8> loadCacheBytes(self, string name) {
         string src = self.cachePath(name);
         if (src.len == 0 || !File.exists(src)) {
-            u8[] empty = u8[0];
+            array<u8> empty = Array(0);
             return empty;
         }
         return File.readAllBytes(src);
@@ -589,7 +590,7 @@ class Manifest {
         if (gpath.len == 0 || !File.exists(gpath)) {
             return 0;
         }
-        u8[] raw = File.readAllBytes(gpath);
+        u8[] raw = File.readAllBytes(gpath).view();
         return Manifest.parseU64(raw);
     }
 
@@ -661,6 +662,7 @@ class Manifest {
                 return wrote == (i64) stamp.len;
             }
             case IoError err: {
+                deconstruct(err);
                 return false;
             }
         }
@@ -703,6 +705,7 @@ class Manifest {
                 return wrote == (i64) stamp.len;
             }
             case IoError err: {
+                deconstruct(err);
                 return false;
             }
         }

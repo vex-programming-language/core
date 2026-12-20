@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.lang.Object
-#import core.lang.String
-#import core.structures.ArrayList
+#import vex.lang.Object
+#import vex.lang.String
+#import vex.structures.ArrayList
 
 /**
  * Configuration and path-filtering rules for `core.io.FileWatcher`.
@@ -66,8 +66,8 @@
  * @field emitDirectories emit events for directory entries themselves (default false)
  * @field ignoreHidden    skip paths with any `.`-prefixed segment (default true)
  * @field ignorePatterns  growable list of segment/glob ignore patterns
- * @see core.io.FileWatcher
- * @see core.io.FileWatchEvent
+ * @see vex.io.FileWatcher
+ * @see vex.io.FileWatchEvent
  */
 class FileWatchProps {
     struct {
@@ -89,7 +89,7 @@ class FileWatchProps {
         self.recursive = true;
         self.emitDirectories = false;
         self.ignoreHidden = true;
-        ArrayList<string> patterns = ArrayList(8);
+        ArrayList<string> patterns = ArrayList();
         self.ignorePatterns = patterns;
     }
 

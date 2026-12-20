@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.io
+#package vex.io
 
-#import core.io.CharClass
-#import core.io.NodeList
+#import vex.io.CharClass
+#import vex.io.NodeList
 
 /**
  * Recursive-descent regular expression parser producing a `NodeList` AST and `CharClass[]` table.
@@ -70,9 +70,9 @@
  * @field lastRepMin    minimum repetition bound decoded by parseBraces
  * @field lastRepMax    maximum repetition bound decoded by parseBraces
  * @field lastRepHasMax true if parseBraces saw an explicit or single-value upper bound
- * @see core.io.Regex
- * @see core.io.NodeList
- * @see core.io.RegexProgram
+ * @see vex.io.Regex
+ * @see vex.io.NodeList
+ * @see vex.io.RegexProgram
  */
 class RegexParser {
     #final u32 MAX_NODES = (u32) 8192;
@@ -87,7 +87,7 @@ class RegexParser {
         bytes pos,
         bool ignoreCase,
         NodeList nodes,
-        CharClass[] classes,
+        array<CharClass> classes,
         u32 classCount,
         u32 classCapacity,
         u32 groupCount,
@@ -116,7 +116,7 @@ class RegexParser {
         self.pos = 0;
         self.ignoreCase = ignoreCase;
         self.nodes = NodeList();
-        self.classes = CharClass[0];
+        self.classes = Array(0);
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
         self.groupCount = (u32) 0;
@@ -139,13 +139,13 @@ class RegexParser {
      */
     fn close(self) {
         NodeList.close(self.nodes);
-        CharClass[] clsList = self.classes;
+        CharClass[] clsList = self.classes.view();
         if (clsList.len > 0) {
             for (u32 i = 0; i < self.classCount && (bytes) i < clsList.len; i++) {
                 CharClass.close(clsList[(bytes) i]);
             }
             deconstruct(clsList);
-            self.classes = CharClass[0];
+            self.classes = Array(0);
         }
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
@@ -217,7 +217,7 @@ class RegexParser {
             RegexParser.parserFail(self, "too many character classes");
             return RegexParser.INVALID_CLASS;
         }
-        CharClass[] clsList = self.classes;
+        CharClass[] clsList = self.classes.view();
         if (self.classCount == self.classCapacity || (bytes) self.classCount >= clsList.len) {
             u32 next = (self.classCapacity > (u32) 0) ? (self.classCapacity * (u32) 2) : (u32) 8;
             if (next > RegexParser.MAX_CLASSES) {
@@ -226,7 +226,7 @@ class RegexParser {
             if (next <= self.classCount) {
                 next = self.classCount + (u32) 1;
             }
-            CharClass[] grown = CharClass[(bytes) next];
+            array<CharClass> grown = Array((bytes) next);
             for (u32 i = 0; i < self.classCount && (bytes) i < clsList.len && (bytes) i < grown.len; i++) {
                 grown[(bytes) i] = clsList[(bytes) i];
             }
@@ -234,7 +234,7 @@ class RegexParser {
                 deconstruct(clsList);
             }
             self.classes = grown;
-            clsList = grown;
+            clsList = grown.view();
             self.classCapacity = next;
         }
         u32 index = self.classCount;
@@ -402,7 +402,7 @@ class RegexParser {
         if (index == RegexParser.INVALID_CLASS) {
             return RegexParser.INVALID_CLASS;
         }
-        CharClass[] clsList = self.classes;
+        CharClass[] clsList = self.classes.view();
         if ((bytes) index >= clsList.len) {
             return RegexParser.INVALID_CLASS;
         }
@@ -535,7 +535,7 @@ class RegexParser {
                 if (index == RegexParser.INVALID_CLASS) {
                     return NodeList.NODE_NONE;
                 }
-                CharClass[] clsList = self.classes;
+                CharClass[] clsList = self.classes.view();
                 if ((bytes) index >= clsList.len) {
                     return NodeList.NODE_NONE;
                 }
@@ -850,9 +850,9 @@ class RegexParser {
      * @param self RegexParser instance
      * @return transferred CharClass slice
      */
-    CharClass[] releaseClasses(self) {
-        CharClass[] out = self.classes;
-        self.classes = CharClass[0];
+    array<CharClass> releaseClasses(self) {
+        array<CharClass> out = self.classes;
+        self.classes = Array(0);
         self.classCount = (u32) 0;
         self.classCapacity = (u32) 0;
         return out;
