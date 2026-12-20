@@ -1,0 +1,267 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.net
+
+#import vex.net.WebSocket
+
+/**
+ * Managed WebSocket stream source coupling `WebSocket` with bounded polling and lifecycle hooks.
+ *
+ * Use `VexWsSource` when integrating a WebSocket feed into an event/reactive loop with
+ * explicit `open`, `connect`, `poll`, `send`, and `close` steps while retaining the
+ * configured URL and budgets for reconnection.
+ *
+ * How it works: owns a `WebSocket` client alongside an arena-allocated 2048-byte URL
+ * buffer (`URL_CAP = 2048`). `open` copies the URL and delegates to `connect`; `poll`
+ * clamps `budgetMs` to `u32` and returns `1` on text/binary messages or `0` otherwise.
+ *
+ * Memory, Ownership & `#hotcode`: `construct`, `open`, `connect`, `poll`, and `send`
+ * allocate buffers and/or perform network I/O (not `#hotcode`-safe). `isOpen`,
+ * `getLastKind`, `getLastLength`, and `copyLastPayload` perform zero allocations
+ * (`#hotcode`-safe). Call `close(self)` before `deconstruct(src)`.
+ *
+ * Scope and Limitations:
+ * - URLs longer than 2047 bytes are rejected by `open`.
+ * - `send` transmits UTF-8 validated TEXT frames only (use `WebSocket.writeBinary`
+ *   directly for binary frames).
+ * - Single-threaded only; no internal synchronization.
+ * - `close(self)` must be called before `deconstruct(src)` to release `socket` and `url`.
+ *
+ * Example:
+ * ```vex
+ * VexWsSource src = VexWsSource();
+ * src.close();
+ * deconstruct(src);
+ * ```
+ *
+ * @field socket          embedded RFC 6455 WebSocket client
+ * @field url             owned copy of target WebSocket URL
+ * @field urlLen          byte length of stored URL
+ * @field timeoutMs       transport timeout budget in milliseconds
+ * @field maxMessageBytes maximum reassembled message size in bytes
+ * @field configured      true once open(self, ...) has stored a target
+ * @see vex.net.WebSocket
+ * @see vex.net.FrameInbox
+ */
+class VexWsSource {
+    #final u32 URL_CAP = 2048;
+
+    struct {
+        WebSocket socket,
+        array<utf8> url,
+        bytes urlLen,
+        u32 timeoutMs,
+        bytes maxMessageBytes,
+        bool configured
+    }
+
+    /**
+     * Constructs an empty, unconfigured VexWsSource handle.
+     *
+     * Allocates backing arena storage; not `#hotcode`-safe. Release with
+     * `deconstruct(...)` (and `close(...)` if provided).
+     */
+    construct() {
+        self.socket = WebSocket();
+        self.url = Array(VexWsSource.URL_CAP);
+        if (self.url.len > 0) {
+            self.url[0] = (utf8) 0;
+        }
+        self.urlLen = 0;
+        self.timeoutMs = 5000;
+        self.maxMessageBytes = WebSocket.MESSAGE_BYTES_DEFAULT;
+        self.configured = false;
+    }
+
+    /**
+     * Closes the underlying WebSocket and releases owned buffers idempotently.
+     *
+     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
+     * `deconstruct(self)`.
+     *
+     * @param self VexWsSource instance
+     */
+    fn close(self) {
+        if (self.socket) {
+            WebSocket.close(self.socket);
+            deconstruct(self.socket);
+            self.socket = null;
+        }
+        if (self.url.len > 0) {
+            deconstruct(self.url);
+            self.url = Array(0);
+        }
+        self.urlLen = 0;
+        self.configured = false;
+    }
+
+    /**
+     * Stores the target URL and budgets, then opens the WebSocket connection.
+     *
+     * Allocates temporary or backing storage in the active arena; not `#hotcode`-safe.
+     * Returns `false` without crashing when preconditions or bounds are not met.
+     *
+     * @param self            VexWsSource instance
+     * @param url             ws:// or wss:// target URL
+     * @param timeoutMs       transport timeout in milliseconds (0 uses default)
+     * @param maxMessageBytes reassembly cap in bytes (0 uses default)
+     * @return true if the connection opened and completed the handshake
+     */
+    bool open(self, string url, u32 timeoutMs, bytes maxMessageBytes) {
+        if (url == null || url.len + 1 > VexWsSource.URL_CAP) {
+            return false;
+        }
+        if (self.url.len == 0) {
+            self.url = Array(VexWsSource.URL_CAP);
+        }
+        bytes ulen = url.len;
+        if (ulen >= self.url.len) {
+            return false;
+        }
+        for (bytes i = 0; i < ulen && i < url.len && i < self.url.len; i++) {
+            self.url[i] = url[i];
+        }
+        self.url[ulen] = (utf8) 0;
+        self.urlLen = ulen;
+        self.timeoutMs = timeoutMs;
+        self.maxMessageBytes = maxMessageBytes;
+        self.configured = true;
+        return VexWsSource.connect(self);
+    }
+
+    /**
+     * Connects or reconnects to the stored target URL.
+     *
+     * Blocking network I/O and internal WebSocket allocations (not `#hotcode`-safe).
+     * Returns `false` when unconfigured or if the handshake fails.
+     *
+     * @param self VexWsSource instance
+     * @return true if connected and handshake succeeded
+     */
+    bool connect(self) {
+        if (!self.configured || self.url.len == 0) {
+            return false;
+        }
+        if (!self.socket) {
+            self.socket = WebSocket();
+        }
+        return WebSocket.open(self.socket, (string) self.url.ptr, self.timeoutMs, self.maxMessageBytes);
+    }
+
+    /**
+     * Polls for at most one complete message within budgetMs milliseconds.
+     *
+     * Blocking network poll and frame reassembly (not `#hotcode`-safe).
+     *
+     * @param self     VexWsSource instance
+     * @param budgetMs poll budget in milliseconds
+     * @return 1 if a text or binary message was delivered, 0 otherwise
+     */
+    u32 poll(self, u64 budgetMs) {
+        if (!self.socket) {
+            return 0;
+        }
+        u32 budget = (budgetMs > 0xFFFFFFFF) ? 0xFFFFFFFF : (u32) budgetMs;
+        i32 kind = WebSocket.pollCode(self.socket, budget);
+        if (kind == 1 || kind == 2) {
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * Sends one UTF-8 validated TEXT frame.
+     *
+     * Blocking network write with per-frame masking allocations (not `#hotcode`-safe).
+     *
+     * @param self   VexWsSource instance
+     * @param data   UTF-8 byte slice
+     * @param length payload byte length
+     * @return true if sent successfully
+     */
+    bool send(self, u8[] data, u32 length) {
+        if (!self.socket) {
+            return false;
+        }
+        return WebSocket.writeTextBytes(self.socket, data, (bytes) length);
+    }
+
+    /**
+     * Returns true if the underlying WebSocket is currently open.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
+     * when preconditions or bounds are not met.
+     *
+     * @param self VexWsSource instance
+     * @return true when open
+     */
+    bool isOpen(self) {
+        if (!self.socket) {
+            return false;
+        }
+        return WebSocket.isOpen(self.socket);
+    }
+
+    /**
+     * Returns the numeric MessageKind code from the most recent poll.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexWsSource instance
+     * @return 0=none, 1=text, 2=binary, 3=close, 4=error
+     */
+    i32 getLastKind(self) {
+        if (!self.socket) {
+            return 0;
+        }
+        return WebSocket.getLastKindCode(self.socket);
+    }
+
+    /**
+     * Returns the byte length of the most recent delivered message.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexWsSource instance
+     * @return payload byte length
+     */
+    bytes getLastLength(self) {
+        if (!self.socket) {
+            return 0;
+        }
+        return WebSocket.getLastLength(self.socket);
+    }
+
+    /**
+     * Copies the most recent delivered payload into dest[0..cap).
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self VexWsSource instance
+     * @param dest destination byte slice
+     * @param cap  destination capacity in bytes
+     * @return bytes copied
+     */
+    bytes copyLastPayload(self, u8[] dest, bytes cap) {
+        if (!self.socket) {
+            return 0;
+        }
+        return WebSocket.copyLastPayload(self.socket, dest, cap);
+    }
+}
