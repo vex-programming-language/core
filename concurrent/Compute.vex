@@ -16,148 +16,202 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.concurrent
+#package vex.concurrent
 
-#import core.concurrent.VexThread
+#import vex.concurrent.Thread
+#import vex.re.SpinLock
 
 /**
- * Background compute job descriptor (`runFn`, `ctx`, `onDone`) and round-robin
- * `VexThread` worker pool.
+ * Bounded multi-worker compute pool and tagged compute job descriptor built on
+ * `vex.concurrent.Thread`.
  *
- * Use `Compute` either as a tagged job descriptor (`Compute.makeJob(runFn, ctx, onDone)`)
- * or as a worker pool (`Compute()`, `start(count)`, `submit(job)`). Use
- * `core.primitive.Parallel` (`parallel<T...>`) for `#discrete` GPU/CPU data-parallel
- * kernels, and `core.concurrent.Dispatch` for thread-safe callback marshaling onto
- * an existing consumer thread.
+ * Use `Compute` when background CPU jobs should be queued onto a fixed pool of
+ * native OS worker threads (`1..COMPUTE_POOL_MAX`). Use `vex.concurrent.Thread`
+ * directly for a single dedicated thread, or `vex.concurrent.TimeScheduler` for
+ * time-ordered delayed and periodic callbacks.
  *
- * How it works: `Compute` serves a dual role via two constructors -- `Compute()`
- * allocates an 8-slot `VexThread[]` pool, while `Compute(runFn, ctx, onDone)`
- * allocates a job tagged with `COMPUTE_JOB_TAG` (`0x434F4D50554A4F42`).
- * `submit(self, job)` picks a worker using an atomic round-robin cursor (`rr++`)
- * and probes up to `poolCount` workers; each worker executes `runFn(ctx)`
- * followed by `onDone(ctx)`.
+ * How it works: `Compute` serves a dual role to keep job dispatch flat and
+ * zero-wrapper. `Compute()` constructs a worker pool with a bounded FIFO ring
+ * buffer (`DEFAULT_QUEUE_CAPACITY = 4096`) guarded by a `SpinLock` and up to
+ * `COMPUTE_POOL_MAX` (`8`) `Thread` workers. `Compute(runFn, ctx, onDone)` (or
+ * `Compute.makeJob(...)`) constructs a tagged job (`COMPUTE_JOB_TAG`) carrying
+ * a work callback, borrowed context, and optional completion callback. Workers
+ * pop jobs in FIFO order, execute `runFn(ctx)` followed by `onDone(ctx)`, and
+ * park via `Thread.park` when the queue is empty until `submit` or `stop` wakes
+ * them with `Thread.unpark`.
  *
- * Memory, Ownership & `#hotcode`: `construct()`, `construct(runFn, ctx, onDone)`,
- * `makeJob`, `invoke()`, and `start()` allocate in the active arena or spawn
- * OS threads (not `#hotcode`-safe). `submit`, `submitTo`, `isJob`, `runJob`, and
- * setters perform zero allocations. Call `close(self)` and `deconstruct(pool)`
- * on a pool, and `deconstruct(job)` on each job.
+ * Memory, Ownership & `#hotcode`: `construct` and `start` allocate the pool,
+ * queue ring buffer, worker array, and OS threads in the active arena (not
+ * `#hotcode`-safe). `submit`, `pending`, `count`, and `processedCount` perform
+ * zero allocations (`#hotcode`-safe). Always call `stop(self)` or `close(self)`
+ * before `deconstruct(pool)` so all worker threads join cleanly. Borrowed `ctx`
+ * pointers inside submitted jobs must remain alive until `stop(self)` returns.
  *
  * Scope and Limitations:
- * - Pool capacity is capped at `COMPUTE_POOL_MAX` (`8`) workers; `start(count)`
- *   clamps `count` into `[1, 8]` and uses `DEFAULT_QUEUE_CAPACITY` (`4096`) per worker.
- * - `runJob(task)` runs `runFn` and `onDone` synchronously on the worker thread
- *   and does NOT call `deconstruct(job)` -- job lifetime remains with the caller.
- * - `submit` returns `false` if all `poolCount` worker queues are full or if
- *   `job.tag != COMPUTE_JOB_TAG`.
- * - `isJob` checks `Class.name(cls) == "Compute"` and `!job.closed && job.tag == COMPUTE_JOB_TAG`.
+ * - Pool size is capped at `COMPUTE_POOL_MAX` (`8`) workers; `count == 0`
+ *   defaults to `1`, and values above `8` clamp to `8`.
+ * - Fixed FIFO queue capacity (`4096` jobs); `submit` returns `false` when the
+ *   queue is full or the pool is not running.
+ * - `stop(self)` drains all queued jobs before joining worker threads and
+ *   closing each `Thread` handle.
+ * - Job `ctx` (`any`) is borrowed and never deconstructed by the pool.
  *
  * Example:
  * ```vex
- * Compute job = Compute.makeJob(myWork, null, null);
+ * Compute pool = Compute();
+ * pool.start(2);
+ * Compute job = Compute.makeJob(fn(any c) {}, null, null);
+ * pool.submit(job);
+ * pool.close();
  * deconstruct(job);
+ * deconstruct(pool);
  * ```
  *
- * @field tag       magic tag (`COMPUTE_JOB_TAG`) when constructed as a job
- * @field runFn     primary compute callback receiving `ctx`
- * @field ctx       opaque context forwarded to `runFn` and `onDone`
- * @field onDone    optional completion callback invoked after `runFn` on the worker
- * @field pool      fixed-capacity array of pooled compute workers
- * @field poolCount number of lazily started workers in `pool`
- * @field rr        atomic round-robin dispatch cursor
- * @field closed    idempotency guard for `close()`
- * @see core.concurrent.VexThread
- * @see core.concurrent.Dispatch
- * @see core.primitive.Parallel
+ * @field magic         tag distinguishing job descriptors (`COMPUTE_JOB_TAG`) from pool instances (`0`)
+ * @field runFn         job work callback invoked on a worker thread
+ * @field ctx           borrowed opaque context passed to `runFn` and `onDone`
+ * @field onDone        optional completion callback invoked immediately after `runFn`
+ * @field pool          slice of active worker `Thread` handles
+ * @field workerIdle    per-worker idle flags guarded by `queueLock`
+ * @field workerCount   number of active workers in `pool`
+ * @field queueBuf      bounded FIFO ring buffer of queued `Compute` jobs
+ * @field qHead         next pop index in `queueBuf`
+ * @field qTail         next push index in `queueBuf`
+ * @field qCount        number of jobs currently queued in `queueBuf`
+ * @field queueLock     spinlock guarding `queueBuf`, `qHead`, `qTail`, `qCount`, and `workerIdle`
+ * @field running       atomic run flag (`1` while accepting/draining, `0` when stopping)
+ * @field nextWorkerIdx atomic counter assigning each spawned worker its slot index
+ * @field processed     atomic count of completed jobs across all workers
+ * @field closed        idempotency guard for `close`
+ * @see vex.concurrent.Thread
+ * @see vex.concurrent.TimeScheduler
  */
 class Compute {
-    #final u64 COMPUTE_JOB_TAG = 0x434F4D50554A4F42;
+    /**
+     * Maximum number of worker threads in a single `Compute` pool (`8`).
+     */
     #final bytes COMPUTE_POOL_MAX = 8;
+
+    /**
+     * Fixed bounded FIFO queue capacity (`4096` jobs).
+     */
     #final bytes DEFAULT_QUEUE_CAPACITY = 4096;
 
+    /**
+     * Magic tag identifying a `Compute` instance as a runnable job descriptor.
+     */
+    #final u64 COMPUTE_JOB_TAG = 0x434F4D50554A4F42;
+
     struct {
-        u64 tag,
+        u64 magic,
         fn(any) runFn,
         any ctx,
         fn(any) onDone,
-        VexThread[] pool,
-        bytes poolCount,
-        atomic<bytes> rr,
+        array<Thread> pool,
+        array<bool> workerIdle,
+        bytes workerCount,
+        array<Compute> queueBuf,
+        bytes qHead,
+        bytes qTail,
+        bytes qCount,
+        SpinLock queueLock,
+        atomic<i32> running,
+        atomic<u64> nextWorkerIdx,
+        atomic<u64> processed,
         bool closed
     }
 
     /**
-     * Constructs an empty Compute worker pool with capacity for up to 8 workers.
+     * Constructs an empty, stopped `Compute` worker pool.
      *
-     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
-     * with `deconstruct(...)`.
+     * Allocates the pool handle and `SpinLock` in the active arena; worker
+     * threads and the FIFO queue are allocated on `start(self, count)`. Not
+     * `#hotcode`-safe.
      */
     construct() {
-        self.tag = 0;
+        self.magic = 0;
         self.runFn = null;
-        self.ctx = (any) 0;
+        self.ctx = null;
         self.onDone = null;
-        self.pool = VexThread[COMPUTE_POOL_MAX];
-        self.poolCount = 0;
-        self.rr = 0;
+        self.pool = Array(0);
+        self.workerIdle = Array(0);
+        self.workerCount = 0;
+        self.queueBuf = Array(0);
+        self.qHead = 0;
+        self.qTail = 0;
+        self.qCount = 0;
+        self.queueLock = SpinLock();
+        self.running = 0;
+        self.nextWorkerIdx = 0;
+        self.processed = 0;
         self.closed = false;
     }
 
     /**
-     * Constructs a tagged Compute job descriptor.
+     * Constructs a tagged `Compute` job descriptor.
      *
-     * Allocates the instance handle in the active arena; not `#hotcode`-safe. Release
-     * with `deconstruct(...)`.
+     * Allocates the job descriptor in the active arena (not `#hotcode`-safe).
+     * Does not allocate a worker pool or spinlock.
      *
-     * @param runFn  compute callback receiving ctx
-     * @param ctx    opaque context forwarded to callbacks
-     * @param onDone optional completion callback receiving ctx
+     * @param runFn  work callback executed on a worker thread
+     * @param ctx    borrowed opaque context passed to `runFn` and `onDone`
+     * @param onDone optional completion callback invoked after `runFn`
      */
     construct(fn(any) runFn, any ctx, fn(any) onDone) {
-        self.tag = COMPUTE_JOB_TAG;
+        self.magic = COMPUTE_JOB_TAG;
         self.runFn = runFn;
         self.ctx = ctx;
         self.onDone = onDone;
-        self.pool = VexThread[0];
-        self.poolCount = 0;
-        self.rr = ((bytes) 0);
+        self.pool = Array(0);
+        self.workerIdle = Array(0);
+        self.workerCount = 0;
+        self.queueBuf = Array(0);
+        self.qHead = 0;
+        self.qTail = 0;
+        self.qCount = 0;
+        self.queueLock = null;
+        self.running = 0;
+        self.nextWorkerIdx = 0;
+        self.processed = 0;
         self.closed = false;
     }
 
     /**
-     * Creates a tagged Compute job descriptor.
+     * Convenience factory returning a new tagged `Compute` job descriptor.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Equivalent to `Compute(runFn, ctx, onDone)`. Not `#hotcode`-safe.
      *
-     * @param runFn  compute callback receiving ctx
-     * @param ctx    opaque context forwarded to callbacks
-     * @param onDone optional completion callback receiving ctx
-     * @return new Compute job instance
+     * @param runFn  work callback executed on a worker thread
+     * @param ctx    borrowed opaque context passed to `runFn` and `onDone`
+     * @param onDone optional completion callback invoked after `runFn`
+     * @return newly constructed `Compute` job descriptor
      */
     Compute makeJob(fn(any) runFn, any ctx, fn(any) onDone) {
         return Compute(runFn, ctx, onDone);
     }
 
     /**
-     * Replaces the primary compute callback on a job descriptor.
+     * Replaces the work callback on a job descriptor.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
-     * @param self  Compute job instance
-     * @param runFn new compute callback
+     * @param self  job descriptor
+     * @param runFn new work callback
      */
+    #hotcode
     fn setRun(self, fn(any) runFn) {
         self.runFn = runFn;
     }
 
     /**
-     * Replaces the opaque context on a job descriptor.
+     * Replaces the borrowed context pointer on a job descriptor.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
-     * @param self Compute job instance
-     * @param ctx  new opaque context
+     * @param self job descriptor
+     * @param ctx  new borrowed context
      */
+    #hotcode
     fn setContext(self, any ctx) {
         self.ctx = ctx;
     }
@@ -167,42 +221,42 @@ class Compute {
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
-     * @param self   Compute job instance
+     * @param self   job descriptor
      * @param onDone new completion callback
      */
+    #hotcode
     fn setOnDone(self, fn(any) onDone) {
         self.onDone = onDone;
     }
 
     /**
-     * Returns true when task is a non-null Compute instance carrying COMPUTE_JOB_TAG.
+     * Reports whether an opaque `any` value is a tagged `Compute` job descriptor.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
-     * @param task candidate task handle
-     * @return true if task is a tagged Compute job
+     * @param task candidate opaque value
+     * @return true if `task` is a non-null `Compute` with `COMPUTE_JOB_TAG`
      */
     bool isJob(any task) {
-        Class cls = Class.of(task);
-        if (task.ptr == null || cls == null) {
-            return false;
-        }
-        if (Class.name(cls) != "Compute") {
+        if (!task) {
             return false;
         }
         Compute job = (Compute) task;
-        return !job.closed && job.tag == COMPUTE_JOB_TAG;
+        if (!job) {
+            return false;
+        }
+        return job.magic == COMPUTE_JOB_TAG;
     }
 
     /**
-     * Recognizes and executes a Compute job on the calling thread.
+     * Executes a tagged `Compute` job synchronously on the calling thread.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Invokes `job.runFn(job.ctx)` (when non-null) followed by
+     * `job.onDone(job.ctx)` (when non-null). Returns `false` if `task` is not a
+     * valid tagged `Compute` job.
      *
-     * @param task candidate task handle
-     * @return true if task was a valid Compute job and was executed
+     * @param task opaque `Compute` job handle
+     * @return true if executed, false if `task` was not a valid job
      */
     bool runJob(any task) {
         if (!Compute.isJob(task)) {
@@ -219,178 +273,316 @@ class Compute {
     }
 
     /**
-     * Worker loop body executed by each compute VexThread.
+     * Internal worker loop run on each `Thread` spawned by `start`.
      *
-     * @param worker backing VexThread handle
-     * @param task   submitted Compute job
+     * Claims a unique worker slot via `nextWorkerIdx`, waits until its `Thread`
+     * handle is published in `pool`, then continuously pops and executes queued
+     * jobs, parking via `Thread.park` when idle until `submit` or `stop` wakes it.
+     *
+     * @param raw opaque `Compute` pool handle
      */
-    private fn computeJob(VexThread worker, any task) {
-        Compute.runJob(task);
-    }
+    private fn workerLoop(any raw) {
+        if (!raw) {
+            return;
+        }
+        Compute cp = (Compute) raw;
+        if (!cp) {
+            return;
+        }
+        bytes myIdx = (bytes) (cp.nextWorkerIdx++);
 
-    /**
-     * Spawns a standalone running compute worker owned by the caller.
-     *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `null` when absent or
-     * invalid.
-     *
-     * @return running VexThread worker, or null on failure
-     */
-    VexThread invoke() {
-        u64 typeId = (u64) 1;
-        VexThread worker = VexThread(typeId, Compute::computeJob, DEFAULT_QUEUE_CAPACITY, false, false);
-        if (VexThread.run(worker)) {
-            return worker;
+        Thread myThread = null;
+        while (!myThread) {
+            while (!SpinLock.tryLock(cp.queueLock, 0)) {
+            }
+            if (myIdx < cp.pool.len) {
+                myThread = cp.pool[myIdx];
+            }
+            SpinLock.unlock(cp.queueLock);
+            if (!myThread) {
+                if ((i32) cp.running == 0) {
+                    return;
+                }
+                Thread.yield();
+            }
         }
-        VexThread.close(worker);
-        deconstruct(worker);
-        return null;
-    }
 
-    /**
-     * Lazily starts count workers in the pool (clamped to [1, COMPUTE_POOL_MAX]).
-     *
-     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
-     * `false` without crashing when preconditions or bounds are not met.
-     *
-     * @param self  Compute pool instance
-     * @param count requested worker count
-     * @return true if all requested workers are live, false if closed or spawn failed
-     */
-    bool start(self, bytes count) {
-        VexThread[] p = self.pool;
-        if (self.closed || p.len < 1) {
-            return false;
-        }
-        bytes target = count;
-        if (target == 0) {
-            target = 1;
-        }
-        if (target > COMPUTE_POOL_MAX) {
-            target = COMPUTE_POOL_MAX;
-        }
-        if (target > p.len) {
-            target = p.len;
-        }
-        for (bytes i = 0; i < target; i++) {
-            if (p[i] != null) {
+        while (true) {
+            Compute job = null;
+            bool shouldPark = false;
+            bool shouldExit = false;
+
+            while (!SpinLock.tryLock(cp.queueLock, 0)) {
+            }
+            if (myIdx < cp.workerIdle.len) {
+                cp.workerIdle[myIdx] = false;
+            }
+            bytes qLen = cp.queueBuf.len;
+            if (cp.qCount > 0 && qLen > 0 && cp.qHead < qLen) {
+                job = cp.queueBuf[cp.qHead];
+                cp.queueBuf[cp.qHead] = null;
+                cp.qHead = (cp.qHead + 1) % qLen;
+                cp.qCount--;
+            } else if ((i32) cp.running == 0) {
+                shouldExit = true;
+            } else {
+                if (myIdx < cp.workerIdle.len) {
+                    cp.workerIdle[myIdx] = true;
+                }
+                shouldPark = true;
+            }
+            SpinLock.unlock(cp.queueLock);
+
+            if (shouldExit) {
+                break;
+            }
+            if (job) {
+                Compute.runJob((any) job);
+                cp.processed++;
                 continue;
             }
-            VexThread worker = Compute.invoke();
-            if (worker == null) {
-                return false;
+            if (shouldPark) {
+                Thread.park(myThread);
             }
-            p[i] = worker;
-            if (self.poolCount < i + 1) {
-                self.poolCount = i + 1;
+        }
+    }
+
+    /**
+     * Starts `count` native OS worker threads for this pool.
+     *
+     * Clamps `count` to `1..COMPUTE_POOL_MAX` (`0` becomes `1`). Allocates the
+     * bounded FIFO ring buffer (`DEFAULT_QUEUE_CAPACITY`), idle flags, and
+     * `Thread` handles in the active arena. Returns `false` if this instance is
+     * a job descriptor, is already closed, is already running, or fails to spawn
+     * any worker thread. Not `#hotcode`-safe.
+     *
+     * @param self  compute pool instance
+     * @param count requested number of worker threads (clamped to `1..8`)
+     * @return true if at least one worker started cleanly
+     */
+    bool start(self, bytes count) {
+        if (self.magic == COMPUTE_JOB_TAG || self.closed || (i32) self.running != 0) {
+            return false;
+        }
+        bytes n = count;
+        if (n == 0) {
+            n = 1;
+        }
+        if (n > COMPUTE_POOL_MAX) {
+            n = COMPUTE_POOL_MAX;
+        }
+
+        self.queueBuf = Array(DEFAULT_QUEUE_CAPACITY);
+        self.qHead = 0;
+        self.qTail = 0;
+        self.qCount = 0;
+        self.pool = Array(n);
+        self.workerIdle = Array(n);
+        self.workerCount = 0;
+        self.nextWorkerIdx = 0;
+        self.running = 1;
+
+        for (bytes i = 0; i < n; i++) {
+            Thread t = Thread(Compute::workerLoop, (any) self);
+            if (!t.isAlive() && t.joined) {
+                t.close();
+                deconstruct(t);
+                continue;
             }
+            while (!SpinLock.tryLock(self.queueLock, 0)) {
+            }
+            bytes slot = self.workerCount;
+            if (slot < self.pool.len && slot < self.workerIdle.len) {
+                self.pool[slot] = t;
+                self.workerIdle[slot] = false;
+                self.workerCount = slot + 1;
+            }
+            SpinLock.unlock(self.queueLock);
+        }
+
+        if (self.workerCount == 0) {
+            self.running = 0;
+            deconstruct(self.queueBuf);
+            self.queueBuf = Array(0);
+            deconstruct(self.pool);
+            self.pool = Array(0);
+            deconstruct(self.workerIdle);
+            self.workerIdle = Array(0);
+            return false;
         }
         return true;
     }
 
     /**
-     * Submits a Compute job to the pool using round-robin worker selection.
+     * Enqueues a tagged `Compute` job onto the pool's FIFO ring buffer.
      *
-     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe). Returns
-     * `false` without crashing when preconditions or bounds are not met.
+     * Wakes one parked worker thread via `Thread.unpark` if any worker is idle.
+     * Returns `false` when the pool is not running, `job` is invalid, or the
+     * queue is at capacity (`DEFAULT_QUEUE_CAPACITY`). O(workers) time, zero
+     * allocations (`#hotcode`-safe).
      *
-     * @param self Compute pool instance
-     * @param job  Compute job descriptor
-     * @return true if enqueued on a worker, false if closed, empty pool, or full
+     * @param self compute pool instance
+     * @param job  tagged `Compute` job descriptor to enqueue
+     * @return true if enqueued, false if rejected or full
      */
     bool submit(self, Compute job) {
-        VexThread[] p = self.pool;
-        bytes pc = self.poolCount;
-        if (self.closed || job == null || pc < 1 || p.len < 1 || job.tag != COMPUTE_JOB_TAG) {
+        if (self.magic == COMPUTE_JOB_TAG || self.closed || (i32) self.running == 0) {
             return false;
         }
-        bytes start = self.rr++;
-        for (bytes i = 0; i < pc; i++) {
-            bytes idx = (start + i) % pc;
-            if (idx >= p.len) {
-                continue;
-            }
-            VexThread worker = p[idx];
-            if (worker != null && VexThread.submit(worker, (any) job)) {
-                return true;
+        if (!job || job.magic != COMPUTE_JOB_TAG) {
+            return false;
+        }
+
+        Thread wakeTarget = null;
+        while (!SpinLock.tryLock(self.queueLock, 0)) {
+        }
+        bytes qLen = self.queueBuf.len;
+        if (qLen == 0 || self.qCount >= qLen || self.qTail >= qLen) {
+            SpinLock.unlock(self.queueLock);
+            return false;
+        }
+        self.queueBuf[self.qTail] = job;
+        self.qTail = (self.qTail + 1) % qLen;
+        self.qCount++;
+        bytes scanLimit = self.workerCount;
+        if (scanLimit > self.pool.len) {
+            scanLimit = self.pool.len;
+        }
+        if (scanLimit > self.workerIdle.len) {
+            scanLimit = self.workerIdle.len;
+        }
+        for (bytes i = 0; i < scanLimit; i++) {
+            if (i < self.workerIdle.len && i < self.pool.len && self.workerIdle[i]) {
+                self.workerIdle[i] = false;
+                wakeTarget = self.pool[i];
+                break;
             }
         }
-        return false;
+        SpinLock.unlock(self.queueLock);
+
+        if (wakeTarget) {
+            Thread.unpark(wakeTarget);
+        }
+        return true;
     }
 
     /**
-     * Submits a Compute job to a specific established worker of any role.
+     * Stops accepting new jobs, drains queued work, and joins all worker threads.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe). Returns `false` without crashing
-     * when preconditions or bounds are not met.
+     * Sets `running = 0`, wakes every worker thread via `Thread.unpark`, joins
+     * and closes each `Thread`, and releases the internal slices. Idempotent when
+     * already stopped.
      *
-     * @param worker target VexThread worker
-     * @param job    Compute job descriptor
-     * @return true if enqueued
-     */
-    bool submitTo(VexThread worker, Compute job) {
-        if (worker == null || job == null || job.tag != COMPUTE_JOB_TAG) {
-            return false;
-        }
-        return VexThread.submit(worker, (any) job);
-    }
-
-    /**
-     * Requests all pooled workers to stop and join with bounded timeouts.
-     *
-     * Iterative scan over input/capacity, zero allocations (`#hotcode`-safe).
-     *
-     * @param self Compute pool instance
+     * @param self compute pool instance
      */
     fn stop(self) {
-        if (self.closed) {
+        if (self.magic == COMPUTE_JOB_TAG || self.workerCount == 0) {
+            self.running = 0;
             return;
         }
-        VexThread[] p = self.pool;
-        for (bytes i = 0; i < p.len; i++) {
-            if (p[i] != null) {
-                VexThread.stop(p[i]);
+        self.running = 0;
+
+        bytes stopLimit = self.workerCount;
+        if (stopLimit > self.pool.len) {
+            stopLimit = self.pool.len;
+        }
+        for (bytes i = 0; i < stopLimit; i++) {
+            Thread wt = self.pool[i];
+            if (wt) {
+                Thread.unpark(wt);
             }
         }
+        for (bytes i = 0; i < stopLimit; i++) {
+            Thread wt = self.pool[i];
+            if (wt) {
+                Thread.close(wt);
+                deconstruct(wt);
+                self.pool[i] = null;
+            }
+        }
+        self.workerCount = 0;
+        if (self.pool.len > 0) {
+            deconstruct(self.pool);
+            self.pool = Array(0);
+        }
+        if (self.workerIdle.len > 0) {
+            deconstruct(self.workerIdle);
+            self.workerIdle = Array(0);
+        }
+        if (self.queueBuf.len > 0) {
+            deconstruct(self.queueBuf);
+            self.queueBuf = Array(0);
+        }
+        self.qHead = 0;
+        self.qTail = 0;
+        self.qCount = 0;
     }
 
     /**
-     * Returns the number of live workers in the pool.
+     * Returns the number of currently active worker threads in the pool.
      *
      * O(1) time, zero allocations (`#hotcode`-safe).
      *
-     * @param self Compute pool instance
-     * @return worker count
+     * @param self compute pool instance
+     * @return active worker count (`0` when stopped)
      */
+    #hotcode
     bytes count(self) {
-        return self.poolCount;
+        return self.workerCount;
     }
 
     /**
-     * Idempotently closes all pooled workers and releases owned slices.
+     * Returns the number of jobs currently queued and awaiting execution.
      *
-     * Idempotent cleanup: releases owned internal buffers/resources; safe to call before
-     * `deconstruct(self)`.
+     * Acquires `queueLock` briefly to read `qCount` consistently. Zero
+     * allocations (`#hotcode`-safe).
      *
-     * @param self Compute instance
+     * @param self compute pool instance
+     * @return current queued job count
+     */
+    bytes pending(self) {
+        if (self.magic == COMPUTE_JOB_TAG || self.closed || !self.queueLock) {
+            return 0;
+        }
+        while (!SpinLock.tryLock(self.queueLock, 0)) {
+        }
+        bytes n = self.qCount;
+        SpinLock.unlock(self.queueLock);
+        return n;
+    }
+
+    /**
+     * Returns the cumulative count of completed jobs across all workers.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self compute pool instance
+     * @return total processed job count
+     */
+    #hotcode
+    u64 processedCount(self) {
+        return (u64) self.processed;
+    }
+
+    /**
+     * Idempotently stops the pool and releases its internal `SpinLock`.
+     *
+     * Safe to call on both pool instances and job descriptors. Call `close(self)`
+     * before `deconstruct(self)`.
+     *
+     * @param self compute pool or job instance
      */
     fn close(self) {
         if (self.closed) {
             return;
         }
-        self.closed = true;
-        VexThread[] p = self.pool;
-        for (bytes i = 0; i < p.len; i++) {
-            VexThread w = p[i];
-            if (w != null) {
-                p[i] = null;
-                VexThread.close(w);
-                deconstruct(w);
+        if (self.magic != COMPUTE_JOB_TAG) {
+            Compute.stop(self);
+            if (self.queueLock) {
+                deconstruct(self.queueLock);
+                self.queueLock = null;
             }
         }
-        if (p.len > 0) {
-            deconstruct(self.pool);
-        }
-        self.poolCount = 0;
+        self.closed = true;
     }
 }

@@ -1,0 +1,766 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.concurrent
+
+#import vex.concurrent.Compute
+#import vex.concurrent.Thread
+#import vex.lang.System
+#import vex.re.SpinLock
+
+/**
+ * Concurrent 4-ary min-heap nanosecond timer scheduler with explicit precision tiers.
+ *
+ * Use `TimeScheduler` to schedule one-shot (`scheduleIn`, `scheduleAt`) and
+ * drift-compensated periodic (`schedulePeriodic`) callbacks on a dedicated
+ * native `Thread` with explicit CPU-vs-jitter control (`PRECISION_COARSE`,
+ * `PRECISION_PRECISE`, `PRECISION_REALTIME`). Use `Thread.sleepNanos` directly
+ * when blocking the current thread for a single delay, or `vex.concurrent.Compute`
+ * for immediate pooled CPU jobs.
+ *
+ * How it works: stores pending timers in parallel fixed-capacity slices arranged
+ * as a 4-ary min-heap ordered by monotonic `deadlineNs` (`System.monotonicNanos()`).
+ * Each heap slot owns a pre-allocated `Compute` job descriptor (`jobs`) so
+ * scheduling and firing callbacks never allocate on the hot path. A single
+ * `SpinLock` guards heap mutations (`push`, `pop`, `cancel`). A dedicated
+ * `Thread` worker peeks the earliest deadline:
+ * - `PRECISION_COARSE` (`0`): blocks via `Thread.parkUntil` with minimal CPU use
+ *   (subject to OS timer coalescing and wakeup jitter).
+ * - `PRECISION_PRECISE` (`1`): blocks via `Thread.parkUntil(deadline - 150_000)`
+ *   until ~150 us before the target, then spins on `System.monotonicNanos()` for
+ *   the final microseconds to hit exact nanosecond targets (e.g., `203_456` ns).
+ * - `PRECISION_REALTIME` (`2`): requests best-effort OS real-time scheduling once
+ *   via `Thread.requestRealtime` (macOS `THREAD_TIME_CONSTRAINT_POLICY`, Linux
+ *   `SCHED_FIFO` / 1 ns timer slack, Windows `THREAD_PRIORITY_TIME_CRITICAL`) and
+ *   uses the same hybrid sleep + spin tail; degrades gracefully to `PRECISION_PRECISE`
+ *   if the OS refuses real-time privileges.
+ * Inserting a timer with an earlier deadline than the current heap root, cancelling
+ * the root, or calling `close` wakes the worker immediately via `Thread.unpark`.
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the fixed-capacity parallel
+ * heap slices, pre-allocated `Compute` job slots, and `SpinLock` in the active
+ * arena, and `start` spawns one `Thread` (neither is `#hotcode`-safe). `scheduleIn`,
+ * `scheduleAt`, `schedulePeriodic`, `cancel`, `pendingCount`, and `executedCount`
+ * perform zero arena allocations (`#hotcode`-safe). Always call `close(self)`
+ * before `deconstruct(self)`. Borrowed `ctx` pointers must remain alive until
+ * their callback finishes or `cancel`/`close` completes.
+ *
+ * Scope and Limitations:
+ * - Fixed capacity set at construction (minimum `16`, default `1024`); scheduling
+ *   past capacity returns `0` without growing or crashing.
+ * - Callbacks execute sequentially on the scheduler's single worker thread; a
+ *   long-running callback will delay subsequent timers. Offload heavy work to
+ *   `vex.concurrent.Compute` from inside the callback if needed.
+ * - `PRECISION_PRECISE` and `PRECISION_REALTIME` intentionally burn CPU during
+ *   the final `SPIN_LEAD_NS` (`150_000` ns = 150 us) before each firing to absorb
+ *   OS scheduler jitter; use `PRECISION_COARSE` for battery-sensitive or coarse
+ *   background timers.
+ * - `PRECISION_REALTIME` is strictly best-effort and cannot guarantee hard
+ *   real-time deadlines on general-purpose OS kernels.
+ * - `cancel(self, taskId)` runs in O(n) scan + O(log4 n) heap repair and cannot
+ *   interrupt a callback that has already begun executing.
+ *
+ * Example:
+ * ```vex
+ * TimeScheduler sched = TimeScheduler(128);
+ * sched.start();
+ * u64 id = sched.scheduleIn(203456, fn(any c) {}, null, TimeScheduler.PRECISION_PRECISE);
+ * sched.close();
+ * deconstruct(sched);
+ * ```
+ *
+ * @field ids               parallel heap slice of unique non-zero task IDs
+ * @field deadlines         parallel heap slice of absolute monotonic deadlines (ns)
+ * @field periods           parallel heap slice of repeat intervals (`0` for one-shot)
+ * @field precisions        parallel heap slice of precision tiers (`0`, `1`, `2`)
+ * @field jobs              parallel heap slice of pre-allocated `Compute` job descriptors
+ * @field heapSize          number of currently scheduled timers in the heap
+ * @field capacity          maximum number of simultaneous timers
+ * @field nextTaskId        monotonically increasing ID generator (`>= 1`)
+ * @field lock              spinlock guarding heap state and worker publication
+ * @field worker            dedicated native OS worker `Thread`
+ * @field running           atomic run flag (`1` while active, `0` when stopped)
+ * @field realtimeRequested atomic guard so `Thread.requestRealtime` is attempted once
+ * @field executed          atomic count of callbacks invoked
+ * @field closed            idempotency guard for `close`
+ * @see vex.concurrent.Thread
+ * @see vex.concurrent.Compute
+ */
+class TimeScheduler {
+    /**
+     * Pure OS timed sleep with zero spin tail (power-efficient, ~0.5-2 ms jitter).
+     */
+    #final i32 PRECISION_COARSE = 0;
+
+    /**
+     * Hybrid OS timed sleep plus short monotonic spin tail (sub-10 us target).
+     */
+    #final i32 PRECISION_PRECISE = 1;
+
+    /**
+     * Best-effort OS real-time thread policy plus hybrid spin tail.
+     */
+    #final i32 PRECISION_REALTIME = 2;
+
+    /**
+     * Default heap capacity when `capacity == 0` is passed to `construct`.
+     */
+    #final bytes DEFAULT_CAPACITY = 1024;
+
+    /**
+     * Minimum heap capacity (`16`).
+     */
+    #final bytes MIN_CAPACITY = 16;
+
+    /**
+     * Lead time (`150_000` ns = 150 us) before deadline where `PRECISE`/`REALTIME`
+     * transitions from kernel park to tight monotonic spin.
+     */
+    #final u64 SPIN_LEAD_NS = 150000;
+
+    struct {
+        array<u64> ids,
+        array<u64> deadlines,
+        array<u64> periods,
+        array<i32> precisions,
+        array<Compute> jobs,
+        bytes heapSize,
+        bytes capacity,
+        u64 nextTaskId,
+        SpinLock lock,
+        Thread worker,
+        atomic<i32> running,
+        atomic<i32> realtimeRequested,
+        atomic<u64> executed,
+        bool closed
+    }
+
+    /**
+     * Constructs a stopped `TimeScheduler` with fixed heap `capacity`.
+     *
+     * Allocates the parallel 4-ary min-heap slices, pre-allocated `Compute` job
+     * descriptors, and `SpinLock` in the active arena (`capacity == 0` defaults
+     * to `DEFAULT_CAPACITY = 1024`, values below `MIN_CAPACITY = 16` clamp to
+     * `16`). Call `start(self)` to launch the worker thread. Not `#hotcode`-safe.
+     *
+     * @param capacity maximum number of concurrently pending timers
+     */
+    construct(bytes capacity) {
+        bytes cap = capacity;
+        if (cap == 0) {
+            cap = DEFAULT_CAPACITY;
+        }
+        if (cap < MIN_CAPACITY) {
+            cap = MIN_CAPACITY;
+        }
+        self.ids = Array(cap);
+        self.deadlines = Array(cap);
+        self.periods = Array(cap);
+        self.precisions = Array(cap);
+        self.jobs = Array(cap);
+        for (bytes i = 0; i < self.jobs.len; i++) {
+            self.jobs[i] = Compute.makeJob(null, null, null);
+        }
+        self.heapSize = 0;
+        self.capacity = cap;
+        self.nextTaskId = 1;
+        self.lock = SpinLock();
+        self.worker = null;
+        self.running = 0;
+        self.realtimeRequested = 0;
+        self.executed = 0;
+        self.closed = false;
+    }
+
+    /**
+     * Swaps two entries `a` and `b` across all parallel heap slices.
+     *
+     * Caller must hold `self.lock`.
+     *
+     * @param self scheduler instance
+     * @param a    first heap index
+     * @param b    second heap index
+     */
+    private fn swapEntries(self, bytes a, bytes b) {
+        if (a >= self.ids.len || b >= self.ids.len) { return; }
+        if (a >= self.deadlines.len || b >= self.deadlines.len) { return; }
+        if (a >= self.periods.len || b >= self.periods.len) { return; }
+        if (a >= self.precisions.len || b >= self.precisions.len) { return; }
+        if (a >= self.jobs.len || b >= self.jobs.len) { return; }
+
+        u64 tmpId = self.ids[a];
+        self.ids[a] = self.ids[b];
+        self.ids[b] = tmpId;
+
+        u64 tmpDl = self.deadlines[a];
+        self.deadlines[a] = self.deadlines[b];
+        self.deadlines[b] = tmpDl;
+
+        u64 tmpPer = self.periods[a];
+        self.periods[a] = self.periods[b];
+        self.periods[b] = tmpPer;
+
+        i32 tmpPrec = self.precisions[a];
+        self.precisions[a] = self.precisions[b];
+        self.precisions[b] = tmpPrec;
+
+        Compute tmpJob = self.jobs[a];
+        self.jobs[a] = self.jobs[b];
+        self.jobs[b] = tmpJob;
+    }
+
+    /**
+     * Restores the 4-ary min-heap invariant upward from `idx`.
+     *
+     * Caller must hold `self.lock`.
+     *
+     * @param self scheduler instance
+     * @param idx  starting heap index
+     */
+    private fn siftUp(self, bytes idx) {
+        bytes i = idx;
+        while (i > 0) {
+            bytes parent = (i - 1) / 4;
+            if (i >= self.deadlines.len || parent >= self.deadlines.len) {
+                break;
+            }
+            if (self.deadlines[i] < self.deadlines[parent]) {
+                TimeScheduler.swapEntries(self, i, parent);
+                i = parent;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Restores the 4-ary min-heap invariant downward from `idx`.
+     *
+     * Caller must hold `self.lock`.
+     *
+     * @param self scheduler instance
+     * @param idx  starting heap index
+     */
+    private fn siftDown(self, bytes idx) {
+        bytes i = idx;
+        bytes n = self.heapSize;
+        if (n > self.deadlines.len) {
+            n = self.deadlines.len;
+        }
+        while (i < n) {
+            bytes firstChild = i * 4 + 1;
+            if (firstChild >= n) {
+                break;
+            }
+            bytes best = i;
+            bytes endChild = firstChild + 4;
+            if (endChild > n) {
+                endChild = n;
+            }
+            for (bytes c = firstChild; c < endChild; c++) {
+                if (c < self.deadlines.len && best < self.deadlines.len && self.deadlines[c] < self.deadlines[best]) {
+                    best = c;
+                }
+            }
+            if (best == i) {
+                break;
+            }
+            TimeScheduler.swapEntries(self, i, best);
+            i = best;
+        }
+    }
+
+    /**
+     * Pushes a timer entry onto the 4-ary min-heap while `self.lock` is held.
+     *
+     * Reuses the pre-allocated `Compute` descriptor at `self.jobs[idx]` with
+     * zero allocations.
+     *
+     * @param self       scheduler instance
+     * @param id         task identifier
+     * @param deadlineNs absolute monotonic deadline in nanoseconds
+     * @param periodNs   repeat interval in nanoseconds (`0` for one-shot)
+     * @param precision  precision tier (`PRECISION_COARSE`, `PRECISION_PRECISE`, `PRECISION_REALTIME`)
+     * @param cb         callback to invoke
+     * @param ctx        borrowed opaque context
+     * @return true if inserted, false if heap is full
+     */
+    private bool pushLocked(self, u64 id, u64 deadlineNs, u64 periodNs, i32 precision, fn(any) cb, any ctx) {
+        bytes idx = self.heapSize;
+        if (idx >= self.capacity) { return false; }
+        if (idx >= self.ids.len || idx >= self.deadlines.len || idx >= self.periods.len) { return false; }
+        if (idx >= self.precisions.len || idx >= self.jobs.len) { return false; }
+
+        Compute slot = self.jobs[idx];
+        if (!slot) { return false; }
+        Compute.setRun(slot, cb);
+        Compute.setContext(slot, ctx);
+        self.ids[idx] = id;
+        self.deadlines[idx] = deadlineNs;
+        self.periods[idx] = periodNs;
+        self.precisions[idx] = precision;
+        self.heapSize = idx + 1;
+        TimeScheduler.siftUp(self, idx);
+        return true;
+    }
+
+    /**
+     * Clears the timer fields at `slot` while preserving its pre-allocated `Compute` descriptor.
+     *
+     * Caller must hold `self.lock`.
+     *
+     * @param self scheduler instance
+     * @param slot heap index to clear
+     */
+    private fn clearSlot(self, bytes slot) {
+        if (slot >= self.ids.len || slot >= self.deadlines.len || slot >= self.periods.len) {
+            return;
+        }
+        if (slot >= self.precisions.len || slot >= self.jobs.len) {
+            return;
+        }
+        self.ids[slot] = 0;
+        self.deadlines[slot] = 0;
+        self.periods[slot] = 0;
+        self.precisions[slot] = 0;
+        Compute lastSlot = self.jobs[slot];
+        if (lastSlot) {
+            Compute.setRun(lastSlot, null);
+            Compute.setContext(lastSlot, null);
+        }
+    }
+
+    /**
+     * Removes the entry at `idx` from the 4-ary min-heap while `self.lock` is held.
+     *
+     * Preserves the pre-allocated `Compute` descriptor in `self.jobs[last]` for
+     * future reuse while clearing its callback and context pointers.
+     *
+     * @param self scheduler instance
+     * @param idx  index to remove (`< heapSize`)
+     */
+    private fn removeAtLocked(self, bytes idx) {
+        if (self.heapSize == 0 || idx >= self.heapSize) {
+            return;
+        }
+        bytes last = self.heapSize - 1;
+        if (idx != last) {
+            TimeScheduler.swapEntries(self, idx, last);
+        }
+        TimeScheduler.clearSlot(self, last);
+        self.heapSize = last;
+        if (idx < self.heapSize) {
+            TimeScheduler.siftDown(self, idx);
+            TimeScheduler.siftUp(self, idx);
+        }
+    }
+
+    /**
+     * Dedicated worker loop dispatching due timers in monotonic deadline order.
+     *
+     * Parks when the heap is empty, wakes immediately on earlier insertions or
+     * `close`, applies `Thread.requestRealtime` once on the first `PRECISION_REALTIME`
+     * timer, and uses hybrid `parkUntil` + monotonic spin for `PRECISE`/`REALTIME`.
+     *
+     * @param raw opaque `TimeScheduler` handle
+     */
+    private fn workerLoop(any raw) {
+        if (!raw) {
+            return;
+        }
+        TimeScheduler sched = (TimeScheduler) raw;
+        if (!sched) {
+            return;
+        }
+
+        Thread myWorker = null;
+        while (!myWorker) {
+            while (!SpinLock.tryLock(sched.lock, 0)) {
+            }
+            myWorker = sched.worker;
+            SpinLock.unlock(sched.lock);
+            if (!myWorker) {
+                if ((i32) sched.running == 0) {
+                    return;
+                }
+                Thread.yield();
+            }
+        }
+
+        while ((i32) sched.running == 1) {
+            bool hasTask = false;
+            bool fireNow = false;
+            u64 headDeadline = 0;
+            i32 headPrec = PRECISION_COARSE;
+            fn(any) fireCb = null;
+            any fireCtx = null;
+
+            while (!SpinLock.tryLock(sched.lock, 0)) {
+            }
+            if (sched.heapSize > 0
+                && sched.deadlines.len > 0
+                && sched.precisions.len > 0
+                && sched.ids.len > 0
+                && sched.periods.len > 0
+                && sched.jobs.len > 0) {
+                hasTask = true;
+                headDeadline = sched.deadlines[0];
+                headPrec = sched.precisions[0];
+                u64 now = System.monotonicNanos();
+                if (now >= headDeadline) {
+                    fireNow = true;
+                    u64 taskId = sched.ids[0];
+                    u64 period = sched.periods[0];
+                    Compute headJob = sched.jobs[0];
+                    if (headJob) {
+                        fireCb = headJob.runFn;
+                        fireCtx = headJob.ctx;
+                    }
+                    TimeScheduler.removeAtLocked(sched, 0);
+                    if (period > 0 && (i32) sched.running == 1) {
+                        u64 nextDl = headDeadline + period;
+                        if (nextDl <= now) {
+                            nextDl = now + period;
+                        }
+                        TimeScheduler.pushLocked(sched, taskId, nextDl, period, headPrec, fireCb, fireCtx);
+                    }
+                }
+            }
+            SpinLock.unlock(sched.lock);
+
+            if (!hasTask) {
+                if ((i32) sched.running == 0) {
+                    break;
+                }
+                Thread.park(myWorker);
+                continue;
+            }
+
+            if (fireNow) {
+                if (fireCb) {
+                    fireCb(fireCtx);
+                }
+                sched.executed++;
+                continue;
+            }
+
+            if (headPrec == PRECISION_REALTIME && (i32) sched.realtimeRequested == 0) {
+                sched.realtimeRequested = 1;
+                Thread.requestRealtime(0, 100000, 200000);
+            }
+
+            u64 now2 = System.monotonicNanos();
+            if (now2 >= headDeadline) {
+                continue;
+            }
+            u64 rem = headDeadline - now2;
+
+            if (headPrec == PRECISION_COARSE) {
+                Thread.parkUntil(myWorker, headDeadline);
+                continue;
+            }
+
+            if (rem > SPIN_LEAD_NS) {
+                bool woken = Thread.parkUntil(myWorker, headDeadline - SPIN_LEAD_NS);
+                if (woken) {
+                    continue;
+                }
+            }
+
+            while ((i32) sched.running == 1 && System.monotonicNanos() < headDeadline) {
+            }
+        }
+    }
+
+    /**
+     * Spawns the dedicated scheduler worker thread.
+     *
+     * Returns `false` if already running, already closed, or OS thread creation
+     * fails. Not `#hotcode`-safe.
+     *
+     * @param self scheduler instance
+     * @return true if the worker thread started cleanly
+     */
+    bool start(self) {
+        if (self.closed || (i32) self.running != 0) {
+            return false;
+        }
+        self.running = 1;
+        Thread t = Thread(TimeScheduler::workerLoop, (any) self);
+        if (!t.isAlive() && t.joined) {
+            self.running = 0;
+            t.close();
+            deconstruct(t);
+            return false;
+        }
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+        self.worker = t;
+        SpinLock.unlock(self.lock);
+        return true;
+    }
+
+    /**
+     * Schedules a one-shot callback at absolute monotonic timestamp `deadlineNs`.
+     *
+     * Wakes the worker thread immediately if the new timer becomes the earliest
+     * pending deadline. Returns `0` if `cb == null`, the scheduler is closed, or
+     * the heap is full. O(log4 n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self       scheduler instance
+     * @param deadlineNs absolute monotonic target timestamp (`System.monotonicNanos()`)
+     * @param cb         callback invoked when `deadlineNs` is reached
+     * @param ctx        borrowed opaque context forwarded to `cb`
+     * @param precision  `PRECISION_COARSE`, `PRECISION_PRECISE`, or `PRECISION_REALTIME`
+     * @return non-zero task ID for `cancel`, or `0` on failure
+     */
+    u64 scheduleAt(self, u64 deadlineNs, fn(any) cb, any ctx, i32 precision) {
+        if (self.closed || cb == null) {
+            return 0;
+        }
+        i32 prec = precision;
+        if (prec < PRECISION_COARSE || prec > PRECISION_REALTIME) {
+            prec = PRECISION_PRECISE;
+        }
+
+        u64 assignedId = 0;
+        bool shouldWake = false;
+        Thread wakeWorker = null;
+
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+        u64 prevRoot = 0;
+        if (self.heapSize > 0 && self.deadlines.len > 0) {
+            prevRoot = self.deadlines[0];
+        }
+        bool wasEmpty = self.heapSize == 0;
+        u64 id = self.nextTaskId;
+        if (TimeScheduler.pushLocked(self, id, deadlineNs, 0, prec, cb, ctx)) {
+            self.nextTaskId++;
+            assignedId = id;
+            if (wasEmpty || deadlineNs < prevRoot) {
+                shouldWake = true;
+                wakeWorker = self.worker;
+            }
+        }
+        SpinLock.unlock(self.lock);
+
+        if (shouldWake && wakeWorker) {
+            Thread.unpark(wakeWorker);
+        }
+        return assignedId;
+    }
+
+    /**
+     * Schedules a one-shot callback to fire `delayNs` nanoseconds from now.
+     *
+     * Anchors the deadline immediately via `System.monotonicNanos() + delayNs`
+     * and delegates to `scheduleAt`. O(log4 n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      scheduler instance
+     * @param delayNs   relative delay in nanoseconds
+     * @param cb        callback invoked after `delayNs`
+     * @param ctx       borrowed opaque context forwarded to `cb`
+     * @param precision `PRECISION_COARSE`, `PRECISION_PRECISE`, or `PRECISION_REALTIME`
+     * @return non-zero task ID for `cancel`, or `0` on failure
+     */
+    u64 scheduleIn(self, u64 delayNs, fn(any) cb, any ctx, i32 precision) {
+        u64 deadline = System.monotonicNanos() + delayNs;
+        return TimeScheduler.scheduleAt(self, deadline, cb, ctx, precision);
+    }
+
+    /**
+     * Schedules a drift-compensated periodic callback firing every `periodNs` ns.
+     *
+     * First firing occurs at `System.monotonicNanos() + periodNs`. Subsequent
+     * firings advance by `previousDeadline + periodNs` (skipping forward only if
+     * a callback overran past the next deadline) so long-running intervals do not
+     * accumulate drift. Returns `0` if `periodNs == 0`, `cb == null`, closed, or
+     * full. O(log4 n) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self      scheduler instance
+     * @param periodNs  repeat period in nanoseconds (must be `> 0`)
+     * @param cb        callback invoked on each period
+     * @param ctx       borrowed opaque context forwarded to `cb`
+     * @param precision `PRECISION_COARSE`, `PRECISION_PRECISE`, or `PRECISION_REALTIME`
+     * @return non-zero task ID for `cancel`, or `0` on failure
+     */
+    u64 schedulePeriodic(self, u64 periodNs, fn(any) cb, any ctx, i32 precision) {
+        if (self.closed || cb == null || periodNs == 0) {
+            return 0;
+        }
+        i32 prec = precision;
+        if (prec < PRECISION_COARSE || prec > PRECISION_REALTIME) {
+            prec = PRECISION_PRECISE;
+        }
+
+        u64 deadlineNs = System.monotonicNanos() + periodNs;
+        u64 assignedId = 0;
+        bool shouldWake = false;
+        Thread wakeWorker = null;
+
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+        u64 prevRoot = 0;
+        if (self.heapSize > 0 && self.deadlines.len > 0) {
+            prevRoot = self.deadlines[0];
+        }
+        bool wasEmpty = self.heapSize == 0;
+        u64 id = self.nextTaskId;
+        if (TimeScheduler.pushLocked(self, id, deadlineNs, periodNs, prec, cb, ctx)) {
+            self.nextTaskId++;
+            assignedId = id;
+            if (wasEmpty || deadlineNs < prevRoot) {
+                shouldWake = true;
+                wakeWorker = self.worker;
+            }
+        }
+        SpinLock.unlock(self.lock);
+
+        if (shouldWake && wakeWorker) {
+            Thread.unpark(wakeWorker);
+        }
+        return assignedId;
+    }
+
+    /**
+     * Cancels a pending one-shot or periodic timer by its `taskId`.
+     *
+     * Removes the matching entry from the 4-ary min-heap and repairs the heap
+     * invariant. Wakes the worker if the cancelled timer was the earliest pending
+     * root. Returns `false` if `taskId == 0` or the timer already fired/cancelled.
+     * O(n) scan + O(log4 n) repair, zero allocations (`#hotcode`-safe).
+     *
+     * @param self   scheduler instance
+     * @param taskId non-zero ID returned by `scheduleIn`, `scheduleAt`, or `schedulePeriodic`
+     * @return true if found and removed before firing, false otherwise
+     */
+    bool cancel(self, u64 taskId) {
+        if (self.closed || taskId == 0) {
+            return false;
+        }
+        bool removed = false;
+        bool wasRoot = false;
+        Thread wakeWorker = null;
+
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+        bytes scanLimit = self.heapSize;
+        if (scanLimit > self.ids.len) {
+            scanLimit = self.ids.len;
+        }
+        for (bytes i = 0; i < scanLimit; i++) {
+            if (self.ids[i] == taskId) {
+                wasRoot = i == 0;
+                TimeScheduler.removeAtLocked(self, i);
+                removed = true;
+                if (wasRoot) {
+                    wakeWorker = self.worker;
+                }
+                break;
+            }
+        }
+        SpinLock.unlock(self.lock);
+
+        if (wasRoot && wakeWorker) {
+            Thread.unpark(wakeWorker);
+        }
+        return removed;
+    }
+
+    /**
+     * Returns the number of timers currently pending in the heap.
+     *
+     * Acquires `lock` briefly to read `heapSize` consistently. Zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self scheduler instance
+     * @return current pending timer count
+     */
+    bytes pendingCount(self) {
+        if (self.closed || !self.lock) {
+            return 0;
+        }
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+        bytes n = self.heapSize;
+        SpinLock.unlock(self.lock);
+        return n;
+    }
+
+    /**
+     * Returns the cumulative count of callbacks executed by the worker thread.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self scheduler instance
+     * @return total executed callback count
+     */
+    #hotcode
+    u64 executedCount(self) {
+        return (u64) self.executed;
+    }
+
+    /**
+     * Idempotently stops the worker thread, joins it, and releases owned slices.
+     *
+     * Sets `running = 0`, wakes the worker via `Thread.unpark`, joins and closes
+     * the `Thread` handle, and deconstructs all internal heap slices, pre-allocated
+     * `Compute` descriptors, and the `SpinLock`. Call `close(self)` before
+     * `deconstruct(self)`.
+     *
+     * @param self scheduler instance
+     */
+    fn close(self) {
+        if (self.closed) {
+            return;
+        }
+        self.running = 0;
+        Thread w = null;
+        if (self.lock) {
+            while (!SpinLock.tryLock(self.lock, 0)) {
+            }
+            w = self.worker;
+            self.worker = null;
+            self.heapSize = 0;
+            SpinLock.unlock(self.lock);
+        }
+        if (w) {
+            Thread.unpark(w);
+            Thread.close(w);
+            deconstruct(w);
+        }
+        for (bytes i = 0; i < self.jobs.len; i++) {
+            Compute slot = self.jobs[i];
+            if (slot) {
+                deconstruct(slot);
+                self.jobs[i] = null;
+            }
+        }
+        if (self.jobs.len > 0) { deconstruct(self.jobs); self.jobs = Array(0); }
+        if (self.ids.len > 0) { deconstruct(self.ids); self.ids = Array(0); }
+        if (self.deadlines.len > 0) { deconstruct(self.deadlines); self.deadlines = Array(0); }
+        if (self.periods.len > 0) { deconstruct(self.periods); self.periods = Array(0); }
+        if (self.precisions.len > 0) { deconstruct(self.precisions); self.precisions = Array(0); }
+        if (self.lock) {
+            deconstruct(self.lock);
+            self.lock = null;
+        }
+        self.closed = true;
+    }
+}

@@ -16,127 +16,917 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.concurrent
+#package vex.concurrent
+
+#import vex.lang.System
+#import vex.re.SpinLock
+#import vex.sys.Linux
+#import vex.sys.MacOS
+#import vex.sys.RawAbi
+#import vex.sys.Timespec
+#import vex.sys.Windows
 
 /**
- * Low-level OS thread handle wrapper with `join`, `sleepMillis`, and `currentId`.
+ * Native OS thread handle, permit-based parking, high-precision nanosecond
+ * sleeping, and best-effort real-time scheduling built directly on `vex.sys.*`.
  *
- * Use `Thread` when you need a raw one-shot OS thread running `fn(any) entry`.
- * Prefer `core.concurrent.VexThread`, `Compute`, or `Dispatch` for persistent
- * queue-based worker loops.
+ * Use `Thread` for spawning native OS threads, synchronizing wakeups with
+ * `park`/`parkNanos`/`parkUntil`/`unpark`, sleeping to exact monotonic
+ * nanosecond deadlines with `sleepNanos`/`sleepUntil`, and requesting OS
+ * real-time scheduling with `requestRealtime`. Use `vex.concurrent.TimeScheduler`
+ * for managing many scheduled timers on a shared worker thread, and
+ * `vex.concurrent.Compute` for pooled background job execution.
  *
- * How it works: `construct(entry, arg)` spawns a native OS thread via
- * class-private `#extern "shim/thread_os.h"` (`thread_os_spawn`) and stores the
- * opaque `u64 osHandle`. `join(self)` waits up to `DEFAULT_JOIN_TIMEOUT_NS`
- * (`500_000_000` ns = 500 ms) via `thread_os_join`, clears `osHandle = 0`, and
- * sets `joined = true`.
+ * How it works: spawns OS threads directly through dynamic-library bindings in
+ * `vex.sys.MacOS` (`pthread_create`), `vex.sys.Linux` (`pthread_create`), and
+ * `vex.sys.Windows` (`CreateThread`) with zero C shim files. Because OS thread
+ * entry points accept a single 64-bit argument while Vex `any` is a 16-byte
+ * handle, each live `Thread` claims an index in a bounded internal slot table
+ * (`MAX_ACTIVE_THREADS = 1024`) and passes that `u64` index to
+ * `workerTrampoline`. Permit-based `park`/`unpark` synchronizes a binary permit
+ * and an 8-byte-aligned wait word under a short `SpinLock`, blocking in the
+ * kernel via Darwin `os_sync_wait_on_address*`, Linux `futex`, or Win32
+ * `WaitOnAddress` without lost wakeups. `sleepNanos` and `sleepUntil` use a
+ * hybrid two-phase wait: an OS absolute-deadline sleep (`mach_wait_until` on
+ * macOS, `clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME)` on Linux,
+ * high-resolution waitable timer on Windows) up to `DEFAULT_SPIN_MARGIN_NS`
+ * (`75_000` ns = 75 us) before the deadline, followed by a tight monotonic-clock
+ * spin tail to absorb kernel wakeup jitter.
  *
- * Memory, Ownership & `#hotcode`: `construct` allocates the `Thread` handle in
- * the active arena and spawns an OS thread (not `#hotcode`-safe). `join`,
- * `sleepMillis`, `currentId`, and `close` perform zero arena allocations. Always
- * call `join(self)` / `close(self)` before `deconstruct(t)` so the spawned thread
- * cannot outlive shared arena memory.
+ * Memory, Ownership & `#hotcode`: `construct` allocates the `Thread` instance,
+ * its `SpinLock`, and an 8-byte `parkWord` slice in the active arena, and spawns
+ * an OS thread (not `#hotcode`-safe). Always call `join(self)` (or `close(self)`)
+ * before `deconstruct(t)` so the spawned thread cannot outlive borrowed `arg`
+ * or arena memory. `sleepNanos`, `sleepUntil`, `sleepCoarseNanos`, `yield`, and
+ * `currentId` perform minimal or zero arena allocations (small scratch buffers
+ * on Linux/Windows syscalls are deconstructed before return).
  *
  * Scope and Limitations:
- * - Bounded join timeout: `join(self)` waits at most `500 ms`
- *   (`DEFAULT_JOIN_TIMEOUT_NS`), then sets `joined = true` and clears
- *   `osHandle` even if `thread_os_join` timed out and returned `false`.
- * - `arg` (`any`) is borrowed -- caller must keep `arg` alive until the thread
- *   finishes.
- * - `#extern "shim/thread_os.h"` declarations are strictly class-private to
- *   `Thread`.
+ * - Bounded concurrent spawn table: at most `MAX_ACTIVE_THREADS` (`1024`)
+ *   simultaneously live `Thread` instances may be active at once; spawning past
+ *   the limit leaves `osHandle = 0` and `isAlive() == false`.
+ * - `arg` (`any`) is borrowed -- caller must keep `arg` alive until `join(self)`
+ *   completes (or forever for detached threads).
+ * - `park`/`parkNanos`/`parkUntil` must only be called by the thread owning
+ *   that `Thread` instance (or a single dedicated waiter), while `unpark` may
+ *   be called from any thread. Permits are binary (`0` or `1`) and do not stack.
+ * - `sleepNanos` and `sleepUntil` trade up to ~75 us of CPU spin at the end of
+ *   each sleep for sub-microsecond wakeup precision; use `sleepCoarseNanos` or
+ *   `sleepMillis` when CPU efficiency matters more than microsecond jitter.
+ * - `requestRealtime` is strictly best-effort: macOS `THREAD_TIME_CONSTRAINT_POLICY`
+ *   and Linux `SCHED_FIFO` may be clamped or refused by the OS scheduler or
+ *   privilege policy (`CAP_SYS_NICE`), in which case the method returns `false`
+ *   (or applies unprivileged timer-slack reduction on Linux).
  *
  * Example:
  * ```vex
  * u64 tid = Thread.currentId();
- * Thread.sleepMillis(1);
+ * Thread.sleepNanos(203456);
  * ```
  *
- * @field osHandle opaque OS thread handle (`0` once joined)
- * @field joined   true once `join(self)` has been called
- * @see core.concurrent.VexThread
- * @see core.re.SpinLock
+ * @field osHandle   opaque native OS thread handle (`0` when unspawned, joined, or detached)
+ * @field slotIndex  index inside the active thread slot table (`MAX_ACTIVE_THREADS` when released)
+ * @field entry      thread entry callback receiving `arg`
+ * @field arg        borrowed opaque argument forwarded to `entry`
+ * @field parkLock   short spinlock guarding `parkPermit` and `parkWord` transitions
+ * @field parkPermit binary wakeup permit (`0` = none, `1` = pending unpark)
+ * @field parkWord   8-byte-aligned wait word passed by raw address to OS wait/wake APIs
+ * @field done       atomic flag set to `1` once `entry(arg)` has returned
+ * @field joined     true once `join` or `detach` has consumed `osHandle`
+ * @field closed     idempotency guard for `close`
+ * @see vex.concurrent.TimeScheduler
+ * @see vex.concurrent.Compute
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ * @see vex.sys.Windows
  */
 class Thread {
-    #extern "shim/thread_os.h" {
-        u64 thread_os_spawn(fn(any) entry, any arg);
-        bool thread_os_join(u64 handle, u64 timeoutNs);
-        fn thread_os_sleep_ms(u32 ms);
-        u64 thread_os_current_id();
-    }
+    /**
+     * Maximum number of simultaneously active `Thread` instances (`1024`).
+     */
+    #final bytes MAX_ACTIVE_THREADS = 1024;
 
-    #final u64 DEFAULT_JOIN_TIMEOUT_NS = 500_000_000;
+    /**
+     * Spin-tail margin in nanoseconds (`75_000` ns = 75 us) for hybrid sleeps.
+     */
+    #final u64 DEFAULT_SPIN_MARGIN_NS = 75000;
+
+    /**
+     * Nanoseconds per second (`1_000_000_000`).
+     */
+    #final u64 NANOS_PER_SEC = 1000000000;
+
+    /**
+     * Nanoseconds per millisecond (`1_000_000`).
+     */
+    #final u64 NANOS_PER_MILLI = 1000000;
+
+    private atomic<u64> slotLockTicket = 0;
+    private atomic<u64> slotLockServing = 0;
+    private atomic<u64> machTimebaseNumer = 0;
+    private atomic<u64> machTimebaseDenom = 0;
+    private array<Thread> activeSlots;
+    private array<u8> activeSlotUsed;
 
     struct {
         u64 osHandle,
-        bool joined
+        bytes slotIndex,
+        fn(any) entry,
+        any arg,
+        SpinLock parkLock,
+        i32 parkPermit,
+        array<u8> parkWord,
+        atomic<i32> done,
+        bool joined,
+        bool closed
     }
 
     /**
-     * Spawns a new OS thread executing entry(arg).
+     * Acquires the internal slot-table ticket spinlock.
+     */
+    private fn lockSlots() {
+        u64 ticket = slotLockTicket++;
+        while (slotLockServing != ticket) {
+        }
+    }
+
+    /**
+     * Releases the internal slot-table ticket spinlock.
+     */
+    private fn unlockSlots() {
+        slotLockServing++;
+    }
+
+    /**
+     * Reads a little-endian 32-bit unsigned integer from `buf` at `off`.
      *
-     * Binds directly to host native `thread_os_spawn`. Allocates the instance handle in
-     * the active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
+     * @param buf source byte slice
+     * @param off byte offset
+     * @return decoded `u32`
+     */
+    private u32 readU32Le(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) {
+            return 0;
+        }
+        return ((u32) buf[off])
+            | (((u32) buf[off + 1]) << 8)
+            | (((u32) buf[off + 2]) << 16)
+            | (((u32) buf[off + 3]) << 24);
+    }
+
+    /**
+     * Reads a little-endian 64-bit unsigned integer from `buf` at `off`.
      *
-     * @param entry thread entry callback
-     * @param arg   opaque argument passed to entry
+     * @param buf source byte slice
+     * @param off byte offset
+     * @return decoded `u64`
+     */
+    private u64 readU64Le(u8[] buf, bytes off) {
+        u64 lo = (u64) Thread.readU32Le(buf, off);
+        u64 hi = (u64) Thread.readU32Le(buf, off + 4);
+        return lo | (hi << 32);
+    }
+
+    /**
+     * Writes a little-endian 32-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off byte offset
+     * @param val value to write
+     */
+    private fn writeU32Le(u8[] buf, bytes off, u32 val) {
+        if (off + 4 > buf.len) {
+            return;
+        }
+        buf[off] = (u8) (val & 255);
+        buf[off + 1] = (u8) ((val >> 8) & 255);
+        buf[off + 2] = (u8) ((val >> 16) & 255);
+        buf[off + 3] = (u8) ((val >> 24) & 255);
+    }
+
+    /**
+     * Writes a little-endian 64-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off byte offset
+     * @param val value to write
+     */
+    private fn writeU64Le(u8[] buf, bytes off, u64 val) {
+        if (off + 8 > buf.len) {
+            return;
+        }
+        Thread.writeU32Le(buf, off, (u32) (val & 0xFFFFFFFF));
+        Thread.writeU32Le(buf, off + 4, (u32) ((val >> 32) & 0xFFFFFFFF));
+    }
+
+    /**
+     * Lazily caches Darwin `mach_timebase_info` numerator and denominator.
+     */
+    private fn ensureMachTimebase() {
+        #platform_macos {
+            if (machTimebaseDenom != 0) {
+                return;
+            }
+            array<u8> info = Array(8);
+            if (MacOS.machTimebaseInfo(RawAbi.bufferAddress(info)) == 0) {
+                u32 num = Thread.readU32Le(info.view(), 0);
+                u32 den = Thread.readU32Le(info.view(), 4);
+                if (num > 0 && den > 0) {
+                    machTimebaseNumer = (u64) num;
+                    machTimebaseDenom = (u64) den;
+                }
+            }
+            deconstruct(info);
+        }
+    }
+
+    /**
+     * Converts a nanosecond duration to Darwin `mach_absolute_time` ticks.
+     *
+     * Uses overflow-safe split division (`(ns / numer) * denom + ((ns % numer) * denom) / numer`).
+     *
+     * @param nanos duration in nanoseconds
+     * @return equivalent Mach ticks
+     */
+    private u64 nanosToMachTicks(u64 nanos) {
+        #platform_macos {
+            Thread.ensureMachTimebase();
+            u64 num = machTimebaseNumer;
+            u64 den = machTimebaseDenom;
+            if (num == 0 || den == 0 || num == den) {
+                return nanos;
+            }
+            return (nanos / num) * den + ((nanos % num) * den) / num;
+        }
+        return nanos;
+    }
+
+    /**
+     * Claims a free slot in `activeSlots` and stores `t`.
+     *
+     * @param t thread instance to register
+     * @return claimed slot index, or `MAX_ACTIVE_THREADS` if full
+     */
+    private bytes registerSlot(Thread t) {
+        Thread.lockSlots();
+        if (activeSlots.len == 0) {
+            activeSlots = Array(MAX_ACTIVE_THREADS);
+            activeSlotUsed = Array(MAX_ACTIVE_THREADS);
+        }
+        Thread[] slots = activeSlots.view();
+        u8[] used = activeSlotUsed.view();
+        bytes limit = slots.len;
+        if (limit > used.len) {
+            limit = used.len;
+        }
+        bytes chosen = MAX_ACTIVE_THREADS;
+        for (bytes i = 0; i < limit; i++) {
+            if (i < slots.len && i < used.len && used[i] == 0) {
+                slots[i] = t;
+                used[i] = 1;
+                chosen = i;
+                break;
+            }
+        }
+        Thread.unlockSlots();
+        return chosen;
+    }
+
+    /**
+     * Releases a previously claimed slot in `activeSlots`.
+     *
+     * @param idx slot index to clear
+     */
+    private fn releaseSlot(bytes idx) {
+        if (idx >= MAX_ACTIVE_THREADS) {
+            return;
+        }
+        Thread.lockSlots();
+        u8[] used = activeSlotUsed.view();
+        if (idx < used.len) {
+            used[idx] = 0;
+        }
+        Thread.unlockSlots();
+    }
+
+    /**
+     * Native OS thread trampoline invoked by `pthread_create` / `CreateThread`.
+     *
+     * Resolves `Thread` from `activeSlots[slotIdx]`, executes `entry(arg)`, and
+     * marks `done = 1` before returning to the OS thread runtime.
+     *
+     * @param slotIdx index into `activeSlots`
+     */
+    private fn workerTrampoline(u64 slotIdx) {
+        bytes idx = (bytes) slotIdx;
+        Thread t = null;
+        Thread.lockSlots();
+        Thread[] slots = activeSlots.view();
+        u8[] used = activeSlotUsed.view();
+        if (idx < slots.len && idx < used.len && used[idx] != 0) {
+            t = slots[idx];
+        }
+        Thread.unlockSlots();
+        if (!t) {
+            return;
+        }
+        if (t.entry != null) {
+            t.entry(t.arg);
+        }
+        t.done = 1;
+    }
+
+    /**
+     * Spawns a new native OS thread executing `entry(arg)`.
+     *
+     * Allocates the `Thread` handle, `SpinLock`, and 8-byte `parkWord` slice in
+     * the active arena, claims an internal launch slot, and spawns the OS thread
+     * via `MacOS.threadCreate`, `Linux.threadCreate`, or `Windows.threadCreate`.
+     * If spawning fails or `MAX_ACTIVE_THREADS` is reached, `osHandle` stays `0`,
+     * `done` is set to `1`, and `isAlive()` returns `false`. Not `#hotcode`-safe.
+     *
+     * @param entry thread entry callback receiving `arg`
+     * @param arg   borrowed opaque argument forwarded to `entry`
      */
     construct(fn(any) entry, any arg) {
-        self.osHandle = thread_os_spawn(entry, arg);
+        self.osHandle = 0;
+        self.slotIndex = MAX_ACTIVE_THREADS;
+        self.entry = entry;
+        self.arg = arg;
+        self.parkLock = SpinLock();
+        self.parkPermit = 0;
+        self.parkWord = Array(8);
+        self.done = 0;
         self.joined = false;
+        self.closed = false;
+
+        if (entry == null) {
+            self.done = 1;
+            self.joined = true;
+            return;
+        }
+
+        bytes slot = Thread.registerSlot(self);
+        if (slot >= MAX_ACTIVE_THREADS) {
+            self.done = 1;
+            self.joined = true;
+            return;
+        }
+        self.slotIndex = slot;
+
+        u64 handle = 0;
+        #platform_macos {
+            array<u8> outBuf = Array(8);
+            i32 rc = MacOS.threadCreate(RawAbi.bufferAddress(outBuf), Thread::workerTrampoline, (u64) slot);
+            if (rc == 0) {
+                handle = Thread.readU64Le(outBuf.view(), 0);
+            }
+            deconstruct(outBuf);
+        }
+        #platform_linux {
+            array<u8> outBuf = Array(8);
+            i32 rc = Linux.threadCreate(RawAbi.bufferAddress(outBuf), Thread::workerTrampoline, (u64) slot);
+            if (rc == 0) {
+                handle = Thread.readU64Le(outBuf, 0);
+            }
+            deconstruct(outBuf);
+        }
+        #platform_windows {
+            handle = Windows.threadCreate(Thread::workerTrampoline, (u64) slot, 0);
+        }
+
+        if (handle == 0) {
+            Thread.releaseSlot(slot);
+            self.slotIndex = MAX_ACTIVE_THREADS;
+            self.done = 1;
+            self.joined = true;
+            return;
+        }
+        self.osHandle = handle;
     }
 
     /**
-     * Waits for this thread to finish within DEFAULT_JOIN_TIMEOUT_NS.
+     * Reports whether this thread was spawned and has not yet completed `entry(arg)`.
      *
-     * Binds directly to host native `thread_os_join`. O(1) time, zero allocations
-     * (`#hotcode`-safe).
+     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self thread handle
-     * @return true when joined cleanly
+     * @return true if the thread is still executing
+     */
+    bool isAlive(self) {
+        if (self.closed || self.osHandle == 0) {
+            return false;
+        }
+        return (i32) self.done == 0;
+    }
+
+    /**
+     * Blocks until this OS thread exits and reclaims its native handle and slot.
+     *
+     * Idempotent: returns `true` immediately when already joined, detached, or
+     * unspawned. Calls `MacOS.threadJoin`, `Linux.threadJoin`, or Win32
+     * `WaitForSingleObject(INFINITE)` + `CloseHandle`. Zero arena allocations.
+     *
+     * @param self thread handle
+     * @return true if joined cleanly (or already joined), false on OS join error
      */
     bool join(self) {
         if (self.joined || self.osHandle == 0) {
             return true;
         }
-        bool ok = thread_os_join(self.osHandle, DEFAULT_JOIN_TIMEOUT_NS);
+        u64 handle = self.osHandle;
         self.osHandle = 0;
         self.joined = true;
+
+        bool ok = false;
+        #platform_macos {
+            ok = MacOS.threadJoin(handle) == 0;
+        }
+        #platform_linux {
+            ok = Linux.threadJoin(handle) == 0;
+        }
+        #platform_windows {
+            u32 w = Windows.waitForSingleObject(handle, Windows.INFINITE);
+            Windows.closeHandle(handle);
+            ok = w == Windows.WAIT_OBJECT_0;
+        }
+
+        if (self.slotIndex < MAX_ACTIVE_THREADS) {
+            Thread.releaseSlot(self.slotIndex);
+            self.slotIndex = MAX_ACTIVE_THREADS;
+        }
         return ok;
     }
 
     /**
-     * Sleeps the calling thread for ms milliseconds.
+     * Detaches this OS thread so the OS reclaims its resources automatically on exit.
      *
-     * Binds directly to host native `thread_os_sleep_ms`. O(1) time, zero allocations
-     * (`#hotcode`-safe).
+     * After `detach`, `join` becomes a no-op returning `true`. Callers must ensure
+     * any borrowed `arg` and this `Thread` handle outlive the detached thread's
+     * execution. Zero arena allocations.
+     *
+     * @param self thread handle
+     * @return true if detached cleanly (or already joined/detached), false on OS error
+     */
+    bool detach(self) {
+        if (self.joined || self.osHandle == 0) {
+            return true;
+        }
+        u64 handle = self.osHandle;
+        self.osHandle = 0;
+        self.joined = true;
+
+        bool ok = false;
+        #platform_macos {
+            ok = MacOS.threadDetach(handle) == 0;
+        }
+        #platform_linux {
+            ok = Linux.threadDetach(handle) == 0;
+        }
+        #platform_windows {
+            ok = Windows.closeHandle(handle);
+        }
+
+        if (self.slotIndex < MAX_ACTIVE_THREADS) {
+            Thread.releaseSlot(self.slotIndex);
+            self.slotIndex = MAX_ACTIVE_THREADS;
+        }
+        return ok;
+    }
+
+    /**
+     * Grants a binary wakeup permit to `self` and wakes it if currently parked.
+     *
+     * Safe to call from any thread before or during `park`/`parkNanos`/`parkUntil`.
+     * If `unpark` runs before `park`, the permit is stored so the next `park`
+     * consumes it and returns immediately without blocking. Multiple `unpark` calls
+     * before a `park` coalesce into a single permit. Zero arena allocations.
+     *
+     * @param self target thread handle to wake
+     */
+    fn unpark(self) {
+        if (self.closed || self.parkWord.len < 4) {
+            return;
+        }
+        while (!SpinLock.tryLock(self.parkLock, 0)) {
+        }
+        self.parkPermit = 1;
+        self.parkWord[0] = 1;
+        self.parkWord[1] = 0;
+        self.parkWord[2] = 0;
+        self.parkWord[3] = 0;
+        u64 addr = RawAbi.bufferAddress(self.parkWord);
+        SpinLock.unlock(self.parkLock);
+
+        if (addr == 0) {
+            return;
+        }
+        #platform_macos {
+            MacOS.wakeByAddress(addr, 4);
+        }
+        #platform_linux {
+            Linux.futexWake(addr, 1);
+        }
+        #platform_windows {
+            Windows.wakeByAddress(addr);
+        }
+    }
+
+    /**
+     * Blocks the calling thread until an `unpark(self)` permit is available.
+     *
+     * Consumes any pending permit immediately without entering the kernel. When
+     * no permit is pending, clears the wait word under `parkLock` and sleeps via
+     * Darwin `os_sync_wait_on_address`, Linux `futex`, or Win32 `WaitOnAddress`
+     * (falling back to `Thread.yield()` if the OS wait primitive is unavailable).
+     * Handles spurious wakeups automatically in a loop.
+     *
+     * @param self thread handle whose permit is waited on
+     */
+    fn park(self) {
+        if (self.closed || self.parkWord.len < 4) {
+            return;
+        }
+        while (true) {
+            while (!SpinLock.tryLock(self.parkLock, 0)) {
+            }
+            if (self.parkPermit != 0) {
+                self.parkPermit = 0;
+                self.parkWord[0] = 0;
+                self.parkWord[1] = 0;
+                self.parkWord[2] = 0;
+                self.parkWord[3] = 0;
+                SpinLock.unlock(self.parkLock);
+                return;
+            }
+            self.parkWord[0] = 0;
+            self.parkWord[1] = 0;
+            self.parkWord[2] = 0;
+            self.parkWord[3] = 0;
+            u64 addr = RawAbi.bufferAddress(self.parkWord);
+            SpinLock.unlock(self.parkLock);
+
+            if (addr == 0) {
+                Thread.yield();
+                continue;
+            }
+            #platform_macos {
+                i32 rc = MacOS.waitOnAddress(addr, 0, 4);
+                if (rc < 0) {
+                    Thread.yield();
+                }
+            }
+            #platform_linux {
+                i32 rc = Linux.futexWait(addr, 0, 0);
+                if (rc < 0) {
+                    Thread.yield();
+                }
+            }
+            #platform_windows {
+                array<u8> cmp = Array(4);
+                bool ok = Windows.waitOnAddress(addr, RawAbi.bufferAddress(cmp), 4, Windows.INFINITE);
+                deconstruct(cmp);
+                if (!ok) {
+                    Thread.yield();
+                }
+            }
+        }
+    }
+
+    /**
+     * Blocks until an `unpark(self)` permit arrives or `System.monotonicNanos() >= deadlineNs`.
+     *
+     * Uses kernel timed address-waiting (`os_sync_wait_on_address_with_deadline`
+     * on macOS, `futex` with a relative `Timespec` on Linux, `WaitOnAddress` on
+     * Windows) while remaining time exceeds `DEFAULT_SPIN_MARGIN_NS` (75 us), then
+     * polls the permit and monotonic clock for the final microseconds so deadline
+     * wakeups are sharp without losing early `unpark` signals.
+     *
+     * @param self       thread handle whose permit is waited on
+     * @param deadlineNs absolute monotonic deadline in nanoseconds (`System.monotonicNanos()`)
+     * @return true if woken by an `unpark` permit, false if `deadlineNs` was reached first
+     */
+    bool parkUntil(self, u64 deadlineNs) {
+        if (self.closed || self.parkWord.len < 4) {
+            return false;
+        }
+        while (true) {
+            while (!SpinLock.tryLock(self.parkLock, 0)) {
+            }
+            if (self.parkPermit != 0) {
+                self.parkPermit = 0;
+                self.parkWord[0] = 0;
+                self.parkWord[1] = 0;
+                self.parkWord[2] = 0;
+                self.parkWord[3] = 0;
+                SpinLock.unlock(self.parkLock);
+                return true;
+            }
+            self.parkWord[0] = 0;
+            self.parkWord[1] = 0;
+            self.parkWord[2] = 0;
+            self.parkWord[3] = 0;
+            u64 addr = RawAbi.bufferAddress(self.parkWord);
+            SpinLock.unlock(self.parkLock);
+
+            u64 now = System.monotonicNanos();
+            if (now >= deadlineNs) {
+                return false;
+            }
+            u64 rem = deadlineNs - now;
+            if (rem <= DEFAULT_SPIN_MARGIN_NS) {
+                Thread.yield();
+                continue;
+            }
+
+            u64 coarseNs = rem - DEFAULT_SPIN_MARGIN_NS;
+            if (addr == 0) {
+                Thread.sleepCoarseNanos(coarseNs);
+                continue;
+            }
+
+            #platform_macos {
+                u64 deltaTicks = Thread.nanosToMachTicks(coarseNs);
+                u64 targetTicks = MacOS.machTicks() + deltaTicks;
+                MacOS.waitOnAddressDeadline(addr, 0, 4, targetTicks);
+            }
+            #platform_linux {
+                Timespec ts = Timespec();
+                ts.setNanos((i64) coarseNs);
+                array<u8> raw = Array(Timespec.BYTE_SIZE);
+                ts.encodeInto(raw, 0);
+                Linux.futexWait(addr, 0, RawAbi.bufferAddress(raw));
+                deconstruct(raw);
+                deconstruct(ts);
+            }
+            #platform_windows {
+                u32 waitMs = (u32) (coarseNs / NANOS_PER_MILLI);
+                if (waitMs == 0) {
+                    Thread.yield();
+                } else {
+                    array<u8> cmp = Array(4);
+                    Windows.waitOnAddress(addr, RawAbi.bufferAddress(cmp), 4, waitMs);
+                    deconstruct(cmp);
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Blocks for at most `nanos` nanoseconds or until `unpark(self)` is called.
+     *
+     * Delegates to `parkUntil(System.monotonicNanos() + nanos)`. When `nanos == 0`,
+     * checks and consumes any pending permit without sleeping.
+     *
+     * @param self  thread handle whose permit is waited on
+     * @param nanos maximum wait duration in nanoseconds
+     * @return true if woken by an `unpark` permit, false if the timeout expired
+     */
+    bool parkNanos(self, u64 nanos) {
+        if (nanos == 0) {
+            if (self.closed || self.parkWord.len < 4) {
+                return false;
+            }
+            while (!SpinLock.tryLock(self.parkLock, 0)) {
+            }
+            bool had = self.parkPermit != 0;
+            if (had) {
+                self.parkPermit = 0;
+                self.parkWord[0] = 0;
+            }
+            SpinLock.unlock(self.parkLock);
+            return had;
+        }
+        u64 now = System.monotonicNanos();
+        return Thread.parkUntil(self, now + nanos);
+    }
+
+    /**
+     * Sleeps the calling thread using pure OS scheduling with zero spin-tail CPU burn.
+     *
+     * Suitable for background polling or `TimeScheduler.COARSE` tasks where power
+     * efficiency matters more than sub-millisecond wakeup jitter. Calls
+     * `MacOS.machWaitUntil`, `Linux.clockNanoSleep`, or Windows high-resolution
+     * waitable timer (falling back to `System.sleepMillis`).
+     *
+     * @param nanos requested sleep duration in nanoseconds (`0` yields immediately)
+     */
+    fn sleepCoarseNanos(u64 nanos) {
+        if (nanos == 0) {
+            Thread.yield();
+            return;
+        }
+        #platform_macos {
+            u64 deltaTicks = Thread.nanosToMachTicks(nanos);
+            MacOS.machWaitUntil(MacOS.machTicks() + deltaTicks);
+            return;
+        }
+        #platform_linux {
+            u64 targetNs = System.monotonicNanos() + nanos;
+            Timespec ts = Timespec((i64) (targetNs / NANOS_PER_SEC), (i64) (targetNs % NANOS_PER_SEC));
+            array<u8> raw = Array(Timespec.BYTE_SIZE);
+            ts.encodeInto(raw, 0);
+            Linux.clockNanoSleep(Linux.CLOCK_MONOTONIC, Linux.TIMER_ABSTIME, RawAbi.bufferAddress(raw), 0);
+            deconstruct(raw);
+            deconstruct(ts);
+            return;
+        }
+        #platform_windows {
+            u64 hTimer = Windows.createHighResTimer();
+            if (hTimer != 0) {
+                i64 ticks100ns = (i64) (nanos / 100);
+                if (ticks100ns < 1) {
+                    ticks100ns = 1;
+                }
+                i64 negDue = 0 - ticks100ns;
+                array<u8> dueBuf = Array(8);
+                Thread.writeU64Le(dueBuf, 0, (u64) negDue);
+                if (Windows.setWaitableTimer(hTimer, RawAbi.bufferAddress(dueBuf))) {
+                    Windows.waitForSingleObject(hTimer, Windows.INFINITE);
+                }
+                deconstruct(dueBuf);
+                Windows.closeHandle(hTimer);
+                return;
+            }
+            u32 ms = (u32) (nanos / NANOS_PER_MILLI);
+            System.sleepMillis(ms > 0 ? ms : 1);
+            return;
+        }
+    }
+
+    /**
+     * Sleeps the calling thread until `System.monotonicNanos() >= deadlineNs` with
+     * nanosecond-targeted hybrid precision.
+     *
+     * Phase 1 (coarse): while more than `DEFAULT_SPIN_MARGIN_NS` (75 us) remains,
+     * blocks in the OS kernel via `sleepCoarseNanos(rem - DEFAULT_SPIN_MARGIN_NS)`
+     * so the CPU stays idle for almost the entire wait. Phase 2 (fine): spins on
+     * `System.monotonicNanos()` for the remaining microseconds to hit `deadlineNs`
+     * with minimal wakeup jitter.
+     *
+     * @param deadlineNs absolute monotonic target timestamp in nanoseconds
+     */
+    fn sleepUntil(u64 deadlineNs) {
+        u64 now = System.monotonicNanos();
+        if (now >= deadlineNs) {
+            return;
+        }
+        u64 rem = deadlineNs - now;
+        if (rem > DEFAULT_SPIN_MARGIN_NS) {
+            Thread.sleepCoarseNanos(rem - DEFAULT_SPIN_MARGIN_NS);
+        }
+        while (System.monotonicNanos() < deadlineNs) {
+        }
+    }
+
+    /**
+     * Sleeps the calling thread for `nanos` nanoseconds with hybrid OS + spin-tail precision.
+     *
+     * Anchors the deadline immediately via `System.monotonicNanos() + nanos` and
+     * delegates to `Thread.sleepUntil`. For example, `Thread.sleepNanos(203456)`
+     * sleeps in the kernel for ~128 us and spins out the final ~75 us to land
+     * right on the 203,456 ns target.
+     *
+     * @param nanos exact target sleep duration in nanoseconds (`0` returns immediately)
+     */
+    fn sleepNanos(u64 nanos) {
+        if (nanos == 0) {
+            return;
+        }
+        u64 deadline = System.monotonicNanos() + nanos;
+        Thread.sleepUntil(deadline);
+    }
+
+    /**
+     * Sleeps the calling thread for at least `ms` milliseconds (`0` yields).
+     *
+     * Delegates to `System.sleepMillis` (pure OS sleep, zero spin-tail CPU burn).
      *
      * @param ms sleep duration in milliseconds
      */
     fn sleepMillis(u32 ms) {
-        thread_os_sleep_ms(ms);
+        if (ms == 0) {
+            Thread.yield();
+            return;
+        }
+        System.sleepMillis(ms);
     }
 
     /**
-     * Returns an opaque numeric identifier for the calling OS thread.
+     * Yields the calling thread's remaining CPU time slice to the OS scheduler.
      *
-     * Binds directly to host native `thread_os_current_id`. O(1) time, zero allocations
-     * (`#hotcode`-safe).
+     * Delegates to `System.yieldThread()` (`sched_yield` on POSIX, `SwitchToThread`
+     * on Windows). Zero allocations (`#hotcode`-safe).
+     */
+    fn yield() {
+        System.yieldThread();
+    }
+
+    /**
+     * Returns an opaque numeric OS thread identifier for the calling thread.
      *
-     * @return current thread ID
+     * Uses `MacOS.threadId(0, ...)` (`pthread_threadid_np`) on macOS,
+     * `Linux.threadSelf()` (`pthread_self`) on Linux, and
+     * `Windows.currentThreadId()` (`GetCurrentThreadId`) on Windows.
+     *
+     * @return current native OS thread ID as `u64`
      */
     u64 currentId() {
-        return thread_os_current_id();
+        #platform_macos {
+            array<u8> buf = Array(8);
+            u64 tid = 0;
+            if (MacOS.threadId(0, RawAbi.bufferAddress(buf)) == 0) {
+                tid = Thread.readU64Le(buf.view(), 0);
+            } else {
+                tid = MacOS.threadSelf();
+            }
+            deconstruct(buf);
+            return tid;
+        }
+        #platform_linux {
+            return Linux.threadSelf();
+        }
+        #platform_windows {
+            return (u64) Windows.currentThreadId();
+        }
+        return 0;
     }
 
     /**
-     * Joins the thread automatically on deconstruct(thread).
+     * Requests best-effort OS real-time scheduling for the calling thread.
      *
-     * Releases associated OS/runtime resources; call before `deconstruct(self)`.
+     * Platform behavior:
+     * - macOS: packs `thread_time_constraint_policy_data_t` (`period`,
+     *   `computation`, `constraint` in Mach ticks, `preemptible = 1`) and calls
+     *   `MacOS.threadPolicySet` with `THREAD_TIME_CONSTRAINT_POLICY`.
+     * - Linux: sets kernel timer slack to `1` ns via `Linux.setTimerSlack(1)`
+     *   (works unprivileged) and attempts `SCHED_FIFO` priority `1` via
+     *   `Linux.threadSetSchedParam` (requires `CAP_SYS_NICE`).
+     * - Windows: elevates thread priority to `THREAD_PRIORITY_TIME_CRITICAL`.
+     *
+     * Scope and Limitations:
+     * - Strictly best-effort; returns `false` if the OS rejects the policy due
+     *   to privilege limits or invalid constraints. Callers should treat a
+     *   `false` return as graceful degradation to normal scheduling.
+     *
+     * @param periodNs      expected work period in nanoseconds (`0` for aperiodic)
+     * @param computationNs estimated CPU work time per wake in nanoseconds
+     * @param constraintNs  maximum allowed latency from wake to completion in nanoseconds
+     * @return true if the OS accepted the real-time scheduling request
+     */
+    bool requestRealtime(u64 periodNs, u64 computationNs, u64 constraintNs) {
+        #platform_macos {
+            u64 periodTicks = Thread.nanosToMachTicks(periodNs);
+            u64 compTicks = Thread.nanosToMachTicks(computationNs);
+            u64 consTicks = Thread.nanosToMachTicks(constraintNs);
+            if (compTicks == 0) {
+                compTicks = Thread.nanosToMachTicks(50000);
+            }
+            if (consTicks < compTicks) {
+                consTicks = compTicks;
+            }
+            array<u8> policy = Array(16);
+            Thread.writeU32Le(policy.view(), 0, (u32) periodTicks);
+            Thread.writeU32Le(policy.view(), 4, (u32) compTicks);
+            Thread.writeU32Le(policy.view(), 8, (u32) consTicks);
+            Thread.writeU32Le(policy.view(), 12, 1);
+            u32 port = MacOS.machThreadSelf();
+            i32 rc = MacOS.threadPolicySet(port, MacOS.THREAD_TIME_CONSTRAINT_POLICY, RawAbi.bufferAddress(policy), MacOS.THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+            deconstruct(policy);
+            return rc == 0;
+        }
+        #platform_linux {
+            bool slackOk = Linux.setTimerSlack(1) == 0;
+            array<u8> param = Array(4);
+            Thread.writeU32Le(param, 0, 1);
+            bool fifoOk = Linux.threadSetSchedParam(Linux.threadSelf(), Linux.SCHED_FIFO, RawAbi.bufferAddress(param)) == 0;
+            deconstruct(param);
+            return fifoOk || slackOk;
+        }
+        #platform_windows {
+            return Windows.setThreadPriority(Windows.currentThreadHandle(), Windows.THREAD_PRIORITY_TIME_CRITICAL);
+        }
+        return false;
+    }
+
+    /**
+     * Idempotently joins the thread (if still active) and releases owned resources.
+     *
+     * Call `close(self)` before `deconstruct(self)`.
      *
      * @param self thread handle
      */
     fn close(self) {
-        join(self);
+        if (self.closed) {
+            return;
+        }
+        Thread.join(self);
+        self.closed = true;
+        if (self.parkWord.len > 0) {
+            deconstruct(self.parkWord);
+            self.parkWord = Array(0);
+        }
+        deconstruct(self.parkLock);
     }
 }

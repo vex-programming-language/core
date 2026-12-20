@@ -16,7 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.concurrent
+#package vex.concurrent
+
+#import vex.lang.System
 
 /**
  * Fixed-timestep tick loop runner driving a `fn(any)` callback every `frameMilliseconds`.
@@ -26,8 +28,8 @@
  * pause/resume, or monotonic wall-clock sleep intervals.
  *
  * How it works: `run(self)` sets `running = true` and loops on the calling
- * thread, accumulating elapsed milliseconds from C `clock() / 1000` (via
- * class-private `#extern "time.h"`). Whenever `accumulator >= frameMs`, it
+ * thread, accumulating elapsed milliseconds from `System.monotonicNanos() / 1000000`
+ * with zero C shims. Whenever `accumulator >= frameMs`, it
  * invokes `tick(userdata)` up to a maximum of `4` catch-up steps per outer
  * iteration, resetting `accumulator = 0` if the 4-step cap is hit.
  *
@@ -37,13 +39,11 @@
  *
  * Scope and Limitations:
  * - Busy-waits between ticks: `run(self)` does NOT sleep between iterations,
- *   and measures C `clock()` (process CPU time, not wall-clock time on POSIX)
- *   divided by `1000` (which assumes `CLOCKS_PER_SEC == 1000000`).
+ *   measuring monotonic milliseconds via `core.lang.System`.
  * - Spiral-of-death cap: catches up at most `4` steps per outer iteration before
  *   dropping accumulated lag.
  * - `run(self)` returns immediately without running if `tick == null` or
  *   `frameMs <= 0`.
- * - `#extern "time.h"` is strictly class-private to `Loop`.
  *
  * Example:
  * ```vex
@@ -56,13 +56,10 @@
  * @field userdata opaque context passed to `tick`
  * @field frameMs  fixed timestep in milliseconds (must be `> 0`)
  * @field running  atomic loop activity flag
- * @see core.lang.Timer
- * @see core.lang.Clock
+ * @see vex.lang.Timer
+ * @see vex.lang.Clock
  */
 class Loop {
-    #extern "time.h" {
-        i64 clock();
-    }
 
     struct {
         fn(any) tick,
@@ -94,7 +91,7 @@ class Loop {
      * @return elapsed processor time in milliseconds
      */
     private i64 nowMs() {
-        return clock() / 1000;
+        return (i64) (System.monotonicNanos() / 1000000);
     }
 
     /**
