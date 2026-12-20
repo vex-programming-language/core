@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
 /**
  * Backend-agnostic GPU pixel format enum and strict 0xRRGGBBAA color packing helpers.
@@ -45,8 +45,8 @@
  * u32 bpp = PixelFormat.bytesPerPixel(PixelFormat.RGBA8_UNORM);
  * ```
  *
- * @see core.graphics.GpuImage
- * @see core.graphics.Texture
+ * @see vex.graphics.GpuImage
+ * @see vex.graphics.Texture
  */
 class PixelFormat {
     enum RGBA8_UNORM;

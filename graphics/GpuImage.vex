@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.graphics.GraphicsBackend
-#import core.graphics.PixelFormat
-#import core.graphics.GpuDevice
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.PixelFormat
+#import vex.graphics.GpuDevice
 
 /**
  * Vex-owned 2D GPU image and render-target backing over Metal or Vulkan.
@@ -64,9 +64,9 @@
  * @field imgHeight   image height in pixels (`0` when closed)
  * @field imgFormat   `PixelFormat` enum used at allocation
  * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
- * @see core.graphics.GpuDevice
- * @see core.graphics.PixelFormat
- * @see core.graphics.Texture
+ * @see vex.graphics.GpuDevice
+ * @see vex.graphics.PixelFormat
+ * @see vex.graphics.Texture
  */
 class GpuImage {
     #extern "shim/metal.h" {
@@ -111,7 +111,7 @@ class GpuImage {
         self.imgHeight = (u32) 0;
         self.imgFormat = format;
         self.backendKind = GraphicsBackend.NONE;
-        if (device == null || !GpuDevice.isOpen(device) || width == (u32) 0 || height == (u32) 0) {
+        if (!device || !GpuDevice.isOpen(device) || width == (u32) 0 || height == (u32) 0) {
             return;
         }
         enum b = GpuDevice.backend(device);

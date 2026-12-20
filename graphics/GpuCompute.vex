@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.graphics.GraphicsBackend
-#import core.graphics.GpuDevice
-#import core.graphics.GpuBuffer
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GpuDevice
+#import vex.graphics.GpuBuffer
 
 /**
  * Vex-owned GPU compute shader pipeline over Metal (MSL) or Vulkan (SPIR-V).
@@ -65,9 +65,9 @@
  * @field handle      opaque native compute pipeline handle (`0` when closed)
  * @field devHandle   borrowed native `GpuDevice` handle (`0` when closed)
  * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
- * @see core.graphics.GpuDevice
- * @see core.graphics.GpuBuffer
- * @see core.primitive.Parallel
+ * @see vex.graphics.GpuDevice
+ * @see vex.graphics.GpuBuffer
+ * @see vex.primitive.Parallel
  */
 class GpuCompute {
     #extern "shim/metal.h" {
@@ -102,7 +102,7 @@ class GpuCompute {
         self.handle = (u64) 0;
         self.devHandle = (u64) 0;
         self.backendKind = GraphicsBackend.NONE;
-        if (device == null || !GpuDevice.isOpen(device) || source == null || entryName == null) {
+        if (!device || !GpuDevice.isOpen(device) || source == null || entryName == null) {
             return;
         }
         enum b = GpuDevice.backend(device);
@@ -136,7 +136,7 @@ class GpuCompute {
      * @return compiled GpuCompute pipeline
      */
     GpuCompute fromCompiled(GpuDevice device, string mslSource, string mslEntry, string spvPath, string vkEntry) {
-        if (device != null && GpuDevice.backend(device) == GraphicsBackend.VULKAN) {
+        if (device && GpuDevice.backend(device) == GraphicsBackend.VULKAN) {
             return GpuCompute(device, spvPath, vkEntry);
         }
         return GpuCompute(device, mslSource, mslEntry);
@@ -180,9 +180,9 @@ class GpuCompute {
         if (self.handle == (u64) 0 || self.devHandle == (u64) 0 || threads == (u32) 0) {
             return false;
         }
-        u64 h0 = buf0 != null ? GpuBuffer.nativeHandle(buf0) : (u64) 0;
-        u64 h1 = buf1 != null ? GpuBuffer.nativeHandle(buf1) : (u64) 0;
-        u64 h2 = buf2 != null ? GpuBuffer.nativeHandle(buf2) : (u64) 0;
+        u64 h0 = buf0 ? GpuBuffer.nativeHandle(buf0) : (u64) 0;
+        u64 h1 = buf1 ? GpuBuffer.nativeHandle(buf1) : (u64) 0;
+        u64 h2 = buf2 ? GpuBuffer.nativeHandle(buf2) : (u64) 0;
         if (self.backendKind == GraphicsBackend.METAL) {
             return metal_compute_dispatch_1d(self.devHandle, self.handle, h0, h1, h2, threads);
         }

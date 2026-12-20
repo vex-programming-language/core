@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
 /**
  * Graphics backend descriptor (`backend` ID, viewport `width`, `height`) and backend name resolver.
@@ -48,8 +48,7 @@
  * @field backend selected backend ordinal
  * @field width   surface width in pixels
  * @field height  surface height in pixels
- * @see core.concurrent.Draw
- * @see core.graphics.Texture
+ * @see vex.graphics.Texture
  */
 class GraphicsBackend {
     enum NONE;

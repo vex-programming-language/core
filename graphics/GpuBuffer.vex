@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.graphics.GraphicsBackend
-#import core.graphics.GpuDevice
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.GpuDevice
 
 /**
  * Vex-owned GPU memory buffer backed by Metal or Vulkan storage.
@@ -65,9 +65,9 @@
  * @field handle      opaque native Metal or Vulkan buffer handle (`0` when closed)
  * @field byteSize    allocated buffer capacity in bytes (`0` when closed)
  * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
- * @see core.graphics.GpuDevice
- * @see core.graphics.GpuCompute
- * @see core.primitive.Virtual
+ * @see vex.graphics.GpuDevice
+ * @see vex.graphics.GpuCompute
+ * @see vex.primitive.Virtual
  */
 class GpuBuffer {
     #extern "shim/metal.h" {
@@ -104,7 +104,7 @@ class GpuBuffer {
         self.handle = (u64) 0;
         self.byteSize = (bytes) 0;
         self.backendKind = GraphicsBackend.NONE;
-        if (device == null || !GpuDevice.isOpen(device) || sizeBytes == (bytes) 0) {
+        if (!device || !GpuDevice.isOpen(device) || sizeBytes == (bytes) 0) {
             return;
         }
         enum b = GpuDevice.backend(device);

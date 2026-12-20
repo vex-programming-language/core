@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.graphics.GraphicsBackend
+#import vex.graphics.GraphicsBackend
 
 /**
  * Vex-owned GPU device handle bridging Apple Metal (`shim/metal.h`) and Vulkan
@@ -58,10 +58,10 @@
  *
  * @field handle      opaque native Metal or Vulkan device handle (`0` when closed)
  * @field backendKind active `GraphicsBackend` enum (`METAL`, `VULKAN`, or `NONE`)
- * @see core.graphics.GpuBuffer
- * @see core.graphics.GpuImage
- * @see core.graphics.GpuCompute
- * @see core.graphics.GraphicsBackend
+ * @see vex.graphics.GpuBuffer
+ * @see vex.graphics.GpuImage
+ * @see vex.graphics.GpuCompute
+ * @see vex.graphics.GraphicsBackend
  */
 class GpuDevice {
     #extern "shim/metal.h" {

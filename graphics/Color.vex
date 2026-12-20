@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.lang.Math
+#import vex.lang.Math
 
 /**
  * Standard named Crayola palette and color-space conversion utilities for the
@@ -55,8 +55,8 @@
  * color mixed = Color.lerp(Color.scarlet, Color.white, 0.5f);
  * ```
  *
- * @see core.primitive.Primitive
- * @see core.graphics.PixelFormat
+ * @see vex.primitive.Primitive
+ * @see vex.graphics.PixelFormat
  */
 class Color {
 

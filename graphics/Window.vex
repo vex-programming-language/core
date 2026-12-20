@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.lang.ObjC
+#import vex.lang.ObjC
 
 
 /**
@@ -68,7 +68,7 @@
  * @field logicalH     current logical height in points
  * @field backingScale current display backing scale factor
  * @field open         true while the window remains open and visible
- * @see core.lang.ObjC
+ * @see vex.lang.ObjC
  */
 class Window {
     struct {
@@ -214,7 +214,7 @@ class Window {
         }
 
         if (self.contentView != 0) {
-            vec4d bounds = ObjC.sendRect(self.contentView, ObjC.sel("bounds"));
+            vec4<f64> bounds = ObjC.sendRect(self.contentView, ObjC.sel("bounds"));
             f64 scale = ObjC.sendF64(self.nsWindow, ObjC.sel("backingScaleFactor"));
             if (scale <= 0.0d) {
                 scale = 1.0d;

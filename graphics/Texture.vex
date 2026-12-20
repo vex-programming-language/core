@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.graphics
+#package vex.graphics
 
-#import core.graphics.GraphicsBackend
-#import core.graphics.PixelFormat
+#import vex.graphics.GraphicsBackend
+#import vex.graphics.PixelFormat
 
 /**
  * Statically typed bindless texture table and OS/GPU backing interface.
@@ -55,9 +55,9 @@
  * Texture.advanceFrame();
  * ```
  *
- * @see core.graphics.GraphicsBackend
- * @see core.graphics.PixelFormat
- * @see core.graphics.GpuImage
+ * @see vex.graphics.GraphicsBackend
+ * @see vex.graphics.PixelFormat
+ * @see vex.graphics.GpuImage
  */
 class Texture {
     #extern "shim/metal.h" {
