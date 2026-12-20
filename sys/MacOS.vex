@@ -1,0 +1,1538 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * Direct macOS dynamic-library system binding layer (`libSystem`, `libobjc`,
+ * `IOSurface`, and `Metal`).
+ *
+ * Use `MacOS` when implementing zero-Clang, pure-Vex platform bindings for
+ * Apple Silicon and x86_64 macOS -- covering dynamic symbol loading, POSIX
+ * file and socket descriptors, `kqueue` event loops, monotonic clocks,
+ * cryptographic randomness, Objective-C runtime lookup, `IOSurface`, and
+ * default Metal device discovery. Prefer higher-level `core.io.*` and
+ * `core.graphics.*` classes in application code.
+ *
+ * How it works: declares class-private `#extern` blocks targeting the core
+ * macOS dyld shared-cache dylibs (`libSystem.B.dylib`, `libobjc.A.dylib`),
+ * paired with Darwin ABI constants, thin public Vex wrappers, and `dlopen`
+ * loaders for Apple frameworks (`Metal`, `IOSurface`, `CoreFoundation`,
+ * `Security`). Native Mach-O backends
+ * emit `LC_LOAD_DYLIB` entries directly, while VM/JIT backends resolve symbols
+ * via `dlopen`/`dlsym`.
+ *
+ * ## Darwin ABI vs. Linux/Windows & `arm64` vs. `x86_64`
+ *
+ * | Dimension | macOS `arm64` (Apple Silicon) | macOS `x86_64` (Intel) | Linux / Windows Counterpart |
+ * | --- | --- | --- | --- |
+ * | Core libraries | `libSystem.B.dylib`, `libobjc.A.dylib` (dyld shared cache) | Same | Linux `libc.so`/`libdl.so`; Windows `kernel32.dll`/`ws2_32.dll`/`bcrypt.dll` |
+ * | Page size | `16384` bytes (16 KiB) | `4096` bytes (4 KiB) | Most Linux/Win targets use `4096` |
+ * | Variadic C calls (`open`, `fcntl`) | All variadic args passed on stack (`AAPCS64` Darwin rule) | Register/stack per SysV AMD64 | Linux/Win follow standard register passing |
+ * | `struct stat` (144B) | Bare `stat`/`fstat` is 64-bit inode layout natively | Legacy bare `stat` is 32-bit inode; 64-bit layout uses `$INODE64` | Linux `arm64` 128B (`st_mode`@16) vs. `x86_64` 144B (`st_mode`@24) |
+ * | Key constant splits | `O_CREAT=0x200`, `O_TRUNC=0x400`, `CLOCK_MONOTONIC=6`, `AF_INET6=30`, `SOL_SOCKET=0xFFFF`, `EAGAIN=35` | Same | Linux `O_CREAT=0x40`, `CLOCK_MONOTONIC=1`, `AF_INET6=10`, `SOL_SOCKET=1`, `EAGAIN=11` |
+ * | `struct kevent` | 32 bytes (`core.sys.Kevent`) | 32 bytes | Linux uses `epoll_event` (16B `arm64` / 12B packed `x86_64`) |
+ * | `struct sockaddr_in` | 16 bytes with `u8 sin_len, u8 sin_family` | Same | Linux/Windows use `u16 sin_family` |
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`,
+ * never constructed). Raw OS handles (`u64` dylib handles, `i32` file/socket/
+ * kqueue descriptors, `u64` retained Metal/IOSurface objects) are owned outside
+ * Vex arenas; callers must pair every `loadLibrary` with `closeLibrary`, every
+ * `openFile`/`createSocket`/`createKqueue` with `closeFd`, and every +1
+ * retained Obj-C/Metal handle with `objcRelease`. Not `#hotcode`-safe (invokes
+ * OS syscalls and dynamic loader routines).
+ *
+ * Scope and Limitations:
+ * - macOS targets only (Darwin ABI constants such as `O_CREAT = 0x0200` and
+ *   `SOL_SOCKET = 0xFFFF` differ from Linux and Windows).
+ * - All `#extern` library declarations are strictly class-private to `MacOS`.
+ * - Supported by VM/JIT/Mach-O (`LC_LOAD_DYLIB` / `dlopen`) and by the C23
+ *   backend via lazy `vex_dyn_resolve` (`dlopen`/`dlsym`) wrappers.
+ * - Passing invalid handles or malformed buffer addresses is unchecked at the
+ *   OS boundary and follows Darwin kernel/dyld error return conventions.
+ *
+ * Example:
+ * ```vex
+ * u64 lib = MacOS.loadLibrary("libSystem.B.dylib", MacOS.RTLD_NOW);
+ * u64 sym = MacOS.lookupSymbol(lib, "getpid");
+ * i32 pid = MacOS.processId();
+ * MacOS.closeLibrary(lib);
+ * ```
+ *
+ * @see vex.sys.Linux
+ * @see vex.sys.Windows
+ * @see vex.lang.ObjC
+ */
+#platform_macos
+class MacOS {
+    /**
+     * Defer symbol resolution until first call (`0x1`; same on Linux).
+     */
+    #final i32 RTLD_LAZY = 1;
+    /**
+     * Resolve all undefined symbols during `dlopen` (`0x2`; same on Linux).
+     */
+    #final i32 RTLD_NOW = 2;
+    /**
+     * Keep symbols private to the loaded handle (`0x4`; differs from Linux `0`).
+     */
+    #final i32 RTLD_LOCAL = 4;
+    /**
+     * Export symbols globally to later `dlopen` calls (`0x8`; differs from Linux `0x100`).
+     */
+    #final i32 RTLD_GLOBAL = 8;
+
+    /**
+     * Open for reading only (`0x0`; same on Linux).
+     */
+    #final i32 O_RDONLY = 0;
+    /**
+     * Open for writing only (`0x1`; same on Linux).
+     */
+    #final i32 O_WRONLY = 1;
+    /**
+     * Open for reading and writing (`0x2`; same on Linux).
+     */
+    #final i32 O_RDWR = 2;
+    /**
+     * Non-blocking descriptor mode (`0x4`; differs from Linux `0x800`).
+     */
+    #final i32 O_NONBLOCK = 4;
+    /**
+     * Append writes to end of file (`0x8`; differs from Linux `0x400`).
+     */
+    #final i32 O_APPEND = 8;
+    /**
+     * Create file if absent (`0x200`; differs from Linux `0x40`).
+     */
+    #final i32 O_CREAT = 512;
+    /**
+     * Truncate existing file to zero length (`0x400`; differs from Linux `0x200`).
+     */
+    #final i32 O_TRUNC = 1024;
+    /**
+     * Fail if `O_CREAT` target already exists (`0x800`; differs from Linux `0x80`).
+     */
+    #final i32 O_EXCL = 2048;
+    /**
+     * Close descriptor automatically on `exec` (`0x1000000`; differs from Linux `0x80000`).
+     */
+    #final i32 O_CLOEXEC = 16777216;
+
+    /**
+     * Seek relative to start of file (`0`; same on Linux).
+     */
+    #final i32 SEEK_SET = 0;
+    /**
+     * Seek relative to current file offset (`1`; same on Linux).
+     */
+    #final i32 SEEK_CUR = 1;
+    /**
+     * Seek relative to end of file (`2`; same on Linux).
+     */
+    #final i32 SEEK_END = 2;
+
+    /**
+     * Wall-clock Unix epoch time (`0`; same on Linux).
+     */
+    #final i32 CLOCK_REALTIME = 0;
+    /**
+     * Monotonic clock pausing during sleep (`6`; differs from Linux `1`).
+     */
+    #final i32 CLOCK_MONOTONIC = 6;
+    /**
+     * Raw hardware monotonic clock without NTP slewing (`4`; same on Linux).
+     */
+    #final i32 CLOCK_MONOTONIC_RAW = 4;
+
+    /**
+     * Local Unix-domain socket family (`1`; same on Linux).
+     */
+    #final i32 AF_UNIX = 1;
+    /**
+     * IPv4 socket family (`2`; same on Linux and Windows).
+     */
+    #final i32 AF_INET = 2;
+    /**
+     * IPv6 socket family (`30`; differs from Linux `10` and Windows `23`).
+     */
+    #final i32 AF_INET6 = 30;
+    /**
+     * Stream socket type (TCP; `1` on macOS, Linux, and Windows).
+     */
+    #final i32 SOCK_STREAM = 1;
+    /**
+     * Datagram socket type (UDP; `2` on macOS, Linux, and Windows).
+     */
+    #final i32 SOCK_DGRAM = 2;
+    /**
+     * Socket-level option namespace (`0xFFFF`; differs from Linux `1`; matches Windows `0xFFFF`).
+     */
+    #final i32 SOL_SOCKET = 65535;
+    /**
+     * Allow local address reuse (`4`; differs from Linux `2`; matches Windows `4`).
+     */
+    #final i32 SO_REUSEADDR = 4;
+    /**
+     * Unspecified address family for `getaddrinfo` hints (`0`).
+     */
+    #final i32 AF_UNSPEC = 0;
+    /**
+     * Socket send timeout option (`0x1005` = `4101`; differs from Linux `21`).
+     */
+    #final i32 SO_SNDTIMEO = 4101;
+    /**
+     * Socket receive timeout option (`0x1006` = `4102`; differs from Linux `20`).
+     */
+    #final i32 SO_RCVTIMEO = 4102;
+    /**
+     * Pending socket error option for `getsockopt` (`0x1007` = `4103`; differs from Linux `4`).
+     */
+    #final i32 SO_ERROR = 4103;
+    /**
+     * Suppress `SIGPIPE` on broken socket writes (`0x1022` = `4130`; Darwin-specific).
+     */
+    #final i32 SO_NOSIGPIPE = 4130;
+    /**
+     * Operation now in progress (`36`; differs from Linux `115`).
+     */
+    #final i32 EINPROGRESS = 36;
+
+    /**
+     * No such file or directory (`2`; same on Linux).
+     */
+    #final i32 ENOENT = 2;
+    /**
+     * Interrupted system call (`4`; same on Linux).
+     */
+    #final i32 EINTR = 4;
+    /**
+     * Out of memory (`12`; same on Linux).
+     */
+    #final i32 ENOMEM = 12;
+    /**
+     * Permission denied (`13`; same on Linux).
+     */
+    #final i32 EACCES = 13;
+    /**
+     * File exists (`17`; same on Linux).
+     */
+    #final i32 EEXIST = 17;
+    /**
+     * Invalid argument (`22`; same on Linux).
+     */
+    #final i32 EINVAL = 22;
+    /**
+     * Broken pipe (`32`; same on Linux).
+     */
+    #final i32 EPIPE = 32;
+    /**
+     * Resource temporarily unavailable (`35`; differs from Linux `11` and Windows `WSAEWOULDBLOCK=10035`).
+     */
+    #final i32 EAGAIN = 35;
+    /**
+     * Operation would block (`35`, alias of `EAGAIN`; differs from Linux `11`).
+     */
+    #final i32 EWOULDBLOCK = 35;
+    /**
+     * Connection reset by peer (`54`; differs from Linux `104` and Windows `10054`).
+     */
+    #final i32 ECONNRESET = 54;
+    /**
+     * Operation timed out (`60`; differs from Linux `110` and Windows `10060`).
+     */
+    #final i32 ETIMEDOUT = 60;
+
+    /**
+     * Get descriptor flags via `fcntl` (`1`; same on Linux).
+     */
+    #final i32 F_GETFD = 1;
+    /**
+     * Set descriptor flags via `fcntl` (`2`; same on Linux).
+     */
+    #final i32 F_SETFD = 2;
+    /**
+     * Get file status flags via `fcntl` (`3`; same on Linux).
+     */
+    #final i32 F_GETFL = 3;
+    /**
+     * Set file status flags via `fcntl` (`4`; same on Linux).
+     */
+    #final i32 F_SETFL = 4;
+    /**
+     * Close-on-exec descriptor flag (`1`; same on Linux).
+     */
+    #final i32 FD_CLOEXEC = 1;
+
+    /**
+     * No page access (`0`; same on Linux).
+     */
+    #final i32 PROT_NONE = 0;
+    /**
+     * Readable page mapping (`1`; same on Linux).
+     */
+    #final i32 PROT_READ = 1;
+    /**
+     * Writable page mapping (`2`; same on Linux).
+     */
+    #final i32 PROT_WRITE = 2;
+    /**
+     * Executable page mapping (`4`; same on Linux).
+     */
+    #final i32 PROT_EXEC = 4;
+    /**
+     * Shared memory mapping (`1`; same on Linux).
+     */
+    #final i32 MAP_SHARED = 1;
+    /**
+     * Private copy-on-write mapping (`2`; same on Linux).
+     */
+    #final i32 MAP_PRIVATE = 2;
+    /**
+     * Map at exact virtual address (`0x10`; same on Linux).
+     */
+    #final i32 MAP_FIXED = 16;
+    /**
+     * Anonymous mapping not backed by a file (`0x1000`; differs from Linux `MAP_ANONYMOUS=0x20`).
+     */
+    #final i32 MAP_ANON = 4096;
+    /**
+     * Sentinel return value for failed `mmap` (`(u64)-1` / `0xFFFFFFFFFFFFFFFF`).
+     */
+    #final u64 MAP_FAILED = 18446744073709551615;
+
+    /**
+     * Data ready to read (`0x1`; same on Linux).
+     */
+    #final i32 POLLIN = 1;
+    /**
+     * Ready for non-blocking write (`0x4`; same on Linux).
+     */
+    #final i32 POLLOUT = 4;
+    /**
+     * Error condition on descriptor (`0x8`; same on Linux).
+     */
+    #final i32 POLLERR = 8;
+    /**
+     * Remote hangup on descriptor (`0x10`; same on Linux).
+     */
+    #final i32 POLLHUP = 16;
+    /**
+     * Invalid open descriptor (`0x20`; same on Linux).
+     */
+    #final i32 POLLNVAL = 32;
+
+    /**
+     * Mach thread policy flavor for real-time time-constraint scheduling (`2`).
+     */
+    #final u32 THREAD_TIME_CONSTRAINT_POLICY = 2;
+    /**
+     * Natural-word count for `thread_time_constraint_policy_data_t` (`4` x `u32` = 16 bytes).
+     */
+    #final u32 THREAD_TIME_CONSTRAINT_POLICY_COUNT = 4;
+    /**
+     * Default flags for `os_sync_wait_on_address` (`0`).
+     */
+    #final u32 OS_SYNC_WAIT_ON_ADDRESS_NONE = 0;
+    /**
+     * Default flags for `os_sync_wake_by_address_any` (`0`).
+     */
+    #final u32 OS_SYNC_WAKE_BY_ADDRESS_NONE = 0;
+    /**
+     * Mach absolute time clock selector for `os_sync_wait_on_address_with_deadline` (`32`).
+     */
+    #final u32 OS_CLOCK_MACH_ABSOLUTE_TIME = 32;
+
+    #extern "libSystem.B.dylib" {
+        u64 dlopen(string path, i32 mode);
+        u64 dlsym(u64 handle, string symbol);
+        i32 dlclose(u64 handle);
+        i32 open(string path, i32 flags, u32 mode);
+        i64 read(i32 fd, u64 bufAddr, bytes count);
+        i64 write(i32 fd, u64 bufAddr, bytes count);
+        i64 lseek(i32 fd, i64 offset, i32 whence);
+        i32 close(i32 fd);
+        i32 fsync(i32 fd);
+        i32 ftruncate(i32 fd, i64 length);
+        i32 fcntl(i32 fd, i32 cmd, i64 arg);
+        i32 pipe(u64 fdsAddr);
+        i32 poll(u64 fdsAddr, u32 nfds, i32 timeoutMs);
+        i32 unlink(string path);
+        i32 mkdir(string path, u32 mode);
+        i32 rmdir(string path);
+        string getenv(string name);
+        i32 system(string cmd);
+        i32 getpid();
+        i32 usleep(u32 usec);
+        i32 sched_yield();
+        u64 mach_absolute_time();
+        u64 clock_gettime_nsec_np(i32 clockId);
+        u32 arc4random();
+        fn arc4random_buf(u64 bufAddr, bytes nbytes);
+        i32 kqueue();
+        i32 kevent(i32 kq, u64 changelistAddr, i32 nchanges,
+                   u64 eventlistAddr, i32 nevents, u64 timeoutAddr);
+        i32 socket(i32 domain, i32 sockType, i32 protocol);
+        i32 connect(i32 fd, u64 addr, u32 addrLen);
+        i32 bind(i32 fd, u64 addr, u32 addrLen);
+        i32 listen(i32 fd, i32 backlog);
+        i32 accept(i32 fd, u64 addr, u64 addrLenAddr);
+        i32 setsockopt(i32 fd, i32 level, i32 optname, u64 optvalAddr, u32 optlen);
+        i32 getsockopt(i32 fd, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr);
+        i32 getsockname(i32 fd, u64 addr, u64 addrLenAddr);
+        i32 getaddrinfo(string node, string service, u64 hintsAddr, u64 resOutAddr);
+        fn freeaddrinfo(u64 resAddr);
+        i32 shutdown(i32 fd, i32 how);
+        i64 send(i32 fd, u64 bufAddr, bytes len, i32 flags);
+        i64 recv(i32 fd, u64 bufAddr, bytes len, i32 flags);
+        f64 strtod(u64 nptrAddr, u64 endptrAddr);
+        u64 mmap(u64 addr, bytes length, i32 prot, i32 flags, i32 fd, i64 offset);
+        i32 munmap(u64 addr, bytes length);
+        i32 mprotect(u64 addr, bytes length, i32 prot);
+        i32 pthread_yield_np();
+        i64 pread(i32 fd, u64 bufAddr, bytes count, i64 offset);
+        i64 pwrite(i32 fd, u64 bufAddr, bytes count, i64 offset);
+        i32 flock(i32 fd, i32 operation);
+        i32 rename(string from, string to);
+        i32 access(string path, i32 mode);
+        i32 stat(string path, u64 statBufAddr);
+        i32 fstat(i32 fd, u64 statBufAddr);
+        u64 getcwd(u64 bufAddr, bytes size);
+        u64 opendir(string path);
+        u64 readdir(u64 dirHandle);
+        i32 closedir(u64 dirHandle);
+        u64 localtime_r(u64 timeSecAddr, u64 tmBufAddr);
+        u64 memcpy(u64 dstAddr, u64 srcAddr, bytes count);
+        i32 pthread_create(u64 threadOutAddr, u64 attrAddr, fn(u64) startRoutine, u64 arg);
+        i32 pthread_join(u64 threadHandle, u64 retOutAddr);
+        i32 pthread_detach(u64 threadHandle);
+        u64 pthread_self();
+        i32 pthread_threadid_np(u64 threadHandle, u64 tidOutAddr);
+        i32 nanosleep(u64 reqTimespecAddr, u64 remTimespecAddr);
+        i32 mach_wait_until(u64 deadlineTicks);
+        i32 mach_timebase_info(u64 infoBufAddr);
+        u32 mach_thread_self();
+        i32 thread_policy_set(u32 threadPort, u32 flavor, u64 policyInfoAddr, u32 count);
+        i32 os_sync_wait_on_address(u64 addr, u64 value, bytes size, u32 flags);
+        i32 os_sync_wait_on_address_with_deadline(u64 addr, u64 value, bytes size, u32 flags, u32 clockId, u64 deadline);
+        i32 os_sync_wake_by_address_any(u64 addr, bytes size, u32 flags);
+    }
+
+    #extern "libobjc.A.dylib" {
+        u64 objc_getClass(string name);
+        u64 sel_registerName(string name);
+        u64 objc_autoreleasePoolPush();
+        fn objc_autoreleasePoolPop(u64 pool);
+        u64 objc_retain(u64 obj);
+        fn objc_release(u64 obj);
+    }
+
+    /**
+     * Loads a macOS dynamic library or framework from disk or the dyld shared cache.
+     *
+     * @param path library path or install name (for example `"libSystem.B.dylib"`)
+     * @param mode `RTLD_*` flag combination (for example `MacOS.RTLD_NOW`)
+     * @return opaque library handle as `u64`, or `0` on failure
+     */
+    u64 loadLibrary(string path, i32 mode) {
+        return dlopen(path, mode);
+    }
+
+    /**
+     * Resolves an exported C symbol address from a loaded macOS library handle.
+     *
+     * @param handle opaque library handle returned by `MacOS.loadLibrary`
+     * @param symbol exact unprefixed C symbol name
+     * @return function or data symbol address as `u64`, or `0` if not found
+     */
+    u64 lookupSymbol(u64 handle, string symbol) {
+        if (handle == 0) {
+            return 0;
+        }
+        return dlsym(handle, symbol);
+    }
+
+    /**
+     * Releases a library handle previously opened with `MacOS.loadLibrary`.
+     *
+     * No-op returning `0` when `handle` is `0`.
+     *
+     * @param handle opaque library handle
+     * @return `0` on success, or non-zero on dyld error
+     */
+    i32 closeLibrary(u64 handle) {
+        if (handle == 0) {
+            return 0;
+        }
+        return dlclose(handle);
+    }
+
+    /**
+     * Opens or creates a file via Darwin `open(2)`.
+     *
+     * @param path  POSIX file path
+     * @param flags bitwise combination of `MacOS.O_*` flags
+     * @param mode  POSIX permission bits used when `O_CREAT` is set (for example `420` for `0644`)
+     * @return non-negative file descriptor on success, or `-1` on error
+     */
+    i32 openFile(string path, i32 flags, u32 mode) {
+        return open(path, flags, mode);
+    }
+
+    /**
+     * Reads up to `count` bytes from an open file descriptor into `bufAddr`.
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr writable destination buffer address
+     * @param count   maximum byte count to read
+     * @return bytes read (`0` at EOF), or `-1` on error
+     */
+    i64 readFd(i32 fd, u64 bufAddr, bytes count) {
+        if (fd < 0 || bufAddr == 0 || count == 0) {
+            return 0;
+        }
+        return read(fd, bufAddr, count);
+    }
+
+    /**
+     * Writes up to `count` bytes from `bufAddr` to an open file descriptor.
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr readable source buffer address
+     * @param count   byte count to write
+     * @return bytes written, or `-1` on error
+     */
+    i64 writeFd(i32 fd, u64 bufAddr, bytes count) {
+        if (fd < 0 || bufAddr == 0 || count == 0) {
+            return 0;
+        }
+        return write(fd, bufAddr, count);
+    }
+
+    /**
+     * Repositions the read/write offset of an open file descriptor.
+     *
+     * @param fd     open POSIX file descriptor
+     * @param offset signed byte offset
+     * @param whence `SEEK_SET`, `SEEK_CUR`, or `SEEK_END`
+     * @return resulting byte offset from file start, or `-1` on error
+     */
+    i64 seekFd(i32 fd, i64 offset, i32 whence) {
+        if (fd < 0) {
+            return -1;
+        }
+        return lseek(fd, offset, whence);
+    }
+
+    /**
+     * Closes an open file, socket, or kqueue descriptor.
+     *
+     * No-op returning `0` when `fd < 0`.
+     *
+     * @param fd open POSIX descriptor
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeFd(i32 fd) {
+        if (fd < 0) {
+            return 0;
+        }
+        return close(fd);
+    }
+
+    /**
+     * Removes a file or symbolic link at `path`.
+     *
+     * @param path POSIX file path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 removeFile(string path) {
+        return unlink(path);
+    }
+
+    /**
+     * Creates a directory at `path` with POSIX permission bits `mode`.
+     *
+     * @param path directory path to create
+     * @param mode POSIX permission bits (for example `493` for `0755`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 createDir(string path, u32 mode) {
+        return mkdir(path, mode);
+    }
+
+    /**
+     * Removes an empty directory at `path`.
+     *
+     * @param path empty directory path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 removeDir(string path) {
+        return rmdir(path);
+    }
+
+    /**
+     * Looks up a process environment variable by name (`getenv(3)`).
+     *
+     * @param name environment variable name
+     * @return value string, or `null` if not set
+     */
+    string getEnv(string name) {
+        return getenv(name);
+    }
+
+    /**
+     * Returns the current OS process identifier (`getpid(2)`).
+     *
+     * @return positive process ID
+     */
+    i32 processId() {
+        return getpid();
+    }
+
+    /**
+     * Suspends the calling thread for at least `usec` microseconds.
+     *
+     * @param usec sleep duration in microseconds
+     * @return `0` on success, or `-1` if interrupted
+     */
+    i32 sleepMicros(u32 usec) {
+        return usleep(usec);
+    }
+
+    /**
+     * Yields the calling thread to the Darwin scheduler.
+     */
+    fn yieldThread() {
+        sched_yield();
+    }
+
+    /**
+     * Returns raw Mach continuous hardware tick counter (`mach_absolute_time`).
+     *
+     * @return monotonic hardware ticks
+     */
+    u64 machTicks() {
+        return mach_absolute_time();
+    }
+
+    /**
+     * Returns monotonic raw clock time in nanoseconds via `clock_gettime_nsec_np`.
+     *
+     * @return nanoseconds from `CLOCK_MONOTONIC_RAW`
+     */
+    u64 monotonicNanos() {
+        return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    }
+
+    /**
+     * Returns wall-clock Unix epoch time in nanoseconds via `clock_gettime_nsec_np`.
+     *
+     * @return nanoseconds since Unix epoch from `CLOCK_REALTIME`
+     */
+    u64 wallClockNanos() {
+        return clock_gettime_nsec_np(CLOCK_REALTIME);
+    }
+
+    /**
+     * Fills `nbytes` at `bufAddr` with cryptographically secure random bytes.
+     *
+     * No-op when `bufAddr == 0` or `nbytes == 0`.
+     *
+     * @param bufAddr writable destination buffer address
+     * @param nbytes  number of random bytes to generate
+     */
+    fn randomBytes(u64 bufAddr, bytes nbytes) {
+        if (bufAddr == 0 || nbytes == 0) {
+            return;
+        }
+        arc4random_buf(bufAddr, nbytes);
+    }
+
+    /**
+     * Draws a cryptographically secure 64-bit unsigned integer via `arc4random(3)`.
+     *
+     * Combines two 32-bit `arc4random()` calls with zero heap allocations.
+     *
+     * @return 64-bit OS-random unsigned integer
+     */
+    u64 randomU64() {
+        u64 hi = (u64) arc4random();
+        u64 lo = (u64) arc4random();
+        return (hi << 32) | lo;
+    }
+
+    /**
+     * Creates a new kernel event queue (`kqueue(2)`) for async I/O and file watching.
+     *
+     * @return non-negative kqueue descriptor, or `-1` on error
+     */
+    i32 createKqueue() {
+        return kqueue();
+    }
+
+    /**
+     * Creates a BSD socket descriptor (`socket(2)`).
+     *
+     * @param domain   address family (`AF_INET`, `AF_INET6`, `AF_UNIX`)
+     * @param sockType socket type (`SOCK_STREAM`, `SOCK_DGRAM`)
+     * @param protocol protocol number (`0` for default)
+     * @return non-negative socket descriptor, or `-1` on error
+     */
+    i32 createSocket(i32 domain, i32 sockType, i32 protocol) {
+        return socket(domain, sockType, protocol);
+    }
+
+    /**
+     * Shuts down part or all of a full-duplex socket connection.
+     *
+     * @param fd  open socket descriptor
+     * @param how `0` (read), `1` (write), or `2` (both)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 shutdownSocket(i32 fd, i32 how) {
+        if (fd < 0) {
+            return -1;
+        }
+        return shutdown(fd, how);
+    }
+
+    /**
+     * Sends up to `len` bytes over a connected socket.
+     *
+     * @param fd      connected socket descriptor
+     * @param bufAddr readable source buffer address
+     * @param len     byte count to send
+     * @param flags   BSD `MSG_*` flags (`0` for default)
+     * @return bytes sent, or `-1` on error
+     */
+    i64 sendSocket(i32 fd, u64 bufAddr, bytes len, i32 flags) {
+        if (fd < 0 || bufAddr == 0 || len == 0) {
+            return 0;
+        }
+        return send(fd, bufAddr, len, flags);
+    }
+
+    /**
+     * Receives up to `len` bytes from a connected socket.
+     *
+     * @param fd      connected socket descriptor
+     * @param bufAddr writable destination buffer address
+     * @param len     maximum byte count to receive
+     * @param flags   BSD `MSG_*` flags (`0` for default)
+     * @return bytes received (`0` on peer close), or `-1` on error
+     */
+    i64 recvSocket(i32 fd, u64 bufAddr, bytes len, i32 flags) {
+        if (fd < 0 || bufAddr == 0 || len == 0) {
+            return 0;
+        }
+        return recv(fd, bufAddr, len, flags);
+    }
+
+    /**
+     * Looks up a registered Objective-C class pointer via `libobjc.A.dylib`.
+     *
+     * @param name exact Objective-C class name (for example `"NSWindow"`)
+     * @return opaque `Class` pointer as `u64`, or `0` if not found
+     */
+    u64 objcClass(string name) {
+        return objc_getClass(name);
+    }
+
+    /**
+     * Registers or fetches an Objective-C selector (`SEL`) via `libobjc.A.dylib`.
+     *
+     * @param name selector spelling including colons
+     * @return opaque `SEL` handle as `u64`, or `0` on failure
+     */
+    u64 objcSelector(string name) {
+        return sel_registerName(name);
+    }
+
+    /**
+     * Pushes a new Objective-C autorelease pool frame.
+     *
+     * @return opaque pool token to pass to `MacOS.objcPoolPop`
+     */
+    u64 objcPoolPush() {
+        return objc_autoreleasePoolPush();
+    }
+
+    /**
+     * Drains and pops an Objective-C autorelease pool frame.
+     *
+     * @param pool token returned by `MacOS.objcPoolPush`
+     */
+    fn objcPoolPop(u64 pool) {
+        if (pool == 0) {
+            return;
+        }
+        objc_autoreleasePoolPop(pool);
+    }
+
+    /**
+     * Retains an Objective-C object (`objc_retain`).
+     *
+     * @param obj opaque object handle
+     * @return retained handle (`0` if `obj` is `0`)
+     */
+    u64 objcRetain(u64 obj) {
+        if (obj == 0) {
+            return 0;
+        }
+        return objc_retain(obj);
+    }
+
+    /**
+     * Releases an Objective-C object (`objc_release`). No-op if `obj` is `0`.
+     *
+     * @param obj opaque object handle
+     */
+    fn objcRelease(u64 obj) {
+        if (obj == 0) {
+            return;
+        }
+        objc_release(obj);
+    }
+
+    /**
+     * Opens the system `Metal.framework` bundle from the macOS dyld shared cache.
+     *
+     * Use `MacOS.lookupSymbol(fw, "MTLCreateSystemDefaultDevice")` on the
+     * returned handle, and close with `MacOS.closeLibrary(fw)` when done.
+     *
+     * @return opaque framework handle as `u64`, or `0` on failure
+     */
+    u64 openMetalFramework() {
+        return dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_NOW);
+    }
+
+    /**
+     * Opens the system `IOSurface.framework` bundle from the macOS dyld shared cache.
+     *
+     * Use `MacOS.lookupSymbol(fw, "IOSurfaceCreate")` (and `IOSurfaceLock`,
+     * `IOSurfaceUnlock`, `IOSurfaceGetBaseAddress`, etc.) on the returned
+     * handle, and close with `MacOS.closeLibrary(fw)` when done.
+     *
+     * @return opaque framework handle as `u64`, or `0` on failure
+     */
+    u64 openIOSurfaceFramework() {
+        return dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_NOW);
+    }
+
+    /**
+     * Opens the system `CoreFoundation.framework` bundle from the macOS dyld shared cache.
+     *
+     * @return opaque framework handle as `u64`, or `0` on failure
+     */
+    u64 openCoreFoundationFramework() {
+        return dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_NOW);
+    }
+
+    /**
+     * Opens the system `Security.framework` bundle from the macOS dyld shared cache.
+     *
+     * @return opaque framework handle as `u64`, or `0` on failure
+     */
+    u64 openSecurityFramework() {
+        return dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW);
+    }
+
+    /**
+     * Resolves the Darwin thread-local `errno` pointer function (`__error`) from `libSystem`.
+     *
+     * Calling the resolved function returns the address of the calling thread's
+     * 32-bit `errno` slot (`int *`). Compare the value against `MacOS.E*`
+     * constants (`ENOENT`, `EAGAIN`, `ETIMEDOUT`, etc.).
+     *
+     * @param libSystemHandle handle returned by `MacOS.loadLibrary("libSystem.B.dylib", ...)`
+     * @return function address of `__error`, or `0` if `libSystemHandle` is `0`
+     */
+    u64 errnoFunction(u64 libSystemHandle) {
+        if (libSystemHandle == 0) {
+            return 0;
+        }
+        return dlsym(libSystemHandle, "__error");
+    }
+
+    /**
+     * Submits changelist entries and/or polls ready events on a Darwin `kqueue`.
+     *
+     * Encode `Kevent` records with `core.sys.Kevent` and optional timeout with
+     * `core.sys.Timespec` before passing their buffer addresses here.
+     *
+     * @param kq             open kqueue descriptor from `MacOS.createKqueue`
+     * @param changelistAddr address of encoded `Kevent` input array, or `0`
+     * @param nchanges       number of input events at `changelistAddr`
+     * @param eventlistAddr  address of writable output `Kevent` array, or `0`
+     * @param nevents        capacity of output array at `eventlistAddr`
+     * @param timeoutAddr    address of 16-byte `Timespec`, or `0` to block indefinitely
+     * @return number of events placed in `eventlistAddr`, `0` on timeout, or `-1` on error
+     */
+    i32 keventPoll(i32 kq, u64 changelistAddr, i32 nchanges, u64 eventlistAddr, i32 nevents, u64 timeoutAddr) {
+        if (kq < 0) {
+            return -1;
+        }
+        return kevent(kq, changelistAddr, nchanges, eventlistAddr, nevents, timeoutAddr);
+    }
+
+    /**
+     * Connects a BSD socket to a peer address encoded by `core.sys.SockAddr`.
+     *
+     * @param fd      open socket descriptor
+     * @param addr    address of a Darwin `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 connectSocket(i32 fd, u64 addr, u32 addrLen) {
+        if (fd < 0 || addr == 0 || addrLen == 0) {
+            return -1;
+        }
+        return connect(fd, addr, addrLen);
+    }
+
+    /**
+     * Binds a BSD socket to a local address encoded by `core.sys.SockAddr`.
+     *
+     * @param fd      open socket descriptor
+     * @param addr    address of a Darwin `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 bindSocket(i32 fd, u64 addr, u32 addrLen) {
+        if (fd < 0 || addr == 0 || addrLen == 0) {
+            return -1;
+        }
+        return bind(fd, addr, addrLen);
+    }
+
+    /**
+     * Marks a bound stream socket as passive to accept incoming connections.
+     *
+     * @param fd      bound socket descriptor
+     * @param backlog maximum pending connection queue length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 listenSocket(i32 fd, i32 backlog) {
+        if (fd < 0) {
+            return -1;
+        }
+        return listen(fd, backlog);
+    }
+
+    /**
+     * Accepts the next pending connection on a listening socket.
+     *
+     * @param fd          listening socket descriptor
+     * @param addr        optional writable peer `sockaddr` buffer address, or `0`
+     * @param addrLenAddr optional pointer to `u32` buffer length, or `0`
+     * @return non-negative accepted client descriptor, or `-1` on error
+     */
+    i32 acceptSocket(i32 fd, u64 addr, u64 addrLenAddr) {
+        if (fd < 0) {
+            return -1;
+        }
+        return accept(fd, addr, addrLenAddr);
+    }
+
+    /**
+     * Sets a socket option via BSD `setsockopt(2)`.
+     *
+     * @param fd         open socket descriptor
+     * @param level      option level (for example `MacOS.SOL_SOCKET`)
+     * @param optname    option name (for example `MacOS.SO_REUSEADDR`)
+     * @param optvalAddr readable option value buffer address
+     * @param optlen     byte length of option value
+     * @return `0` on success, or `-1` on error
+     */
+    i32 setSocketOption(i32 fd, i32 level, i32 optname, u64 optvalAddr, u32 optlen) {
+        if (fd < 0 || optvalAddr == 0 || optlen == 0) {
+            return -1;
+        }
+        return setsockopt(fd, level, optname, optvalAddr, optlen);
+    }
+
+    /**
+     * Performs a descriptor control operation via `fcntl(2)`.
+     *
+     * @param fd  open POSIX descriptor
+     * @param cmd `F_GETFD`, `F_SETFD`, `F_GETFL`, or `F_SETFL`
+     * @param arg command argument (`0` for `F_GETFD`/`F_GETFL`)
+     * @return command-dependent non-negative result, or `-1` on error
+     */
+    i32 fileControl(i32 fd, i32 cmd, i64 arg) {
+        if (fd < 0) {
+            return -1;
+        }
+        return fcntl(fd, cmd, arg);
+    }
+
+    /**
+     * Creates an anonymous unidirectional POSIX pipe (`pipe(2)`).
+     *
+     * Writes `[readFd, writeFd]` as two 32-bit integers into `fdsAddr`.
+     *
+     * @param fdsAddr writable address of an 8-byte (`i32[2]`) buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 createPipe(u64 fdsAddr) {
+        if (fdsAddr == 0) {
+            return -1;
+        }
+        return pipe(fdsAddr);
+    }
+
+    /**
+     * Waits for I/O readiness across an array of `struct pollfd` entries (`poll(2)`).
+     *
+     * @param fdsAddr   address of `pollfd` array (`{ i32 fd; i16 events; i16 revents; }`)
+     * @param nfds      number of entries in `fdsAddr`
+     * @param timeoutMs timeout in milliseconds (`-1` blocks indefinitely, `0` returns immediately)
+     * @return number of ready descriptors, `0` on timeout, or `-1` on error
+     */
+    i32 pollFds(u64 fdsAddr, u32 nfds, i32 timeoutMs) {
+        if (fdsAddr == 0 && nfds > 0) {
+            return -1;
+        }
+        return poll(fdsAddr, nfds, timeoutMs);
+    }
+
+    /**
+     * Flushes modified file data and metadata to storage (`fsync(2)`).
+     *
+     * @param fd open file descriptor
+     * @return `0` on success, or `-1` on error
+     */
+    i32 syncFd(i32 fd) {
+        if (fd < 0) {
+            return -1;
+        }
+        return fsync(fd);
+    }
+
+    /**
+     * Resizes an open file to `length` bytes (`ftruncate(2)`).
+     *
+     * @param fd     open writable file descriptor
+     * @param length target file size in bytes
+     * @return `0` on success, or `-1` on error
+     */
+    i32 truncateFd(i32 fd, i64 length) {
+        if (fd < 0 || length < 0) {
+            return -1;
+        }
+        return ftruncate(fd, length);
+    }
+
+    /**
+     * Maps virtual memory pages via Darwin `mmap(2)`.
+     *
+     * Pass `fd = -1` with `MAP_PRIVATE | MAP_ANON` for anonymous memory.
+     *
+     * @param addr   preferred base address, or `0` for kernel choice
+     * @param length byte length to map (must be non-zero)
+     * @param prot   bitwise OR of `PROT_*` flags
+     * @param flags  bitwise OR of `MAP_*` flags
+     * @param fd     backing file descriptor, or `-1` for anonymous mappings
+     * @param offset page-aligned byte offset into `fd`
+     * @return mapped base address, or `MacOS.MAP_FAILED` on error
+     */
+    u64 mapMemory(u64 addr, bytes length, i32 prot, i32 flags, i32 fd, i64 offset) {
+        if (length == 0) {
+            return MAP_FAILED;
+        }
+        return mmap(addr, length, prot, flags, fd, offset);
+    }
+
+    /**
+     * Unmaps a previously mapped virtual memory range (`munmap(2)`).
+     *
+     * @param addr   page-aligned base address returned by `MacOS.mapMemory`
+     * @param length byte length to unmap
+     * @return `0` on success, or `-1` on error
+     */
+    i32 unmapMemory(u64 addr, bytes length) {
+        if (addr == 0 || addr == MAP_FAILED || length == 0) {
+            return -1;
+        }
+        return munmap(addr, length);
+    }
+
+    /**
+     * Changes page protection bits on a mapped memory range (`mprotect(2)`).
+     *
+     * @param addr   page-aligned base address
+     * @param length byte length of region
+     * @param prot   new `PROT_*` flag combination
+     * @return `0` on success, or `-1` on error
+     */
+    i32 protectMemory(u64 addr, bytes length, i32 prot) {
+        if (addr == 0 || addr == MAP_FAILED || length == 0) {
+            return -1;
+        }
+        return mprotect(addr, length, prot);
+    }
+
+    /**
+     * Reads up to `count` bytes at `offset` without moving the file cursor (`pread(2)`).
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr raw writable buffer address
+     * @param count   maximum bytes to read
+     * @param offset  non-negative byte offset from start of file
+     * @return bytes read (`>= 0`), or `-1` on error
+     */
+    i64 preadFd(i32 fd, u64 bufAddr, bytes count, i64 offset) {
+        if (fd < 0 || bufAddr == 0 || count == 0 || offset < 0) {
+            return 0;
+        }
+        return pread(fd, bufAddr, count, offset);
+    }
+
+    /**
+     * Writes up to `count` bytes at `offset` without moving the file cursor (`pwrite(2)`).
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr raw readable buffer address
+     * @param count   number of bytes to write
+     * @param offset  non-negative byte offset from start of file
+     * @return bytes written (`>= 0`), or `-1` on error
+     */
+    i64 pwriteFd(i32 fd, u64 bufAddr, bytes count, i64 offset) {
+        if (fd < 0 || bufAddr == 0 || count == 0 || offset < 0) {
+            return 0;
+        }
+        return pwrite(fd, bufAddr, count, offset);
+    }
+
+    /**
+     * Applies or removes an advisory lock on `fd` (`flock(2)`).
+     *
+     * @param fd        open POSIX file descriptor
+     * @param operation Darwin `LOCK_EX` (2), `LOCK_NB` (4), or `LOCK_UN` (8)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 flockFd(i32 fd, i32 operation) {
+        if (fd < 0) {
+            return -1;
+        }
+        return flock(fd, operation);
+    }
+
+    /**
+     * Atomically renames or replaces `to` with `from` (`rename(2)`).
+     *
+     * @param from source filesystem path
+     * @param to   destination filesystem path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 renamePath(string from, string to) {
+        return rename(from, to);
+    }
+
+    /**
+     * Checks file accessibility (`access(2)`).
+     *
+     * @param path filesystem path to probe
+     * @param mode POSIX access mode (`0` for `F_OK`)
+     * @return `0` when accessible, or `-1` on error
+     */
+    i32 accessPath(string path, i32 mode) {
+        return access(path, mode);
+    }
+
+    /**
+     * Populates a 144-byte Darwin `struct stat` buffer for `path` (`stat(2)`).
+     *
+     * @param path        filesystem path to stat
+     * @param statBufAddr raw address of a 144-byte writable buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 statPath(string path, u64 statBufAddr) {
+        if (statBufAddr == 0) {
+            return -1;
+        }
+        return stat(path, statBufAddr);
+    }
+
+    /**
+     * Populates a 144-byte Darwin `struct stat` buffer for `fd` (`fstat(2)`).
+     *
+     * @param fd          open POSIX file descriptor
+     * @param statBufAddr raw address of a 144-byte writable buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 statFd(i32 fd, u64 statBufAddr) {
+        if (fd < 0 || statBufAddr == 0) {
+            return -1;
+        }
+        return fstat(fd, statBufAddr);
+    }
+
+    /**
+     * Writes the NUL-terminated current working directory into `bufAddr` (`getcwd(3)`).
+     *
+     * @param bufAddr raw writable buffer address
+     * @param size    buffer capacity in bytes
+     * @return `bufAddr` on success, or `0` on error
+     */
+    u64 currentDir(u64 bufAddr, bytes size) {
+        if (bufAddr == 0 || size == 0) {
+            return 0;
+        }
+        return getcwd(bufAddr, size);
+    }
+
+    /**
+     * Opens a directory stream for `path` (`opendir(3)`).
+     *
+     * @param path directory path to open
+     * @return opaque `DIR *` handle as `u64`, or `0` on error
+     */
+    u64 openDir(string path) {
+        return opendir(path);
+    }
+
+    /**
+     * Reads the next `struct dirent *` pointer from `dirHandle` (`readdir(3)`).
+     *
+     * @param dirHandle opaque `DIR *` handle from `openDir`
+     * @return raw `struct dirent *` address, or `0` at end of directory
+     */
+    u64 readDirEntry(u64 dirHandle) {
+        if (dirHandle == 0) {
+            return 0;
+        }
+        return readdir(dirHandle);
+    }
+
+    /**
+     * Closes a directory stream opened by `openDir` (`closedir(3)`).
+     *
+     * @param dirHandle opaque `DIR *` handle
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeDir(u64 dirHandle) {
+        if (dirHandle == 0) {
+            return -1;
+        }
+        return closedir(dirHandle);
+    }
+
+    /**
+     * Converts a 64-bit Unix epoch second timestamp to local `struct tm` (`localtime_r(3)`).
+     *
+     * @param timeSecAddr address of a little-endian 64-bit `time_t` value
+     * @param tmBufAddr   address of a 56-byte writable `struct tm` buffer
+     * @return `tmBufAddr` on success, or `0` on error
+     */
+    u64 localTime(u64 timeSecAddr, u64 tmBufAddr) {
+        if (timeSecAddr == 0 || tmBufAddr == 0) {
+            return 0;
+        }
+        return localtime_r(timeSecAddr, tmBufAddr);
+    }
+
+    /**
+     * Copies `count` bytes from `srcAddr` to `dstAddr` (`memcpy(3)`).
+     *
+     * @param dstAddr raw destination address
+     * @param srcAddr raw source address
+     * @param count   number of bytes to copy
+     * @return `dstAddr`, or `0` if either pointer is zero or `count == 0`
+     */
+    u64 copyMemory(u64 dstAddr, u64 srcAddr, bytes count) {
+        if (dstAddr == 0 || srcAddr == 0 || count == 0) {
+            return 0;
+        }
+        return memcpy(dstAddr, srcAddr, count);
+    }
+
+    /**
+     * Spawns a POSIX thread running `startRoutine(arg)` (`pthread_create(3)`).
+     *
+     * Writes the created `pthread_t` handle into the 8-byte little-endian buffer at
+     * `threadOutAddr`. Returns `0` on success or a Darwin errno value on failure.
+     *
+     * @param threadOutAddr address of an 8-byte writable `pthread_t` output slot
+     * @param startRoutine  thread entry point receiving `arg`
+     * @param arg           opaque 64-bit argument forwarded to `startRoutine`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadCreate(u64 threadOutAddr, fn(u64) startRoutine, u64 arg) {
+        if (threadOutAddr == 0 || startRoutine == null) {
+            return EINVAL;
+        }
+        return pthread_create(threadOutAddr, 0, startRoutine, arg);
+    }
+
+    /**
+     * Blocks until the target POSIX thread terminates (`pthread_join(3)`).
+     *
+     * @param threadHandle opaque `pthread_t` handle from `threadCreate`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadJoin(u64 threadHandle) {
+        if (threadHandle == 0) {
+            return EINVAL;
+        }
+        return pthread_join(threadHandle, 0);
+    }
+
+    /**
+     * Marks a POSIX thread as detached so resources reclaim on exit (`pthread_detach(3)`).
+     *
+     * @param threadHandle opaque `pthread_t` handle from `threadCreate`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadDetach(u64 threadHandle) {
+        if (threadHandle == 0) {
+            return EINVAL;
+        }
+        return pthread_detach(threadHandle);
+    }
+
+    /**
+     * Returns the calling thread's opaque `pthread_t` handle (`pthread_self(3)`).
+     *
+     * @return current thread's `pthread_t` handle
+     */
+    u64 threadSelf() {
+        return pthread_self();
+    }
+
+    /**
+     * Queries the 64-bit Darwin numeric thread ID (`pthread_threadid_np(3)`).
+     *
+     * Pass `0` for `threadHandle` to query the calling thread.
+     *
+     * @param threadHandle `pthread_t` handle, or `0` for the current thread
+     * @param tidOutAddr   address of an 8-byte writable `u64` output slot
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadId(u64 threadHandle, u64 tidOutAddr) {
+        if (tidOutAddr == 0) {
+            return EINVAL;
+        }
+        return pthread_threadid_np(threadHandle, tidOutAddr);
+    }
+
+    /**
+     * Suspends the calling thread for a relative `Timespec` duration (`nanosleep(2)`).
+     *
+     * @param reqTimespecAddr address of a 16-byte `Timespec` requested duration
+     * @param remTimespecAddr optional address of a 16-byte remaining duration buffer (or `0`)
+     * @return `0` on completion, or `-1` if interrupted
+     */
+    i32 nanoSleep(u64 reqTimespecAddr, u64 remTimespecAddr) {
+        if (reqTimespecAddr == 0) {
+            return -1;
+        }
+        return nanosleep(reqTimespecAddr, remTimespecAddr);
+    }
+
+    /**
+     * Sleeps the calling thread until an absolute `mach_absolute_time` tick deadline (`mach_wait_until`).
+     *
+     * Uses the Darwin kernel's absolute-deadline wait primitive, avoiding relative-sleep drift.
+     *
+     * @param deadlineTicks absolute target tick in `mach_absolute_time()` units
+     * @return `0` (`KERN_SUCCESS`) on normal wakeup, or Mach error code if interrupted
+     */
+    i32 machWaitUntil(u64 deadlineTicks) {
+        return mach_wait_until(deadlineTicks);
+    }
+
+    /**
+     * Reads the Mach timebase numerator and denominator (`mach_timebase_info`).
+     *
+     * Writes two little-endian `u32` values (`numer` at offset 0, `denom` at offset 4)
+     * into `infoBufAddr` so `nanos = ticks * numer / denom`.
+     *
+     * @param infoBufAddr address of an 8-byte writable buffer
+     * @return `0` (`KERN_SUCCESS`) on success
+     */
+    i32 machTimebaseInfo(u64 infoBufAddr) {
+        if (infoBufAddr == 0) {
+            return -1;
+        }
+        return mach_timebase_info(infoBufAddr);
+    }
+
+    /**
+     * Returns the Mach send-right port for the calling thread (`mach_thread_self`).
+     *
+     * @return Mach thread port for the calling thread
+     */
+    u32 machThreadSelf() {
+        return mach_thread_self();
+    }
+
+    /**
+     * Applies a Mach scheduling policy to a thread (`thread_policy_set`).
+     *
+     * @param threadPort     Mach thread port from `machThreadSelf`
+     * @param flavor         policy flavor (for example `THREAD_TIME_CONSTRAINT_POLICY`)
+     * @param policyInfoAddr address of the policy parameter struct buffer
+     * @param count          number of 32-bit `natural_t` words in `policyInfoAddr`
+     * @return `0` (`KERN_SUCCESS`) on success, or non-zero Mach error code
+     */
+    i32 threadPolicySet(u32 threadPort, u32 flavor, u64 policyInfoAddr, u32 count) {
+        if (policyInfoAddr == 0 || count == 0) {
+            return -1;
+        }
+        return thread_policy_set(threadPort, flavor, policyInfoAddr, count);
+    }
+
+    /**
+     * Blocks while the word at `addr` equals `expected` (`os_sync_wait_on_address`).
+     *
+     * Requires macOS 14.4 or newer; returns `-1` if unavailable or interrupted.
+     *
+     * @param addr     address of the atomic wait word (4-byte or 8-byte aligned)
+     * @param expected expected value to compare against
+     * @param size     byte width of the wait word (`4` or `8`)
+     * @return remaining waiter count (`>= 0`) on wake, or `-1` on error
+     */
+    i32 waitOnAddress(u64 addr, u64 expected, bytes size) {
+        if (addr == 0 || (size != 4 && size != 8)) {
+            return -1;
+        }
+        return os_sync_wait_on_address(addr, expected, size, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+    }
+
+    /**
+     * Blocks while the word at `addr` equals `expected` until a Mach absolute-time deadline.
+     *
+     * Requires macOS 14.4 or newer; returns `-1` on timeout, interruption, or unavailability.
+     *
+     * @param addr              address of the atomic wait word (4-byte or 8-byte aligned)
+     * @param expected          expected value to compare against
+     * @param size              byte width of the wait word (`4` or `8`)
+     * @param machDeadlineTicks absolute target tick in `mach_absolute_time()` units
+     * @return remaining waiter count (`>= 0`) on wake, or `-1` on timeout or error
+     */
+    i32 waitOnAddressDeadline(u64 addr, u64 expected, bytes size, u64 machDeadlineTicks) {
+        if (addr == 0 || (size != 4 && size != 8)) {
+            return -1;
+        }
+        return os_sync_wait_on_address_with_deadline(addr, expected, size, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, machDeadlineTicks);
+    }
+
+    /**
+     * Wakes one thread waiting on `addr` (`os_sync_wake_by_address_any`).
+     *
+     * @param addr address of the atomic wait word
+     * @param size byte width of the wait word (`4` or `8`)
+     * @return `0` on success, or `-1` if no waiter was present or on error
+     */
+    i32 wakeByAddress(u64 addr, bytes size) {
+        if (addr == 0 || (size != 4 && size != 8)) {
+            return -1;
+        }
+        return os_sync_wake_by_address_any(addr, size, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+    }
+
+    /**
+     * Executes a shell command string via Darwin `system(3)`.
+     *
+     * Spawns `/bin/sh -c <cmd>` synchronously and returns the raw wait status.
+     * Not `#hotcode`-safe.
+     *
+     * @param cmd shell command string to execute
+     * @return wait status from `system(3)`, or `-1` on spawn error
+     */
+    i32 runShell(string cmd) {
+        return system(cmd);
+    }
+
+    /**
+     * Queries a socket option value via Darwin `getsockopt(2)`.
+     *
+     * @param fd         open socket descriptor
+     * @param level      option namespace (for example `MacOS.SOL_SOCKET`)
+     * @param optname    option name (for example `MacOS.SO_ERROR`)
+     * @param optvalAddr raw address of output value buffer
+     * @param optlenAddr raw address of `socklen_t` in/out length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 getSocketOption(i32 fd, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr) {
+        if (fd < 0 || optvalAddr == 0 || optlenAddr == 0) {
+            return -1;
+        }
+        return getsockopt(fd, level, optname, optvalAddr, optlenAddr);
+    }
+
+    /**
+     * Retrieves the local bound socket address via Darwin `getsockname(2)`.
+     *
+     * @param fd          open socket descriptor
+     * @param addr        raw address of output `sockaddr` buffer
+     * @param addrLenAddr raw address of `socklen_t` in/out length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 getSocketName(i32 fd, u64 addr, u64 addrLenAddr) {
+        if (fd < 0 || addr == 0 || addrLenAddr == 0) {
+            return -1;
+        }
+        return getsockname(fd, addr, addrLenAddr);
+    }
+
+    /**
+     * Resolves a host name and service string into a linked list of `addrinfo` records.
+     *
+     * Caller must release the returned list via `MacOS.freeAddrInfo` when `0` is returned.
+     *
+     * @param node       host name or IP literal
+     * @param service    port number or service name
+     * @param hintsAddr  raw address of `struct addrinfo` hints (or `0`)
+     * @param resOutAddr raw address of `u64` slot receiving `struct addrinfo *`
+     * @return `0` on success, or a non-zero `EAI_*` error code
+     */
+    i32 getAddrInfo(string node, string service, u64 hintsAddr, u64 resOutAddr) {
+        if (resOutAddr == 0) {
+            return -1;
+        }
+        return getaddrinfo(node, service, hintsAddr, resOutAddr);
+    }
+
+    /**
+     * Frees a `struct addrinfo` linked list returned by `MacOS.getAddrInfo`.
+     *
+     * @param resAddr raw address of the head `struct addrinfo` node (no-op if `0`)
+     */
+    fn freeAddrInfo(u64 resAddr) {
+        if (resAddr == 0) {
+            return;
+        }
+        freeaddrinfo(resAddr);
+    }
+
+    /**
+     * Parses a decimal floating-point number from a NUL-terminated ASCII buffer via `strtod(3)`.
+     *
+     * @param nptrAddr   raw address of NUL-terminated input bytes
+     * @param endptrAddr raw address of `u64` slot receiving the end pointer (or `0`)
+     * @return parsed `f64` value (or `0.0` if `nptrAddr == 0`)
+     */
+    f64 parseDouble(u64 nptrAddr, u64 endptrAddr) {
+        if (nptrAddr == 0) {
+            return 0.0;
+        }
+        return strtod(nptrAddr, endptrAddr);
+    }
+}

@@ -1,0 +1,260 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * POSIX `struct timespec` value and 16-byte little-endian ABI serializer.
+ *
+ * Use `Timespec` when passing or reading nanosecond timestamps and timeouts
+ * across `MacOS` (`kevent`, `nanosleep`) and `Linux` (`clock_gettime`,
+ * `nanosleep`) without writing C struct wrappers. Prefer `core.lang.Nanotime`
+ * or `core.lang.Clock` for application timing.
+ *
+ * How it works: stores signed 64-bit seconds (`tvSec`) and nanoseconds
+ * (`tvNsec`) and packs/unpacks the exact 16-byte ABI layout (`i64` at offset 0,
+ * `i64` at offset 8) directly into caller-owned `u8[]` scratch buffers with
+ * zero heap allocations on encode/decode.
+ *
+ * ## Byte-Offset Layout & OS/Arch Comparison
+ *
+ * | Offset | Size | Field | macOS (`arm64` & `x86_64`) | Linux (`arm64` & `x86_64`) | Windows Counterpart |
+ * | --- | --- | --- | --- | --- | --- |
+ * | `0` | 8B | `tv_sec` (`i64`) | `time_t` (64-bit signed) | `__kernel_time64_t` / `long` | `FILETIME` (100ns ticks since 1601) or `QPC` |
+ * | `8` | 8B | `tv_nsec` (`i64`) | `long` (`0..999_999_999`) | `long` (`0..999_999_999`) | Remainder computed from ticks / frequency |
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the instance handle in
+ * the active arena; callers must call `deconstruct(...)` once when done.
+ * `set`, `setNanos`, `setMillis`, `toNanos`, `encodeInto`, and `decodeFrom`
+ * run in O(1) time with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Targets 64-bit little-endian POSIX ABIs (arm64 / x86_64 macOS and Linux)
+ *   where `time_t` and `long` are 8 bytes (`BYTE_SIZE = 16`).
+ * - `encodeInto` and `decodeFrom` return `false` without mutating memory when
+ *   `offset + 16 > buf.len`.
+ * - Single-threaded; synchronize external mutations across threads.
+ *
+ * Example:
+ * ```vex
+ * Timespec ts = Timespec(0, 5000000);
+ * u8[] raw = u8[Timespec.BYTE_SIZE];
+ * ts.encodeInto(raw, 0);
+ * deconstruct(ts);
+ * deconstruct(raw);
+ * ```
+ *
+ * @field tvSec  whole seconds
+ * @field tvNsec nanosecond offset in `[0, 999999999]`
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ */
+class Timespec {
+    /**
+     * Encoded byte size of 64-bit POSIX `struct timespec` (`16` bytes).
+     */
+    #final bytes BYTE_SIZE = 16;
+
+    /**
+     * Number of nanoseconds in one second (`1_000_000_000`).
+     */
+    #final i64 NANOS_PER_SEC = 1000000000;
+
+    struct {
+        /**
+         * Whole seconds component (`tv_sec`, encoded at offset `0` as `i64` LE).
+         */
+        i64 tvSec,
+
+        /**
+         * Nanosecond remainder in `[0, 999999999]` (`tv_nsec`, encoded at offset `8` as `i64` LE).
+         */
+        i64 tvNsec
+    }
+
+    /**
+     * Constructs a zeroed `Timespec` (`0` seconds, `0` nanoseconds).
+     */
+    construct() {
+        self.tvSec = 0;
+        self.tvNsec = 0;
+    }
+
+    /**
+     * Constructs a `Timespec` from explicit seconds and nanoseconds.
+     *
+     * @param tvSec  whole seconds
+     * @param tvNsec nanosecond remainder
+     */
+    construct(i64 tvSec, i64 tvNsec) {
+        self.tvSec = tvSec;
+        self.tvNsec = tvNsec;
+    }
+
+    /**
+     * Returns the whole-seconds component (`tv_sec`).
+     *
+     * @param self timespec instance
+     * @return seconds value
+     */
+    #hotcode
+    i64 getSec(self) {
+        return self.tvSec;
+    }
+
+    /**
+     * Returns the nanosecond remainder component (`tv_nsec`).
+     *
+     * @param self timespec instance
+     * @return nanoseconds value
+     */
+    #hotcode
+    i64 getNsec(self) {
+        return self.tvNsec;
+    }
+
+    /**
+     * Sets both seconds and nanoseconds directly.
+     *
+     * @param self   timespec instance
+     * @param tvSec  whole seconds
+     * @param tvNsec nanosecond remainder
+     */
+    #hotcode
+    fn set(self, i64 tvSec, i64 tvNsec) {
+        self.tvSec = tvSec;
+        self.tvNsec = tvNsec;
+    }
+
+    /**
+     * Populates this `Timespec` from a non-negative nanosecond duration.
+     *
+     * Clamps negative inputs to `(0, 0)`. O(1), zero allocations.
+     *
+     * @param self  timespec instance
+     * @param nanos duration in nanoseconds
+     */
+    #hotcode
+    fn setNanos(self, i64 nanos) {
+        if (nanos <= 0) {
+            self.tvSec = 0;
+            self.tvNsec = 0;
+            return;
+        }
+        self.tvSec = nanos / NANOS_PER_SEC;
+        self.tvNsec = nanos % NANOS_PER_SEC;
+    }
+
+    /**
+     * Populates this `Timespec` from a non-negative millisecond duration.
+     *
+     * Clamps negative inputs to `(0, 0)`. O(1), zero allocations.
+     *
+     * @param self   timespec instance
+     * @param millis duration in milliseconds
+     */
+    #hotcode
+    fn setMillis(self, i64 millis) {
+        if (millis <= 0) {
+            self.tvSec = 0;
+            self.tvNsec = 0;
+            return;
+        }
+        self.tvSec = millis / 1000;
+        self.tvNsec = (millis % 1000) * 1000000;
+    }
+
+    /**
+     * Converts this `Timespec` to total nanoseconds (`tvSec * 1e9 + tvNsec`).
+     *
+     * @param self timespec instance
+     * @return total nanoseconds as `i64`
+     */
+    #hotcode
+    i64 toNanos(self) {
+        return self.tvSec * NANOS_PER_SEC + self.tvNsec;
+    }
+
+    /**
+     * Writes the 16-byte little-endian `struct timespec` into `buf` at `offset`.
+     *
+     * @param self   timespec instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool encodeInto(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        u64 sec = (u64) self.tvSec;
+        u64 nsec = (u64) self.tvNsec;
+        buf[offset] = (u8) (sec & 255);
+        buf[offset + 1] = (u8) ((sec >> 8) & 255);
+        buf[offset + 2] = (u8) ((sec >> 16) & 255);
+        buf[offset + 3] = (u8) ((sec >> 24) & 255);
+        buf[offset + 4] = (u8) ((sec >> 32) & 255);
+        buf[offset + 5] = (u8) ((sec >> 40) & 255);
+        buf[offset + 6] = (u8) ((sec >> 48) & 255);
+        buf[offset + 7] = (u8) ((sec >> 56) & 255);
+        buf[offset + 8] = (u8) (nsec & 255);
+        buf[offset + 9] = (u8) ((nsec >> 8) & 255);
+        buf[offset + 10] = (u8) ((nsec >> 16) & 255);
+        buf[offset + 11] = (u8) ((nsec >> 24) & 255);
+        buf[offset + 12] = (u8) ((nsec >> 32) & 255);
+        buf[offset + 13] = (u8) ((nsec >> 40) & 255);
+        buf[offset + 14] = (u8) ((nsec >> 48) & 255);
+        buf[offset + 15] = (u8) ((nsec >> 56) & 255);
+        return true;
+    }
+
+    /**
+     * Reads a 16-byte little-endian `struct timespec` from `buf` at `offset`.
+     *
+     * @param self   destination timespec instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when decoded, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool decodeFrom(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        u64 sec = ((u64) buf[offset])
+            | (((u64) buf[offset + 1]) << 8)
+            | (((u64) buf[offset + 2]) << 16)
+            | (((u64) buf[offset + 3]) << 24)
+            | (((u64) buf[offset + 4]) << 32)
+            | (((u64) buf[offset + 5]) << 40)
+            | (((u64) buf[offset + 6]) << 48)
+            | (((u64) buf[offset + 7]) << 56);
+        u64 nsec = ((u64) buf[offset + 8])
+            | (((u64) buf[offset + 9]) << 8)
+            | (((u64) buf[offset + 10]) << 16)
+            | (((u64) buf[offset + 11]) << 24)
+            | (((u64) buf[offset + 12]) << 32)
+            | (((u64) buf[offset + 13]) << 40)
+            | (((u64) buf[offset + 14]) << 48)
+            | (((u64) buf[offset + 15]) << 56);
+        self.tvSec = (i64) sec;
+        self.tvNsec = (i64) nsec;
+        return true;
+    }
+}

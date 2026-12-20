@@ -1,0 +1,296 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * IPv4 `struct sockaddr_in` value and cross-OS 16-byte ABI serializer.
+ *
+ * Use `SockAddr` when calling `connect`, `bind`, or `accept` through
+ * `core.sys.MacOS`, `core.sys.Linux`, or `core.sys.Windows` without writing C
+ * socket address wrappers. Handles the Darwin vs. Linux/Win32 header split
+ * (`sin_len + u8 sin_family` on macOS vs. `u16 sin_family` on Linux/Windows)
+ * and network byte order (big-endian port and IPv4 octets) in pure Vex.
+ *
+ * How it works: stores four IPv4 octets (`a`, `b`, `c`, `d`) and a host-order
+ * TCP/UDP port (`u16`). `encodeDarwinInto` writes `[16, 2, port_hi, port_lo,
+ * a, b, c, d, 0..0]` (16 bytes); `encodePosixInto` writes `[2, 0, port_hi,
+ * port_lo, a, b, c, d, 0..0]` (16 bytes for Linux and Windows little-endian).
+ *
+ * ## Byte-Offset Layout & Cross-OS Comparison (16 bytes, `arm64` & `x86_64`)
+ *
+ * | Offset | Size | macOS (Darwin `encodeDarwinInto`) | Linux & Windows (`encodePosixInto`) | Endianness |
+ * | --- | --- | --- | --- | --- |
+ * | `0` | 1B | `sin_len = 16` (`u8`) | `sin_family` low byte (`2`) | Darwin `u8` / POSIX LE `u16` |
+ * | `1` | 1B | `sin_family = 2` (`u8`, `AF_INET`) | `sin_family` high byte (`0`) | Darwin `u8` / POSIX LE `u16` |
+ * | `2` | 2B | `sin_port` | `sin_port` | Network byte order (big-endian) |
+ * | `4` | 4B | `sin_addr` (`oct0..oct3`) | `sin_addr` (`oct0..oct3`) | Network byte order (raw octets) |
+ * | `8` | 8B | `sin_zero[8]` (zeroed) | `sin_zero[8]` (zeroed) | Zero padding |
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the instance handle in
+ * the active arena; release with `deconstruct(...)`. All getters, setters,
+ * byte-order helpers, and encode/decode methods are O(1) with zero allocations
+ * (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - IPv4 (`AF_INET`, `BYTE_SIZE = 16`) only; IPv6 (`sockaddr_in6`, 28 bytes)
+ *   requires a separate 28-byte buffer layout.
+ * - `encode*` and `decode*` return `false` without mutating memory when
+ *   `offset + 16 > buf.len`.
+ * - Single-threaded; synchronize external mutations across threads.
+ *
+ * Example:
+ * ```vex
+ * SockAddr addr = SockAddr(127, 0, 0, 1, 8080);
+ * u8[] raw = u8[SockAddr.BYTE_SIZE];
+ * addr.encodeDarwinInto(raw, 0);
+ * deconstruct(addr);
+ * deconstruct(raw);
+ * ```
+ *
+ * @field oct0 first IPv4 octet (for example `127`)
+ * @field oct1 second IPv4 octet (for example `0`)
+ * @field oct2 third IPv4 octet (for example `0`)
+ * @field oct3 fourth IPv4 octet (for example `1`)
+ * @field port host-order port number (`0..65535`)
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ * @see vex.sys.Windows
+ */
+class SockAddr {
+    /**
+     * Encoded byte size of IPv4 `struct sockaddr_in` (`16` bytes on all supported OS/arch targets).
+     */
+    #final bytes BYTE_SIZE = 16;
+    /**
+     * IPv4 address family value (`2` on macOS, Linux, and Windows).
+     */
+    #final u8 AF_INET_VAL = 2;
+
+    struct {
+        /**
+         * First IPv4 octet (for example `127` in `127.0.0.1`).
+         */
+        u8 oct0,
+
+        /**
+         * Second IPv4 octet (for example `0` in `127.0.0.1`).
+         */
+        u8 oct1,
+
+        /**
+         * Third IPv4 octet (for example `0` in `127.0.0.1`).
+         */
+        u8 oct2,
+
+        /**
+         * Fourth IPv4 octet (for example `1` in `127.0.0.1`).
+         */
+        u8 oct3,
+
+        /**
+         * Host-order TCP/UDP port number (`0..65535`); serialized big-endian at offset `2`.
+         */
+        u16 port
+    }
+
+    /**
+     * Constructs an unspecified `0.0.0.0:0` IPv4 socket address.
+     */
+    construct() {
+        self.oct0 = 0;
+        self.oct1 = 0;
+        self.oct2 = 0;
+        self.oct3 = 0;
+        self.port = 0;
+    }
+
+    /**
+     * Constructs an IPv4 socket address from four octets and a host-order port.
+     *
+     * @param oct0 first IPv4 octet
+     * @param oct1 second IPv4 octet
+     * @param oct2 third IPv4 octet
+     * @param oct3 fourth IPv4 octet
+     * @param port host-order port number
+     */
+    construct(u8 oct0, u8 oct1, u8 oct2, u8 oct3, u16 port) {
+        self.oct0 = oct0;
+        self.oct1 = oct1;
+        self.oct2 = oct2;
+        self.oct3 = oct3;
+        self.port = port;
+    }
+
+    /**
+     * Swaps a 16-bit value between host little-endian and network big-endian (`htons`/`ntohs`).
+     *
+     * @param v 16-bit unsigned integer
+     * @return byte-swapped 16-bit value
+     */
+    #hotcode
+    u16 swapU16(u16 v) {
+        u16 lo = v & 255;
+        u16 hi = (v >> 8) & 255;
+        return (lo << 8) | hi;
+    }
+
+    /**
+     * Swaps a 32-bit value between host little-endian and network big-endian (`htonl`/`ntohl`).
+     *
+     * @param v 32-bit unsigned integer
+     * @return byte-swapped 32-bit value
+     */
+    #hotcode
+    u32 swapU32(u32 v) {
+        u32 b0 = v & 255;
+        u32 b1 = (v >> 8) & 255;
+        u32 b2 = (v >> 16) & 255;
+        u32 b3 = (v >> 24) & 255;
+        return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    }
+
+    /**
+     * Updates the four IPv4 octets and host-order port.
+     *
+     * @param self address instance
+     * @param oct0 first IPv4 octet
+     * @param oct1 second IPv4 octet
+     * @param oct2 third IPv4 octet
+     * @param oct3 fourth IPv4 octet
+     * @param port host-order port number
+     */
+    #hotcode
+    fn set(self, u8 oct0, u8 oct1, u8 oct2, u8 oct3, u16 port) {
+        self.oct0 = oct0;
+        self.oct1 = oct1;
+        self.oct2 = oct2;
+        self.oct3 = oct3;
+        self.port = port;
+    }
+
+    /**
+     * Returns the host-order port number.
+     *
+     * @param self address instance
+     * @return host-order port
+     */
+    #hotcode
+    u16 getPort(self) {
+        return self.port;
+    }
+
+    /**
+     * Packs the four IPv4 octets into a host-order 32-bit integer (`(a<<24)|(b<<16)|(c<<8)|d`).
+     *
+     * @param self address instance
+     * @return packed 32-bit IPv4 address
+     */
+    #hotcode
+    u32 packedIpv4(self) {
+        return (((u32) self.oct0) << 24) | (((u32) self.oct1) << 16) |
+               (((u32) self.oct2) << 8) | ((u32) self.oct3);
+    }
+
+    /**
+     * Encodes a 16-byte Darwin/macOS `struct sockaddr_in` (`sin_len = 16`, `sin_family = 2`).
+     *
+     * @param self   address instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool encodeDarwinInto(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        buf[offset] = 16;
+        buf[offset + 1] = AF_INET_VAL;
+        buf[offset + 2] = (u8) ((self.port >> 8) & 255);
+        buf[offset + 3] = (u8) (self.port & 255);
+        buf[offset + 4] = self.oct0;
+        buf[offset + 5] = self.oct1;
+        buf[offset + 6] = self.oct2;
+        buf[offset + 7] = self.oct3;
+        buf[offset + 8] = 0;
+        buf[offset + 9] = 0;
+        buf[offset + 10] = 0;
+        buf[offset + 11] = 0;
+        buf[offset + 12] = 0;
+        buf[offset + 13] = 0;
+        buf[offset + 14] = 0;
+        buf[offset + 15] = 0;
+        return true;
+    }
+
+    /**
+     * Encodes a 16-byte Linux/Windows `struct sockaddr_in` (`u16 sin_family = 2`).
+     *
+     * @param self   address instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool encodePosixInto(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        buf[offset] = AF_INET_VAL;
+        buf[offset + 1] = 0;
+        buf[offset + 2] = (u8) ((self.port >> 8) & 255);
+        buf[offset + 3] = (u8) (self.port & 255);
+        buf[offset + 4] = self.oct0;
+        buf[offset + 5] = self.oct1;
+        buf[offset + 6] = self.oct2;
+        buf[offset + 7] = self.oct3;
+        buf[offset + 8] = 0;
+        buf[offset + 9] = 0;
+        buf[offset + 10] = 0;
+        buf[offset + 11] = 0;
+        buf[offset + 12] = 0;
+        buf[offset + 13] = 0;
+        buf[offset + 14] = 0;
+        buf[offset + 15] = 0;
+        return true;
+    }
+
+    /**
+     * Decodes a 16-byte `struct sockaddr_in` (Darwin, Linux, or Windows) from `buf`.
+     *
+     * @param self   destination address instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when decoded, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool decodeFrom(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        u16 hi = (u16) buf[offset + 2];
+        u16 lo = (u16) buf[offset + 3];
+        self.port = (hi << 8) | lo;
+        self.oct0 = buf[offset + 4];
+        self.oct1 = buf[offset + 5];
+        self.oct2 = buf[offset + 6];
+        self.oct3 = buf[offset + 7];
+        return true;
+    }
+}

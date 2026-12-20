@@ -1,0 +1,154 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * # ABIs In vexlang
+ * # Application Binary Interfaces
+ * Audited low-level C-ABI raw buffer and function-pointer bridge.
+ *
+ * Use `RawAbi` exclusively inside OS binding layers (`core.sys.*`,
+ * `core.io.*`, `core.graphics.*`) when passing a Vex `u8[]` slice's raw
+ * backing address to an OS dynamic-library function, invoking a C function
+ * pointer resolved via `dlsym` / `GetProcAddress`, or reading a 32-bit
+ * integer from an OS-returned pointer (such as Darwin `__error()` or Linux
+ * `__errno_location()`). Application code should use `core.lang.System` or
+ * higher-level stdlib classes instead.
+ *
+ * How it works: each method is a `#intrinsic` bodyless declaration lowered
+ * directly by the compiler without C shim files:
+ * - In the C23 backend (`emit_c_expr.c` + `vex_runtime.h`), `bufferAddress`
+ *   reads `VexSlice_u8.ptr`, `callPtr` calls `vex_raw_abi_call_ptr`, and
+ *   `readI32` calls `vex_raw_abi_read_i32` (`memcpy` for strict alignment).
+ * - In the VM / ARM64 JIT / native Mach-O ARM64 backends (`compactor_write.c`,
+ *   `vex_vm.c`, `vex_macho_arm64.c`), each method lowers to `CALL_BUILTIN` and
+ *   executes inline using the host C-ABI.
+ *
+ * ## Calling-Convention & Backend Lowering Table
+ *
+ * | Target ABI | Arg slots `a0..a5` | Return | Variadic / Stack Note |
+ * | --- | --- | --- | --- |
+ * | `AAPCS64` (macOS `arm64`, Linux `arm64`, Win `arm64`) | `x0, x1, x2, x3, x4, x5` | `x0` | Darwin `arm64` passes variadic args (`open`, `fcntl`) on the stack only |
+ * | `SysV AMD64` (macOS `x86_64`, Linux `x86_64`) | `rdi, rsi, rdx, rcx, r8, r9` | `rax` | 16-byte stack alignment before `call` |
+ * | `Win64` (Windows `x86_64`) | `rcx, rdx, r8, r9` + 2 stack slots | `rax` | Caller reserves 32-byte shadow space |
+ *
+ * | Intrinsic | C23 Backend | VM (`vex_vm.c`) | Mach-O ARM64 |
+ * | --- | --- | --- | --- |
+ * | `bufferAddress(buf)` | `(_vex_ra.len > 0 && ptr != nullptr) ? (u64)ptr : 0` | `CALL_BUILTIN` | Inline slice ptr load |
+ * | `callPtr(fn, a0..a5)` | `vex_raw_abi_call_ptr(...)` | `CALL_BUILTIN` | Indirect `blr` with `x0..x5` |
+ * | `readI32(addr)` | `vex_raw_abi_read_i32(...)` (`memcpy`) | `CALL_BUILTIN` | Inline 32-bit load |
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`,
+ * never constructed). None of the three intrinsics allocate memory. The
+ * pointer returned by `bufferAddress` borrows the slice's backing storage
+ * and remains valid only while the slice is live and not deconstructed or
+ * resized. `bufferAddress` and `readI32` are O(1) with zero allocation;
+ * `callPtr` inherits the allocation and latency behavior of the callee.
+ *
+ * Scope and Limitations:
+ * - Unchecked raw-memory boundary: passing a forged, unaligned, or freed
+ *   address to `callPtr` or `readI32` causes undefined OS behavior or a
+ *   hardware fault.
+ * - `bufferAddress` returns `0` for empty slices (`len == 0`) so callers
+ *   never dereference an uninitialized pointer.
+ * - `callPtr` supports up to 6 general-purpose integer/pointer arguments
+ *   (`x0..x5` on AAPCS64, `rdi/rsi/rdx/rcx/r8/r9` on SysV AMD64,
+ *   `rcx/rdx/r8/r9` + 2 stack slots on Win64) and returns `0` if `fnAddr`
+ *   is `0`. Floating-point variadic or struct-by-value C ABIs are out of
+ *   scope.
+ * - `readI32` returns `0` when `addr` is `0`.
+ *
+ * Example:
+ * ```vex
+ * array<u8> buf = Array(16);
+ * u64 ptr = RawAbi.bufferAddress(buf);
+ * deconstruct(buf);
+ * ```
+ *
+ * @see vex.lang.System
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ * @see vex.sys.Windows
+ */
+class RawAbi {
+    /**
+     * Returns the raw backing memory address of a `u8[]` byte slice.
+     *
+     * Extracts the contiguous data pointer stored inside `buf` so it can be
+     * passed to `#extern` OS functions that expect a C `void *` or `uint8_t *`
+     * buffer. Returns `0` when `buf` is empty (`len == 0`). Does not allocate
+     * or copy; the caller must keep `buf` alive for the duration of the OS
+     * call.
+     *
+     * @param buf byte slice whose backing address is requested
+     * @return raw backing address as `u64`, or `0` if `buf` is empty
+     */
+    #intrinsic u64 bufferAddress(u8[] buf);
+
+    /**
+     * Returns the raw backing memory address of an owning `array<u8>` buffer.
+     *
+     * Pure-Vex forwarding overload that borrows a `u8[]` slice view via
+     * `buf.view()` and delegates to `RawAbi.bufferAddress(u8[])`. Returns `0`
+     * when `buf` is empty (`length == 0`). Does not allocate or copy
+     * (`#hotcode`-safe); the caller must keep `buf` alive for the duration of
+     * the OS call.
+     *
+     * @param buf owning byte array whose backing address is requested
+     * @return raw backing address as `u64`, or `0` if `buf` is empty
+     * @see vex.sys.RawAbi
+     */
+    #overload
+    #hotcode
+    u64 bufferAddress(array<u8> buf) {
+        return RawAbi.bufferAddress(buf.view());
+    }
+
+    /**
+     * Invokes a resolved C function pointer with up to six `u64` arguments.
+     *
+     * Marshals `a0` through `a5` in the host platform's standard C-ABI
+     * integer/pointer argument slots (`AAPCS64`, `SysV AMD64`, or `Win64`)
+     * and returns the callee's 64-bit integer/pointer return value. Returns
+     * `0` immediately without calling when `fnAddr` is `0`. Unused trailing
+     * argument slots should be passed as `0`.
+     *
+     * @param fnAddr resolved C function address (for example from `dlsym`)
+     * @param a0     first C-ABI argument (or `0` if unused)
+     * @param a1     second C-ABI argument (or `0` if unused)
+     * @param a2     third C-ABI argument (or `0` if unused)
+     * @param a3     fourth C-ABI argument (or `0` if unused)
+     * @param a4     fifth C-ABI argument (or `0` if unused)
+     * @param a5     sixth C-ABI argument (or `0` if unused)
+     * @return 64-bit return value from the C callee, or `0` if `fnAddr == 0`
+     */
+    #intrinsic u64 callPtr(u64 fnAddr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5);
+
+    /**
+     * Reads one signed 32-bit integer from a raw memory address.
+     *
+     * Intended for reading thread-local `errno` values from the `int *`
+     * address returned by Darwin `__error()` or Linux `__errno_location()`.
+     * Returns `0` immediately without dereferencing when `addr` is `0`.
+     *
+     * @param addr non-zero readable memory address pointing to an `i32`
+     * @return signed 32-bit integer read from `addr`, or `0` if `addr == 0`
+     */
+    #intrinsic i32 readI32(u64 addr);
+}

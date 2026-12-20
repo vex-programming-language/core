@@ -1,0 +1,310 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * Linux `struct epoll_event` value, `EPOLL*` constants, and architecture-aware
+ * ABI serializer for `Linux.epollControl` and `Linux.epollWait`.
+ *
+ * Use `EpollEvent` to build and decode Linux `epoll` event buffers in pure Vex
+ * without C headers. Explicitly handles the Linux ABI split where `epoll_event`
+ * is packed to 12 bytes on x86_64 (`BYTE_SIZE_X64 = 12`) and naturally aligned
+ * to 16 bytes on aarch64 (`BYTE_SIZE_ARM64 = 16`).
+ *
+ * How it works: stores the 32-bit `events` bitmask and 64-bit `data` payload
+ * (`epoll_data_t`). `encodeX64Into` writes `u32` at offset 0 and `u64` at
+ * offset 4; `encodeArm64Into` writes `u32` at offset 0, 4 zero pad bytes, and
+ * `u64` at offset 8.
+ *
+ * ## Byte-Offset Layout & `x86_64` vs. `arm64` Split
+ *
+ * | Field | Size | Linux `x86_64` Offset (`__packed__`) | Linux `arm64` Offset (natural align) | macOS Counterpart |
+ * | --- | --- | --- | --- | --- |
+ * | `events` (`u32`) | 4B | `0` | `0` | `Kevent.filter` + `flags` |
+ * | padding | 0B / 4B | none | `4..7` (zeroed) | N/A |
+ * | `data` (`u64`) | 8B | `4` | `8` | `Kevent.udata` |
+ * | **Total size** | -- | **12 bytes (`BYTE_SIZE_X64`)** | **16 bytes (`BYTE_SIZE_ARM64`)** | **32 bytes (`Kevent.BYTE_SIZE`)** |
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the instance handle in
+ * the active arena; release with `deconstruct(...)`. All getters, setters, and
+ * encode/decode methods are O(1) with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - Linux ELF targets only (x86_64 packed 12-byte ABI and aarch64 aligned
+ *   16-byte ABI).
+ * - `encode*` and `decode*` return `false` without mutating memory when the
+ *   target slice is too short.
+ * - Single-threaded; synchronize external mutations across threads.
+ *
+ * Example:
+ * ```vex
+ * EpollEvent ev = EpollEvent(EpollEvent.EPOLLIN | EpollEvent.EPOLLET, 42);
+ * u8[] raw = u8[EpollEvent.BYTE_SIZE_ARM64];
+ * ev.encodeArm64Into(raw, 0);
+ * deconstruct(ev);
+ * deconstruct(raw);
+ * ```
+ *
+ * @field events `EPOLL*` event bitmask
+ * @field data   64-bit caller payload (`epoll_data_t.u64`)
+ * @see vex.sys.Linux
+ * @see vex.sys.Kevent
+ */
+class EpollEvent {
+    /**
+     * Packed Linux `x86_64` `struct epoll_event` size (`12` bytes).
+     */
+    #final bytes BYTE_SIZE_X64 = 12;
+    /**
+     * Naturally aligned Linux `arm64` `struct epoll_event` size (`16` bytes).
+     */
+    #final bytes BYTE_SIZE_ARM64 = 16;
+
+    /**
+     * Register a descriptor with the `epoll` instance (`1`).
+     */
+    #final i32 EPOLL_CTL_ADD = 1;
+    /**
+     * Remove a descriptor from the `epoll` instance (`2`).
+     */
+    #final i32 EPOLL_CTL_DEL = 2;
+    /**
+     * Modify event mask for a registered descriptor (`3`).
+     */
+    #final i32 EPOLL_CTL_MOD = 3;
+
+    /**
+     * Descriptor is ready for reading (`0x0001`).
+     */
+    #final u32 EPOLLIN = 1;
+    /**
+     * Urgent out-of-band data available (`0x0002`).
+     */
+    #final u32 EPOLLPRI = 2;
+    /**
+     * Descriptor is ready for writing (`0x0004`).
+     */
+    #final u32 EPOLLOUT = 4;
+    /**
+     * Error condition on descriptor (always monitored; `0x0008`).
+     */
+    #final u32 EPOLLERR = 8;
+    /**
+     * Hangup on descriptor (always monitored; `0x0010`).
+     */
+    #final u32 EPOLLHUP = 16;
+    /**
+     * Stream socket peer closed write half (`0x2000`).
+     */
+    #final u32 EPOLLRDHUP = 8192;
+    /**
+     * Disable event after one notification (`0x40000000`).
+     */
+    #final u32 EPOLLONESHOT = 1073741824;
+    /**
+     * Edge-triggered notification mode (`0x80000000`).
+     */
+    #final u32 EPOLLET = 2147483648;
+
+    struct {
+        /**
+         * Linux `EPOLL*` event interest/readiness bitmask (`u32`, offset `0`).
+         */
+        u32 events,
+
+        /**
+         * 64-bit caller payload (`epoll_data_t.u64`, offset `4` on `x86_64` or `8` on `arm64`).
+         */
+        u64 data
+    }
+
+    /**
+     * Constructs a zeroed `EpollEvent`.
+     */
+    construct() {
+        self.events = 0;
+        self.data = 0;
+    }
+
+    /**
+     * Constructs an `EpollEvent` with an event mask and 64-bit caller payload.
+     *
+     * @param events `EPOLL*` bitmask
+     * @param data   64-bit caller payload (descriptor or token)
+     */
+    construct(u32 events, u64 data) {
+        self.events = events;
+        self.data = data;
+    }
+
+    /**
+     * Returns the `EPOLL*` event bitmask.
+     *
+     * @param self epoll event instance
+     * @return 32-bit event bitmask
+     */
+    #hotcode
+    u32 getEvents(self) {
+        return self.events;
+    }
+
+    /**
+     * Returns the 64-bit caller data payload.
+     *
+     * @param self epoll event instance
+     * @return 64-bit payload
+     */
+    #hotcode
+    u64 getData(self) {
+        return self.data;
+    }
+
+    /**
+     * Updates both `events` and `data` in place.
+     *
+     * @param self   epoll event instance
+     * @param events `EPOLL*` bitmask
+     * @param data   64-bit caller payload
+     */
+    #hotcode
+    fn set(self, u32 events, u64 data) {
+        self.events = events;
+        self.data = data;
+    }
+
+    /**
+     * Encodes the packed 12-byte Linux x86_64 `struct epoll_event` into `buf`.
+     *
+     * @param self   epoll event instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 12 > buf.len`
+     */
+    #hotcode
+    bool encodeX64Into(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE_X64 > buf.len) {
+            return false;
+        }
+        u32 ev = self.events;
+        u64 dat = self.data;
+        buf[offset] = (u8) (ev & 255);
+        buf[offset + 1] = (u8) ((ev >> 8) & 255);
+        buf[offset + 2] = (u8) ((ev >> 16) & 255);
+        buf[offset + 3] = (u8) ((ev >> 24) & 255);
+        buf[offset + 4] = (u8) (dat & 255);
+        buf[offset + 5] = (u8) ((dat >> 8) & 255);
+        buf[offset + 6] = (u8) ((dat >> 16) & 255);
+        buf[offset + 7] = (u8) ((dat >> 24) & 255);
+        buf[offset + 8] = (u8) ((dat >> 32) & 255);
+        buf[offset + 9] = (u8) ((dat >> 40) & 255);
+        buf[offset + 10] = (u8) ((dat >> 48) & 255);
+        buf[offset + 11] = (u8) ((dat >> 56) & 255);
+        return true;
+    }
+
+    /**
+     * Decodes a packed 12-byte Linux x86_64 `struct epoll_event` from `buf`.
+     *
+     * @param self   destination epoll event instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when decoded, `false` if `offset + 12 > buf.len`
+     */
+    #hotcode
+    bool decodeX64From(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE_X64 > buf.len) {
+            return false;
+        }
+        self.events = ((u32) buf[offset])
+            | (((u32) buf[offset + 1]) << 8)
+            | (((u32) buf[offset + 2]) << 16)
+            | (((u32) buf[offset + 3]) << 24);
+        self.data = ((u64) buf[offset + 4])
+            | (((u64) buf[offset + 5]) << 8)
+            | (((u64) buf[offset + 6]) << 16)
+            | (((u64) buf[offset + 7]) << 24)
+            | (((u64) buf[offset + 8]) << 32)
+            | (((u64) buf[offset + 9]) << 40)
+            | (((u64) buf[offset + 10]) << 48)
+            | (((u64) buf[offset + 11]) << 56);
+        return true;
+    }
+
+    /**
+     * Encodes the aligned 16-byte Linux aarch64 `struct epoll_event` into `buf`.
+     *
+     * @param self   epoll event instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool encodeArm64Into(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE_ARM64 > buf.len) {
+            return false;
+        }
+        u32 ev = self.events;
+        u64 dat = self.data;
+        buf[offset] = (u8) (ev & 255);
+        buf[offset + 1] = (u8) ((ev >> 8) & 255);
+        buf[offset + 2] = (u8) ((ev >> 16) & 255);
+        buf[offset + 3] = (u8) ((ev >> 24) & 255);
+        buf[offset + 4] = 0;
+        buf[offset + 5] = 0;
+        buf[offset + 6] = 0;
+        buf[offset + 7] = 0;
+        buf[offset + 8] = (u8) (dat & 255);
+        buf[offset + 9] = (u8) ((dat >> 8) & 255);
+        buf[offset + 10] = (u8) ((dat >> 16) & 255);
+        buf[offset + 11] = (u8) ((dat >> 24) & 255);
+        buf[offset + 12] = (u8) ((dat >> 32) & 255);
+        buf[offset + 13] = (u8) ((dat >> 40) & 255);
+        buf[offset + 14] = (u8) ((dat >> 48) & 255);
+        buf[offset + 15] = (u8) ((dat >> 56) & 255);
+        return true;
+    }
+
+    /**
+     * Decodes an aligned 16-byte Linux aarch64 `struct epoll_event` from `buf`.
+     *
+     * @param self   destination epoll event instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when decoded, `false` if `offset + 16 > buf.len`
+     */
+    #hotcode
+    bool decodeArm64From(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE_ARM64 > buf.len) {
+            return false;
+        }
+        self.events = ((u32) buf[offset])
+            | (((u32) buf[offset + 1]) << 8)
+            | (((u32) buf[offset + 2]) << 16)
+            | (((u32) buf[offset + 3]) << 24);
+        self.data = ((u64) buf[offset + 8])
+            | (((u64) buf[offset + 9]) << 8)
+            | (((u64) buf[offset + 10]) << 16)
+            | (((u64) buf[offset + 11]) << 24)
+            | (((u64) buf[offset + 12]) << 32)
+            | (((u64) buf[offset + 13]) << 40)
+            | (((u64) buf[offset + 14]) << 48)
+            | (((u64) buf[offset + 15]) << 56);
+        return true;
+    }
+}

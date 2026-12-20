@@ -1,0 +1,429 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * Darwin/macOS `struct kevent` value, filter/flag constants, and 32-byte ABI
+ * serializer for `MacOS.keventPoll`.
+ *
+ * Use `Kevent` to build and decode macOS `kqueue(2)` change-lists and event
+ * arrays in pure Vex for async socket I/O, timers, and `EVFILT_VNODE` file
+ * watching without any C shim.
+ *
+ * How it works: matches the exact 64-bit Darwin `struct kevent` layout
+ * (`BYTE_SIZE = 32`): `u64 ident` (0), `i16 filter` (8), `u16 flags` (10),
+ * `u32 fflags` (12), `i64 data` (16), `u64 udata` (24). `encodeInto` and
+ * `decodeFrom` serialize directly into caller-owned `u8[]` slices with zero
+ * allocations.
+ *
+ * ## Byte-Offset Layout & OS/Arch Comparison
+ *
+ * | Offset | Size | Field | macOS `arm64` & `x86_64` (`kevent`) | `kevent64_s` (48B, unsupported) | Linux Counterpart (`EpollEvent`) |
+ * | --- | --- | --- | --- | --- | --- |
+ * | `0` | 8B | `ident` (`u64`) | Descriptor or event ID | `u64` ident | Packed inside `epoll_data_t` (offset `4` x64 / `8` arm64) |
+ * | `8` | 2B | `filter` (`i16`) | Negative `EVFILT_*` code | `i16` filter | `EPOLLIN`/`EPOLLOUT` bits in `u32 events` |
+ * | `10` | 2B | `flags` (`u16`) | `EV_*` action/status flags | `u16` flags | Passed as `op` (`EPOLL_CTL_*`) |
+ * | `12` | 4B | `fflags` (`u32`) | `NOTE_*` filter-specific flags | `u32` fflags | `EPOLLET`/`EPOLLONESHOT` bits |
+ * | `16` | 8B | `data` (`i64`) | Filter-specific data value | `i64` data | N/A |
+ * | `24` | 8B | `udata` (`u64`) | Caller user-data word | `u64` udata (+ `ext[2]`) | `epoll_data_t.u64` |
+ *
+ * Memory, Ownership & `#hotcode`: `construct` allocates the instance handle in
+ * the active arena; release with `deconstruct(...)`. All setters, getters, and
+ * `encodeInto`/`decodeFrom` are O(1) with zero allocations (`#hotcode`-safe).
+ *
+ * Scope and Limitations:
+ * - macOS 64-bit (arm64 / x86_64) `struct kevent` layout only (`kevent64_s`
+ *   is 48 bytes and not covered by this serializer).
+ * - `encodeInto` and `decodeFrom` return `false` without mutating memory when
+ *   `offset + 32 > buf.len`.
+ * - Single-threaded; synchronize external mutations across threads.
+ *
+ * Example:
+ * ```vex
+ * Kevent ev = Kevent(fd, Kevent.EVFILT_VNODE, Kevent.EV_ADD | Kevent.EV_CLEAR,
+ *                    Kevent.NOTE_WRITE | Kevent.NOTE_DELETE, 0, 0);
+ * u8[] raw = u8[Kevent.BYTE_SIZE];
+ * ev.encodeInto(raw, 0);
+ * deconstruct(ev);
+ * deconstruct(raw);
+ * ```
+ *
+ * @field ident  descriptor or event identifier
+ * @field filter Darwin `EVFILT_*` filter code (negative `i16`)
+ * @field flags  `EV_*` action and return flags
+ * @field fflags filter-specific flags (for example `NOTE_WRITE`)
+ * @field data   filter-specific data value
+ * @field udata  opaque caller user-data word
+ * @see vex.sys.MacOS
+ * @see vex.sys.EpollEvent
+ */
+class Kevent {
+    /**
+     * Encoded size of Darwin 64-bit `struct kevent` (`32` bytes on `arm64` and `x86_64`).
+     */
+    #final bytes BYTE_SIZE = 32;
+
+    /**
+     * Trigger when descriptor has data available to read (`-1`).
+     */
+    #final i16 EVFILT_READ = -1;
+    /**
+     * Trigger when descriptor is writable (`-2`).
+     */
+    #final i16 EVFILT_WRITE = -2;
+    /**
+     * Monitor file descriptor vnode events (`NOTE_*`; `-4`).
+     */
+    #final i16 EVFILT_VNODE = -4;
+    /**
+     * Monitor process lifecycle events (`-5`).
+     */
+    #final i16 EVFILT_PROC = -5;
+    /**
+     * Monitor POSIX signal delivery (`-6`).
+     */
+    #final i16 EVFILT_SIGNAL = -6;
+    /**
+     * Coalesced kernel interval or one-shot timer (`-7`).
+     */
+    #final i16 EVFILT_TIMER = -7;
+    /**
+     * User-triggered wakeup event (`-10`).
+     */
+    #final i16 EVFILT_USER = -10;
+
+    /**
+     * Register event with the `kqueue` (`0x0001`).
+     */
+    #final u16 EV_ADD = 1;
+    /**
+     * Remove event from the `kqueue` (`0x0002`).
+     */
+    #final u16 EV_DELETE = 2;
+    /**
+     * Enable delivery of a registered event (`0x0004`).
+     */
+    #final u16 EV_ENABLE = 4;
+    /**
+     * Disable delivery without removing the event (`0x0008`).
+     */
+    #final u16 EV_DISABLE = 8;
+    /**
+     * Deliver event once and remove automatically (`0x0010`).
+     */
+    #final u16 EV_ONESHOT = 16;
+    /**
+     * Reset event state after retrieval (edge-triggered style; `0x0020`).
+     */
+    #final u16 EV_CLEAR = 32;
+    /**
+     * Output flag indicating EOF or peer hangup (`0x8000`).
+     */
+    #final u16 EV_EOF = 32768;
+    /**
+     * Output flag indicating an error stored in `data` (`0x4000`).
+     */
+    #final u16 EV_ERROR = 16384;
+
+    /**
+     * Vnode file or directory was unlinked (`0x0001`).
+     */
+    #final u32 NOTE_DELETE = 1;
+    /**
+     * Vnode received a write (`0x0002`).
+     */
+    #final u32 NOTE_WRITE = 2;
+    /**
+     * Vnode size increased (`0x0004`).
+     */
+    #final u32 NOTE_EXTEND = 4;
+    /**
+     * Vnode metadata or attributes changed (`0x0008`).
+     */
+    #final u32 NOTE_ATTRIB = 8;
+    /**
+     * Vnode link count changed (`0x0010`).
+     */
+    #final u32 NOTE_LINK = 16;
+    /**
+     * Vnode was renamed (`0x0020`).
+     */
+    #final u32 NOTE_RENAME = 32;
+    /**
+     * Vnode filesystem access was revoked (`0x0040`).
+     */
+    #final u32 NOTE_REVOKE = 64;
+
+    struct {
+        /**
+         * Descriptor or event identifier (`uintptr_t`, offset `0`, 8 bytes LE).
+         */
+        u64 ident,
+
+        /**
+         * Darwin `EVFILT_*` filter code (negative `i16`, offset `8`, 2 bytes LE).
+         */
+        i16 filter,
+
+        /**
+         * `EV_*` action and output flags (`u16`, offset `10`, 2 bytes LE).
+         */
+        u16 flags,
+
+        /**
+         * Filter-specific flags such as `NOTE_WRITE` (`u32`, offset `12`, 4 bytes LE).
+         */
+        u32 fflags,
+
+        /**
+         * Filter-specific signed data word (`i64`, offset `16`, 8 bytes LE).
+         */
+        i64 data,
+
+        /**
+         * Opaque caller user-data word (`u64`, offset `24`, 8 bytes LE).
+         */
+        u64 udata
+    }
+
+    /**
+     * Constructs a zeroed `Kevent`.
+     */
+    construct() {
+        self.ident = 0;
+        self.filter = 0;
+        self.flags = 0;
+        self.fflags = 0;
+        self.data = 0;
+        self.udata = 0;
+    }
+
+    /**
+     * Constructs a `Kevent` with all six Darwin `struct kevent` fields.
+     *
+     * @param ident  descriptor or event identifier
+     * @param filter `EVFILT_*` filter code
+     * @param flags  `EV_*` action flags
+     * @param fflags filter-specific flags (`NOTE_*`)
+     * @param data   filter-specific data value
+     * @param udata  opaque caller user-data word
+     */
+    construct(u64 ident, i16 filter, u16 flags, u32 fflags, i64 data, u64 udata) {
+        self.ident = ident;
+        self.filter = filter;
+        self.flags = flags;
+        self.fflags = fflags;
+        self.data = data;
+        self.udata = udata;
+    }
+
+    /**
+     * Returns the event identifier (`ident`).
+     *
+     * @param self kevent instance
+     * @return identifier value
+     */
+    #hotcode
+    u64 getIdent(self) {
+        return self.ident;
+    }
+
+    /**
+     * Returns the filter code (`filter`).
+     *
+     * @param self kevent instance
+     * @return `EVFILT_*` code
+     */
+    #hotcode
+    i16 getFilter(self) {
+        return self.filter;
+    }
+
+    /**
+     * Returns the event flags (`flags`).
+     *
+     * @param self kevent instance
+     * @return `EV_*` bitmask
+     */
+    #hotcode
+    u16 getFlags(self) {
+        return self.flags;
+    }
+
+    /**
+     * Returns the filter-specific flags (`fflags`).
+     *
+     * @param self kevent instance
+     * @return `NOTE_*` bitmask
+     */
+    #hotcode
+    u32 getFflags(self) {
+        return self.fflags;
+    }
+
+    /**
+     * Returns the filter-specific data value (`data`).
+     *
+     * @param self kevent instance
+     * @return signed 64-bit data value
+     */
+    #hotcode
+    i64 getData(self) {
+        return self.data;
+    }
+
+    /**
+     * Returns the opaque caller user-data word (`udata`).
+     *
+     * @param self kevent instance
+     * @return user-data word
+     */
+    #hotcode
+    u64 getUdata(self) {
+        return self.udata;
+    }
+
+    /**
+     * Updates all six fields of this `Kevent` in place.
+     *
+     * @param self   kevent instance
+     * @param ident  descriptor or event identifier
+     * @param filter `EVFILT_*` filter code
+     * @param flags  `EV_*` action flags
+     * @param fflags filter-specific flags
+     * @param data   filter-specific data value
+     * @param udata  opaque caller user-data word
+     */
+    #hotcode
+    fn set(self, u64 ident, i16 filter, u16 flags, u32 fflags, i64 data, u64 udata) {
+        self.ident = ident;
+        self.filter = filter;
+        self.flags = flags;
+        self.fflags = fflags;
+        self.data = data;
+        self.udata = udata;
+    }
+
+    /**
+     * Writes the exact 32-byte Darwin `struct kevent` into `buf` at `offset`.
+     *
+     * @param self   kevent instance
+     * @param buf    destination byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when written, `false` if `offset + 32 > buf.len`
+     */
+    #hotcode
+    bool encodeInto(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        u64 id = self.ident;
+        u16 flt = (u16) self.filter;
+        u16 flg = self.flags;
+        u32 fflg = self.fflags;
+        u64 dat = (u64) self.data;
+        u64 ud = self.udata;
+
+        buf[offset] = (u8) (id & 255);
+        buf[offset + 1] = (u8) ((id >> 8) & 255);
+        buf[offset + 2] = (u8) ((id >> 16) & 255);
+        buf[offset + 3] = (u8) ((id >> 24) & 255);
+        buf[offset + 4] = (u8) ((id >> 32) & 255);
+        buf[offset + 5] = (u8) ((id >> 40) & 255);
+        buf[offset + 6] = (u8) ((id >> 48) & 255);
+        buf[offset + 7] = (u8) ((id >> 56) & 255);
+        buf[offset + 8] = (u8) (flt & 255);
+        buf[offset + 9] = (u8) ((flt >> 8) & 255);
+        buf[offset + 10] = (u8) (flg & 255);
+        buf[offset + 11] = (u8) ((flg >> 8) & 255);
+        buf[offset + 12] = (u8) (fflg & 255);
+        buf[offset + 13] = (u8) ((fflg >> 8) & 255);
+        buf[offset + 14] = (u8) ((fflg >> 16) & 255);
+        buf[offset + 15] = (u8) ((fflg >> 24) & 255);
+        buf[offset + 16] = (u8) (dat & 255);
+        buf[offset + 17] = (u8) ((dat >> 8) & 255);
+        buf[offset + 18] = (u8) ((dat >> 16) & 255);
+        buf[offset + 19] = (u8) ((dat >> 24) & 255);
+        buf[offset + 20] = (u8) ((dat >> 32) & 255);
+        buf[offset + 21] = (u8) ((dat >> 40) & 255);
+        buf[offset + 22] = (u8) ((dat >> 48) & 255);
+        buf[offset + 23] = (u8) ((dat >> 56) & 255);
+        buf[offset + 24] = (u8) (ud & 255);
+        buf[offset + 25] = (u8) ((ud >> 8) & 255);
+        buf[offset + 26] = (u8) ((ud >> 16) & 255);
+        buf[offset + 27] = (u8) ((ud >> 24) & 255);
+        buf[offset + 28] = (u8) ((ud >> 32) & 255);
+        buf[offset + 29] = (u8) ((ud >> 40) & 255);
+        buf[offset + 30] = (u8) ((ud >> 48) & 255);
+        buf[offset + 31] = (u8) ((ud >> 56) & 255);
+        return true;
+    }
+
+    /**
+     * Reads a 32-byte Darwin `struct kevent` from `buf` at `offset`.
+     *
+     * @param self   destination kevent instance
+     * @param buf    source byte slice
+     * @param offset starting byte offset in `buf`
+     * @return `true` when decoded, `false` if `offset + 32 > buf.len`
+     */
+    #hotcode
+    bool decodeFrom(self, u8[] buf, bytes offset) {
+        if (offset + BYTE_SIZE > buf.len) {
+            return false;
+        }
+        u64 id = ((u64) buf[offset])
+            | (((u64) buf[offset + 1]) << 8)
+            | (((u64) buf[offset + 2]) << 16)
+            | (((u64) buf[offset + 3]) << 24)
+            | (((u64) buf[offset + 4]) << 32)
+            | (((u64) buf[offset + 5]) << 40)
+            | (((u64) buf[offset + 6]) << 48)
+            | (((u64) buf[offset + 7]) << 56);
+        u16 flt = ((u16) buf[offset + 8]) | (((u16) buf[offset + 9]) << 8);
+        u16 flg = ((u16) buf[offset + 10]) | (((u16) buf[offset + 11]) << 8);
+        u32 fflg = ((u32) buf[offset + 12])
+            | (((u32) buf[offset + 13]) << 8)
+            | (((u32) buf[offset + 14]) << 16)
+            | (((u32) buf[offset + 15]) << 24);
+        u64 dat = ((u64) buf[offset + 16])
+            | (((u64) buf[offset + 17]) << 8)
+            | (((u64) buf[offset + 18]) << 16)
+            | (((u64) buf[offset + 19]) << 24)
+            | (((u64) buf[offset + 20]) << 32)
+            | (((u64) buf[offset + 21]) << 40)
+            | (((u64) buf[offset + 22]) << 48)
+            | (((u64) buf[offset + 23]) << 56);
+        u64 ud = ((u64) buf[offset + 24])
+            | (((u64) buf[offset + 25]) << 8)
+            | (((u64) buf[offset + 26]) << 16)
+            | (((u64) buf[offset + 27]) << 24)
+            | (((u64) buf[offset + 28]) << 32)
+            | (((u64) buf[offset + 29]) << 40)
+            | (((u64) buf[offset + 30]) << 48)
+            | (((u64) buf[offset + 31]) << 56);
+        self.ident = id;
+        self.filter = (i16) flt;
+        self.flags = flg;
+        self.fflags = fflg;
+        self.data = (i64) dat;
+        self.udata = ud;
+        return true;
+    }
+}

@@ -1,0 +1,1462 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * Direct Linux shared-object system binding layer (`libc.so`, `libdl.so`,
+ * and `libvulkan.so`).
+ *
+ * Use `Linux` when implementing zero-Clang, pure-Vex platform bindings for
+ * Linux x86_64 and aarch64 -- covering dynamic symbol loading, POSIX file and
+ * socket descriptors, `epoll` and `inotify` event loops, monotonic clocks,
+ * kernel randomness (`getrandom`), and Vulkan loader entry lookup. Prefer
+ * higher-level `core.io.*` and `core.graphics.*` classes in application code.
+ *
+ * How it works: declares class-private `#extern` blocks targeting standard
+ * Linux ELF shared objects (`libc.so`, `libdl.so`, `libvulkan.so`) paired with
+ * Linux ABI constants and thin public Vex wrappers (for versioned SONAMEs such
+ * as `libc.so.6` or `libvulkan.so.1`, pass them directly to `Linux.loadLibrary`).
+ * backends emit `DT_NEEDED` entries directly, while VM/JIT backends resolve
+ * symbols via `dlopen`/`dlsym`.
+ *
+ * ## Linux ELF ABI vs. macOS/Windows & `x86_64` vs. `arm64`
+ *
+ * | Dimension | Linux `x86_64` | Linux `arm64` (`aarch64`) | macOS / Windows Counterpart |
+ * | --- | --- | --- | --- |
+ * | Core libraries | `libc.so` (fallback `libc.so.6`), `libdl.so`, `libvulkan.so` | Same | macOS `libSystem.B.dylib`; Win `kernel32.dll`/`ws2_32.dll` |
+ * | `struct stat` size & `st_mode` | 144 bytes (`arch/x86/uapi/asm/stat.h`), `st_mode` at offset `24` | 128 bytes (`asm-generic/stat.h`), `st_mode` at offset `16` | macOS 144B (`st_mode`@4); Win `GetFileAttributesA` |
+ * | `st_ino` / `st_size` / `st_mtime` | Offsets `8` / `48` / `88` (nsec `96`) | Offsets `8` / `48` / `88` (nsec `96`) | macOS `st_ino`@8, `st_size`@96, `st_mtime`@48 |
+ * | `struct epoll_event` | 12 bytes packed (`events`@0, `data`@4) | 16 bytes aligned (`events`@0, pad, `data`@8) | macOS uses 32B `struct kevent` |
+ * | Key constant splits | `O_CREAT=0x40`, `CLOCK_MONOTONIC=1`, `AF_INET6=10`, `SOL_SOCKET=1`, `EAGAIN=11`, `ENAMETOOLONG=36` | Same (asm-generic) | macOS `O_CREAT=0x200`, `CLOCK_MONOTONIC=6`, `AF_INET6=30`, `EAGAIN=35`, `ENAMETOOLONG=63` |
+ * | `struct sockaddr_in` | 16 bytes with `u16 sin_family` | Same | Darwin uses `u8 sin_len, u8 sin_family` |
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`,
+ * never constructed). Raw OS handles (`u64` shared-object handles, `i32`
+ * file/socket/epoll/inotify descriptors) are owned outside Vex arenas; callers
+ * must pair every `loadLibrary` with `closeLibrary` and every opened
+ * descriptor with `closeFd`. Not `#hotcode`-safe (invokes Linux syscalls and
+ * dynamic linker routines).
+ *
+ * Scope and Limitations:
+ * - Linux ELF targets only (Linux ABI constants such as `O_CREAT = 64`,
+ *   `O_NONBLOCK = 2048`, `AF_INET6 = 10`, and `SOL_SOCKET = 1` differ from
+ *   macOS and Windows).
+ * - All `#extern` library declarations are strictly class-private to `Linux`.
+ * - Supported by VM/JIT/ELF (`DT_NEEDED` / `dlopen`) and by the C23 backend
+ *   via lazy `vex_dyn_resolve` (`dlopen`/`dlsym`, `libc.so.6` fallback).
+ * - `openFile` `O_NONBLOCK` and `O_CLOEXEC` values match Linux x86_64/aarch64
+ *   (generic asm-generic ABI).
+ *
+ * Example:
+ * ```vex
+ * u64 lib = Linux.loadLibrary("libc.so.6", Linux.RTLD_NOW);
+ * u64 sym = Linux.lookupSymbol(lib, "getpid");
+ * i32 pid = Linux.processId();
+ * Linux.closeLibrary(lib);
+ * ```
+ *
+ * @see vex.sys.MacOS
+ * @see vex.sys.Windows
+ */
+#platform_linux
+class Linux {
+    /**
+     * Defer symbol resolution until first call (`0x1`; same on macOS).
+     */
+    #final i32 RTLD_LAZY = 1;
+    /**
+     * Resolve all undefined symbols during `dlopen` (`0x2`; same on macOS).
+     */
+    #final i32 RTLD_NOW = 2;
+    /**
+     * Keep symbols private to the loaded handle (`0`; differs from macOS `4`).
+     */
+    #final i32 RTLD_LOCAL = 0;
+    /**
+     * Export symbols globally to later `dlopen` calls (`0x100`; differs from macOS `8`).
+     */
+    #final i32 RTLD_GLOBAL = 256;
+
+    /**
+     * Open for reading only (`0x0`; same on macOS).
+     */
+    #final i32 O_RDONLY = 0;
+    /**
+     * Open for writing only (`0x1`; same on macOS).
+     */
+    #final i32 O_WRONLY = 1;
+    /**
+     * Open for reading and writing (`0x2`; same on macOS).
+     */
+    #final i32 O_RDWR = 2;
+    /**
+     * Create file if absent (`0x40`; differs from macOS `0x200`).
+     */
+    #final i32 O_CREAT = 64;
+    /**
+     * Fail if `O_CREAT` target already exists (`0x80`; differs from macOS `0x800`).
+     */
+    #final i32 O_EXCL = 128;
+    /**
+     * Truncate existing file to zero length (`0x200`; differs from macOS `0x400`).
+     */
+    #final i32 O_TRUNC = 512;
+    /**
+     * Append writes to end of file (`0x400`; differs from macOS `0x8`).
+     */
+    #final i32 O_APPEND = 1024;
+    /**
+     * Non-blocking descriptor mode (`0x800`; differs from macOS `0x4`).
+     */
+    #final i32 O_NONBLOCK = 2048;
+    /**
+     * Close descriptor automatically on `exec` (`0x80000`; differs from macOS `0x1000000`).
+     */
+    #final i32 O_CLOEXEC = 524288;
+
+    /**
+     * Seek relative to start of file (`0`; same on macOS).
+     */
+    #final i32 SEEK_SET = 0;
+    /**
+     * Seek relative to current file offset (`1`; same on macOS).
+     */
+    #final i32 SEEK_CUR = 1;
+    /**
+     * Seek relative to end of file (`2`; same on macOS).
+     */
+    #final i32 SEEK_END = 2;
+
+    /**
+     * Wall-clock Unix epoch time (`0`; same on macOS).
+     */
+    #final i32 CLOCK_REALTIME = 0;
+    /**
+     * Monotonic clock pausing during suspend (`1`; differs from macOS `6`).
+     */
+    #final i32 CLOCK_MONOTONIC = 1;
+    /**
+     * Raw hardware monotonic clock without NTP slewing (`4`; same on macOS).
+     */
+    #final i32 CLOCK_MONOTONIC_RAW = 4;
+
+    /**
+     * Local Unix-domain socket family (`1`; same on macOS).
+     */
+    #final i32 AF_UNIX = 1;
+    /**
+     * IPv4 socket family (`2`; same on macOS and Windows).
+     */
+    #final i32 AF_INET = 2;
+    /**
+     * IPv6 socket family (`10`; differs from macOS `30` and Windows `23`).
+     */
+    #final i32 AF_INET6 = 10;
+    /**
+     * Stream socket type (TCP; `1` on Linux, macOS, and Windows).
+     */
+    #final i32 SOCK_STREAM = 1;
+    /**
+     * Datagram socket type (UDP; `2` on Linux, macOS, and Windows).
+     */
+    #final i32 SOCK_DGRAM = 2;
+    /**
+     * Socket-level option namespace (`1`; differs from macOS/Windows `0xFFFF`).
+     */
+    #final i32 SOL_SOCKET = 1;
+    /**
+     * Allow local address reuse (`2`; differs from macOS/Windows `4`).
+     */
+    #final i32 SO_REUSEADDR = 2;
+    /**
+     * Unspecified address family for `getaddrinfo` hints (`0`).
+     */
+    #final i32 AF_UNSPEC = 0;
+    /**
+     * Pending socket error option for `getsockopt` (`4`; differs from macOS `4103`).
+     */
+    #final i32 SO_ERROR = 4;
+    /**
+     * Socket receive timeout option (`20`; differs from macOS `4102`).
+     */
+    #final i32 SO_RCVTIMEO = 20;
+    /**
+     * Socket send timeout option (`21`; differs from macOS `4101`).
+     */
+    #final i32 SO_SNDTIMEO = 21;
+    /**
+     * Operation now in progress (`115`; differs from macOS `36`).
+     */
+    #final i32 EINPROGRESS = 115;
+
+    /**
+     * Set close-on-exec on `epoll_create1` fd (`0x80000`; Linux-only).
+     */
+    #final i32 EPOLL_CLOEXEC = 524288;
+    /**
+     * Non-blocking flag for `inotify_init1` (`0x800`; Linux-only).
+     */
+    #final i32 IN_NONBLOCK = 2048;
+    /**
+     * Close-on-exec flag for `inotify_init1` (`0x80000`; Linux-only).
+     */
+    #final i32 IN_CLOEXEC = 524288;
+    /**
+     * Non-blocking flag for `socket`/`accept4` (`0x800`; Linux-only).
+     */
+    #final i32 SOCK_NONBLOCK = 2048;
+    /**
+     * Close-on-exec flag for `socket`/`accept4` (`0x80000`; Linux-only).
+     */
+    #final i32 SOCK_CLOEXEC = 524288;
+
+    /**
+     * No such file or directory (`2`; same on macOS).
+     */
+    #final i32 ENOENT = 2;
+    /**
+     * Interrupted system call (`4`; same on macOS).
+     */
+    #final i32 EINTR = 4;
+    /**
+     * Resource temporarily unavailable (`11`; differs from macOS `35` and Windows `10035`).
+     */
+    #final i32 EAGAIN = 11;
+    /**
+     * Operation would block (`11`, alias of `EAGAIN`; differs from macOS `35`).
+     */
+    #final i32 EWOULDBLOCK = 11;
+    /**
+     * Out of memory (`12`; same on macOS).
+     */
+    #final i32 ENOMEM = 12;
+    /**
+     * Permission denied (`13`; same on macOS).
+     */
+    #final i32 EACCES = 13;
+    /**
+     * File exists (`17`; same on macOS).
+     */
+    #final i32 EEXIST = 17;
+    /**
+     * Invalid argument (`22`; same on macOS).
+     */
+    #final i32 EINVAL = 22;
+    /**
+     * Broken pipe (`32`; same on macOS).
+     */
+    #final i32 EPIPE = 32;
+    /**
+     * Connection reset by peer (`104`; differs from macOS `54` and Windows `10054`).
+     */
+    #final i32 ECONNRESET = 104;
+    /**
+     * Connection timed out (`110`; differs from macOS `60` and Windows `10060`).
+     */
+    #final i32 ETIMEDOUT = 110;
+
+    /**
+     * Get descriptor flags via `fcntl` (`1`; same on macOS).
+     */
+    #final i32 F_GETFD = 1;
+    /**
+     * Set descriptor flags via `fcntl` (`2`; same on macOS).
+     */
+    #final i32 F_SETFD = 2;
+    /**
+     * Get file status flags via `fcntl` (`3`; same on macOS).
+     */
+    #final i32 F_GETFL = 3;
+    /**
+     * Set file status flags via `fcntl` (`4`; same on macOS).
+     */
+    #final i32 F_SETFL = 4;
+    /**
+     * Close-on-exec descriptor flag (`1`; same on macOS).
+     */
+    #final i32 FD_CLOEXEC = 1;
+
+    /**
+     * No page access (`0`; same on macOS).
+     */
+    #final i32 PROT_NONE = 0;
+    /**
+     * Readable page mapping (`1`; same on macOS).
+     */
+    #final i32 PROT_READ = 1;
+    /**
+     * Writable page mapping (`2`; same on macOS).
+     */
+    #final i32 PROT_WRITE = 2;
+    /**
+     * Executable page mapping (`4`; same on macOS).
+     */
+    #final i32 PROT_EXEC = 4;
+    /**
+     * Shared memory mapping (`1`; same on macOS).
+     */
+    #final i32 MAP_SHARED = 1;
+    /**
+     * Private copy-on-write mapping (`2`; same on macOS).
+     */
+    #final i32 MAP_PRIVATE = 2;
+    /**
+     * Map at exact virtual address (`0x10`; same on macOS).
+     */
+    #final i32 MAP_FIXED = 16;
+    /**
+     * Anonymous mapping not backed by a file (`0x20`; differs from macOS `MAP_ANON=0x1000`).
+     */
+    #final i32 MAP_ANONYMOUS = 32;
+    /**
+     * Sentinel return value for failed `mmap` (`(u64)-1` / `0xFFFFFFFFFFFFFFFF`).
+     */
+    #final u64 MAP_FAILED = 18446744073709551615;
+
+    /**
+     * Data ready to read (`0x1`; same on macOS).
+     */
+    #final i32 POLLIN = 1;
+    /**
+     * Ready for non-blocking write (`0x4`; same on macOS).
+     */
+    #final i32 POLLOUT = 4;
+    /**
+     * Error condition on descriptor (`0x8`; same on macOS).
+     */
+    #final i32 POLLERR = 8;
+    /**
+     * Remote hangup on descriptor (`0x10`; same on macOS).
+     */
+    #final i32 POLLHUP = 16;
+    /**
+     * Invalid open descriptor (`0x20`; same on macOS).
+     */
+    #final i32 POLLNVAL = 32;
+
+    #extern "libdl.so" {
+        u64 dlopen(string path, i32 mode);
+        u64 dlsym(u64 handle, string symbol);
+        i32 dlclose(u64 handle);
+    }
+
+    /**
+     * Flag for `clock_nanosleep` indicating an absolute deadline (`1`).
+     */
+    #final i32 TIMER_ABSTIME = 1;
+    /**
+     * `prctl` option to configure per-thread timer slack in nanoseconds (`29`).
+     */
+    #final i32 PR_SET_TIMERSLACK = 29;
+    /**
+     * Standard Linux time-sharing scheduling policy (`0`).
+     */
+    #final i32 SCHED_OTHER = 0;
+    /**
+     * Real-time FIFO scheduling policy (`1`; requires `CAP_SYS_NICE`).
+     */
+    #final i32 SCHED_FIFO = 1;
+    /**
+     * Real-time round-robin scheduling policy (`2`; requires `CAP_SYS_NICE`).
+     */
+    #final i32 SCHED_RR = 2;
+    /**
+     * Process-private futex wait operation (`FUTEX_WAIT | FUTEX_PRIVATE_FLAG = 128`).
+     */
+    #final i32 FUTEX_WAIT_PRIVATE = 128;
+    /**
+     * Process-private futex wake operation (`FUTEX_WAKE | FUTEX_PRIVATE_FLAG = 129`).
+     */
+    #final i32 FUTEX_WAKE_PRIVATE = 129;
+    /**
+     * Linux `x86_64` `SYS_futex` syscall number (`202`).
+     */
+    #final i64 SYS_FUTEX_X86_64 = 202;
+    /**
+     * Linux `arm64` `SYS_futex` syscall number (`98`).
+     */
+    #final i64 SYS_FUTEX_ARM64 = 98;
+
+    #extern "libc.so" {
+        i32 open(string path, i32 flags, u32 mode);
+        i64 read(i32 fd, u64 bufAddr, bytes count);
+        i64 write(i32 fd, u64 bufAddr, bytes count);
+        i64 lseek(i32 fd, i64 offset, i32 whence);
+        i32 close(i32 fd);
+        i32 fsync(i32 fd);
+        i32 ftruncate(i32 fd, i64 length);
+        i32 fcntl(i32 fd, i32 cmd, i64 arg);
+        i32 pipe2(u64 fdsAddr, i32 flags);
+        i32 poll(u64 fdsAddr, u32 nfds, i32 timeoutMs);
+        i32 unlink(string path);
+        i32 mkdir(string path, u32 mode);
+        i32 rmdir(string path);
+        string getenv(string name);
+        i32 system(string cmd);
+        i32 getpid();
+        i32 usleep(u32 usec);
+        i32 sched_yield();
+        i32 clock_gettime(i32 clockId, u64 timespecAddr);
+        i64 getrandom(u64 bufAddr, bytes buflen, u32 flags);
+        i32 epoll_create1(i32 flags);
+        i32 epoll_ctl(i32 epfd, i32 op, i32 fd, u64 eventAddr);
+        i32 epoll_wait(i32 epfd, u64 eventsAddr, i32 maxEvents, i32 timeoutMs);
+        i32 inotify_init1(i32 flags);
+        i32 inotify_add_watch(i32 fd, string path, u32 mask);
+        i32 inotify_rm_watch(i32 fd, i32 wd);
+        i32 socket(i32 domain, i32 sockType, i32 protocol);
+        i32 connect(i32 fd, u64 addr, u32 addrLen);
+        i32 bind(i32 fd, u64 addr, u32 addrLen);
+        i32 listen(i32 fd, i32 backlog);
+        i32 accept4(i32 fd, u64 addr, u64 addrLenAddr, i32 flags);
+        i32 setsockopt(i32 fd, i32 level, i32 optname, u64 optvalAddr, u32 optlen);
+        i32 getsockopt(i32 fd, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr);
+        i32 getsockname(i32 fd, u64 addr, u64 addrLenAddr);
+        i32 getaddrinfo(string node, string service, u64 hintsAddr, u64 resOutAddr);
+        fn freeaddrinfo(u64 resAddr);
+        i32 shutdown(i32 fd, i32 how);
+        i64 send(i32 fd, u64 bufAddr, bytes len, i32 flags);
+        i64 recv(i32 fd, u64 bufAddr, bytes len, i32 flags);
+        f64 strtod(u64 nptrAddr, u64 endptrAddr);
+        u64 mmap(u64 addr, bytes length, i32 prot, i32 flags, i32 fd, i64 offset);
+        i32 munmap(u64 addr, bytes length);
+        i32 mprotect(u64 addr, bytes length, i32 prot);
+        i64 pread(i32 fd, u64 bufAddr, bytes count, i64 offset);
+        i64 pwrite(i32 fd, u64 bufAddr, bytes count, i64 offset);
+        i32 flock(i32 fd, i32 operation);
+        i32 rename(string from, string to);
+        i32 access(string path, i32 mode);
+        i32 stat(string path, u64 statBufAddr);
+        i32 fstat(i32 fd, u64 statBufAddr);
+        u64 getcwd(u64 bufAddr, bytes size);
+        u64 opendir(string path);
+        u64 readdir(u64 dirHandle);
+        i32 closedir(u64 dirHandle);
+        u64 localtime_r(u64 timeSecAddr, u64 tmBufAddr);
+        u64 memcpy(u64 dstAddr, u64 srcAddr, bytes count);
+        i32 pthread_create(u64 threadOutAddr, u64 attrAddr, fn(u64) startRoutine, u64 arg);
+        i32 pthread_join(u64 threadHandle, u64 retOutAddr);
+        i32 pthread_detach(u64 threadHandle);
+        u64 pthread_self();
+        i32 clock_nanosleep(i32 clockId, i32 flags, u64 reqTimespecAddr, u64 remTimespecAddr);
+        i32 nanosleep(u64 reqTimespecAddr, u64 remTimespecAddr);
+        i32 prctl(i32 option, u64 arg2, u64 arg3, u64 arg4, u64 arg5);
+        i32 pthread_setschedparam(u64 threadHandle, i32 policy, u64 paramAddr);
+        i64 syscall(i64 number, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6);
+    }
+
+    #extern "libvulkan.so" {
+        u64 vkGetInstanceProcAddr(u64 instance, string pName);
+    }
+
+    /**
+     * Loads a Linux ELF shared object (`.so`) at runtime.
+     *
+     * @param path shared object SONAME or path (for example `"libc.so.6"`)
+     * @param mode `RTLD_*` flag combination (for example `Linux.RTLD_NOW`)
+     * @return opaque library handle as `u64`, or `0` on failure
+     */
+    u64 loadLibrary(string path, i32 mode) {
+        return dlopen(path, mode);
+    }
+
+    /**
+     * Resolves an exported ELF symbol address from a loaded library handle.
+     *
+     * @param handle opaque library handle returned by `Linux.loadLibrary`
+     * @param symbol exact C symbol name
+     * @return symbol address as `u64`, or `0` if not found
+     */
+    u64 lookupSymbol(u64 handle, string symbol) {
+        if (handle == 0) {
+            return 0;
+        }
+        return dlsym(handle, symbol);
+    }
+
+    /**
+     * Closes a library handle opened by `Linux.loadLibrary`.
+     *
+     * No-op returning `0` when `handle` is `0`.
+     *
+     * @param handle opaque library handle
+     * @return `0` on success, or non-zero on dynamic linker error
+     */
+    i32 closeLibrary(u64 handle) {
+        if (handle == 0) {
+            return 0;
+        }
+        return dlclose(handle);
+    }
+
+    /**
+     * Opens or creates a file via Linux `open(2)`.
+     *
+     * @param path  POSIX file path
+     * @param flags bitwise combination of `Linux.O_*` flags
+     * @param mode  POSIX permission bits used when `O_CREAT` is set (for example `420` for `0644`)
+     * @return non-negative file descriptor on success, or `-1` on error
+     */
+    i32 openFile(string path, i32 flags, u32 mode) {
+        return open(path, flags, mode);
+    }
+
+    /**
+     * Reads up to `count` bytes from an open descriptor into `bufAddr`.
+     *
+     * @param fd      open Linux file descriptor
+     * @param bufAddr writable destination buffer address
+     * @param count   maximum byte count to read
+     * @return bytes read (`0` at EOF), or `-1` on error
+     */
+    i64 readFd(i32 fd, u64 bufAddr, bytes count) {
+        if (fd < 0 || bufAddr == 0 || count == 0) {
+            return 0;
+        }
+        return read(fd, bufAddr, count);
+    }
+
+    /**
+     * Writes up to `count` bytes from `bufAddr` to an open descriptor.
+     *
+     * @param fd      open Linux file descriptor
+     * @param bufAddr readable source buffer address
+     * @param count   byte count to write
+     * @return bytes written, or `-1` on error
+     */
+    i64 writeFd(i32 fd, u64 bufAddr, bytes count) {
+        if (fd < 0 || bufAddr == 0 || count == 0) {
+            return 0;
+        }
+        return write(fd, bufAddr, count);
+    }
+
+    /**
+     * Repositions the read/write offset of an open file descriptor.
+     *
+     * @param fd     open Linux file descriptor
+     * @param offset signed byte offset
+     * @param whence `SEEK_SET`, `SEEK_CUR`, or `SEEK_END`
+     * @return resulting byte offset from file start, or `-1` on error
+     */
+    i64 seekFd(i32 fd, i64 offset, i32 whence) {
+        if (fd < 0) {
+            return -1;
+        }
+        return lseek(fd, offset, whence);
+    }
+
+    /**
+     * Closes an open file, socket, epoll, or inotify descriptor.
+     *
+     * No-op returning `0` when `fd < 0`.
+     *
+     * @param fd open Linux descriptor
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeFd(i32 fd) {
+        if (fd < 0) {
+            return 0;
+        }
+        return close(fd);
+    }
+
+    /**
+     * Removes a file or symbolic link at `path`.
+     *
+     * @param path POSIX file path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 removeFile(string path) {
+        return unlink(path);
+    }
+
+    /**
+     * Creates a directory at `path` with POSIX permission bits `mode`.
+     *
+     * @param path directory path to create
+     * @param mode POSIX permission bits (for example `493` for `0755`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 createDir(string path, u32 mode) {
+        return mkdir(path, mode);
+    }
+
+    /**
+     * Removes an empty directory at `path`.
+     *
+     * @param path empty directory path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 removeDir(string path) {
+        return rmdir(path);
+    }
+
+    /**
+     * Looks up a process environment variable by name (`getenv(3)`).
+     *
+     * @param name environment variable name
+     * @return value string, or `null` if not set
+     */
+    string getEnv(string name) {
+        return getenv(name);
+    }
+
+    /**
+     * Returns the current Linux process identifier (`getpid(2)`).
+     *
+     * @return positive process ID
+     */
+    i32 processId() {
+        return getpid();
+    }
+
+    /**
+     * Suspends the calling thread for at least `usec` microseconds.
+     *
+     * @param usec sleep duration in microseconds
+     * @return `0` on success, or `-1` if interrupted
+     */
+    i32 sleepMicros(u32 usec) {
+        return usleep(usec);
+    }
+
+    /**
+     * Yields the calling thread to the Linux scheduler.
+     */
+    fn yieldThread() {
+        sched_yield();
+    }
+
+    /**
+     * Queries a Linux POSIX clock into a caller-allocated 16-byte `timespec` buffer.
+     *
+     * @param clockId      `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, or `CLOCK_MONOTONIC_RAW`
+     * @param timespecAddr writable address of a `{ i64 tv_sec; i64 tv_nsec; }` buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 clockGetTime(i32 clockId, u64 timespecAddr) {
+        if (timespecAddr == 0) {
+            return -1;
+        }
+        return clock_gettime(clockId, timespecAddr);
+    }
+
+    /**
+     * Fills `buflen` bytes at `bufAddr` using the Linux kernel `getrandom(2)` syscall.
+     *
+     * @param bufAddr writable destination buffer address
+     * @param buflen  byte count to fill
+     * @param flags   `GRND_*` flags (`0` for default urandom pool)
+     * @return bytes filled, or `-1` on error
+     */
+    i64 randomBytes(u64 bufAddr, bytes buflen, u32 flags) {
+        if (bufAddr == 0 || buflen == 0) {
+            return 0;
+        }
+        return getrandom(bufAddr, buflen, flags);
+    }
+
+    /**
+     * Creates a Linux `epoll` instance for scalable event multiplexing.
+     *
+     * @param flags `0` or `Linux.EPOLL_CLOEXEC`
+     * @return non-negative epoll descriptor, or `-1` on error
+     */
+    i32 createEpoll(i32 flags) {
+        return epoll_create1(flags);
+    }
+
+    /**
+     * Creates a Linux `inotify` instance for filesystem change watching.
+     *
+     * @param flags `0`, `IN_NONBLOCK`, `IN_CLOEXEC`, or their bitwise OR
+     * @return non-negative inotify descriptor, or `-1` on error
+     */
+    i32 createInotify(i32 flags) {
+        return inotify_init1(flags);
+    }
+
+    /**
+     * Adds a path watch to an existing `inotify` descriptor.
+     *
+     * @param fd   open inotify descriptor
+     * @param path filesystem path to watch
+     * @param mask `IN_*` event bitmask
+     * @return non-negative watch descriptor, or `-1` on error
+     */
+    i32 inotifyAddWatch(i32 fd, string path, u32 mask) {
+        if (fd < 0) {
+            return -1;
+        }
+        return inotify_add_watch(fd, path, mask);
+    }
+
+    /**
+     * Removes a watch descriptor from an `inotify` instance.
+     *
+     * @param fd open inotify descriptor
+     * @param wd watch descriptor returned by `inotifyAddWatch`
+     * @return `0` on success, or `-1` on error
+     */
+    i32 inotifyRemoveWatch(i32 fd, i32 wd) {
+        if (fd < 0 || wd < 0) {
+            return -1;
+        }
+        return inotify_rm_watch(fd, wd);
+    }
+
+    /**
+     * Creates a Linux socket descriptor (`socket(2)`).
+     *
+     * @param domain   address family (`AF_INET`, `AF_INET6`, `AF_UNIX`)
+     * @param sockType socket type (`SOCK_STREAM`, `SOCK_DGRAM`)
+     * @param protocol protocol number (`0` for default)
+     * @return non-negative socket descriptor, or `-1` on error
+     */
+    i32 createSocket(i32 domain, i32 sockType, i32 protocol) {
+        return socket(domain, sockType, protocol);
+    }
+
+    /**
+     * Shuts down part or all of a full-duplex socket connection.
+     *
+     * @param fd  open socket descriptor
+     * @param how `0` (read), `1` (write), or `2` (both)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 shutdownSocket(i32 fd, i32 how) {
+        if (fd < 0) {
+            return -1;
+        }
+        return shutdown(fd, how);
+    }
+
+    /**
+     * Sends up to `len` bytes over a connected socket.
+     *
+     * @param fd      connected socket descriptor
+     * @param bufAddr readable source buffer address
+     * @param len     byte count to send
+     * @param flags   `MSG_*` flags (`0` for default)
+     * @return bytes sent, or `-1` on error
+     */
+    i64 sendSocket(i32 fd, u64 bufAddr, bytes len, i32 flags) {
+        if (fd < 0 || bufAddr == 0 || len == 0) {
+            return 0;
+        }
+        return send(fd, bufAddr, len, flags);
+    }
+
+    /**
+     * Receives up to `len` bytes from a connected socket.
+     *
+     * @param fd      connected socket descriptor
+     * @param bufAddr writable destination buffer address
+     * @param len     maximum byte count to receive
+     * @param flags   `MSG_*` flags (`0` for default)
+     * @return bytes received (`0` on peer close), or `-1` on error
+     */
+    i64 recvSocket(i32 fd, u64 bufAddr, bytes len, i32 flags) {
+        if (fd < 0 || bufAddr == 0 || len == 0) {
+            return 0;
+        }
+        return recv(fd, bufAddr, len, flags);
+    }
+
+    /**
+     * Resolves a Vulkan entry-point function pointer via `libvulkan.so`.
+     *
+     * Pass `0` for `instance` to look up global loader functions such as
+     * `vkCreateInstance` or `vkEnumerateInstanceExtensionProperties`.
+     *
+     * @param instance opaque `VkInstance` handle, or `0` for global lookup
+     * @param procName exact Vulkan function name
+     * @return function pointer address as `u64`, or `0` if unsupported
+     */
+    u64 vulkanProcAddr(u64 instance, string procName) {
+        return vkGetInstanceProcAddr(instance, procName);
+    }
+
+    /**
+     * Resolves the Linux thread-local `errno` pointer function (`__errno_location`) from `libc`.
+     *
+     * Calling the resolved function returns the address of the calling thread's
+     * 32-bit `errno` slot (`int *`). Compare the value against `Linux.E*`
+     * constants (`ENOENT`, `EAGAIN`, `ETIMEDOUT`, etc.).
+     *
+     * @param libcHandle handle returned by `Linux.loadLibrary("libc.so.6", ...)`
+     * @return function address of `__errno_location`, or `0` if `libcHandle` is `0`
+     */
+    u64 errnoFunction(u64 libcHandle) {
+        if (libcHandle == 0) {
+            return 0;
+        }
+        return dlsym(libcHandle, "__errno_location");
+    }
+
+    /**
+     * Adds, modifies, or removes a descriptor watch on a Linux `epoll` instance.
+     *
+     * Encode `eventAddr` using `core.sys.EpollEvent` (`encodeX64Into` on x86_64
+     * or `encodeArm64Into` on aarch64).
+     *
+     * @param epfd      open epoll descriptor from `Linux.createEpoll`
+     * @param op        `EpollEvent.EPOLL_CTL_ADD`, `EPOLL_CTL_DEL`, or `EPOLL_CTL_MOD`
+     * @param fd        target file or socket descriptor
+     * @param eventAddr address of encoded `epoll_event` buffer (may be `0` for `DEL`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 epollControl(i32 epfd, i32 op, i32 fd, u64 eventAddr) {
+        if (epfd < 0 || fd < 0) {
+            return -1;
+        }
+        return epoll_ctl(epfd, op, fd, eventAddr);
+    }
+
+    /**
+     * Waits for ready I/O events on a Linux `epoll` instance (`epoll_wait(2)`).
+     *
+     * @param epfd       open epoll descriptor from `Linux.createEpoll`
+     * @param eventsAddr writable array of `epoll_event` structs
+     * @param maxEvents  maximum number of events to receive (must be > 0)
+     * @param timeoutMs  timeout in milliseconds (`-1` blocks indefinitely, `0` returns immediately)
+     * @return number of ready events, `0` on timeout, or `-1` on error
+     */
+    i32 epollWait(i32 epfd, u64 eventsAddr, i32 maxEvents, i32 timeoutMs) {
+        if (epfd < 0 || eventsAddr == 0 || maxEvents <= 0) {
+            return -1;
+        }
+        return epoll_wait(epfd, eventsAddr, maxEvents, timeoutMs);
+    }
+
+    /**
+     * Connects a Linux socket to a peer address encoded by `core.sys.SockAddr`.
+     *
+     * @param fd      open socket descriptor
+     * @param addr    address of a POSIX `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 connectSocket(i32 fd, u64 addr, u32 addrLen) {
+        if (fd < 0 || addr == 0 || addrLen == 0) {
+            return -1;
+        }
+        return connect(fd, addr, addrLen);
+    }
+
+    /**
+     * Binds a Linux socket to a local address encoded by `core.sys.SockAddr`.
+     *
+     * @param fd      open socket descriptor
+     * @param addr    address of a POSIX `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 bindSocket(i32 fd, u64 addr, u32 addrLen) {
+        if (fd < 0 || addr == 0 || addrLen == 0) {
+            return -1;
+        }
+        return bind(fd, addr, addrLen);
+    }
+
+    /**
+     * Marks a bound stream socket as passive to accept incoming connections.
+     *
+     * @param fd      bound socket descriptor
+     * @param backlog maximum pending connection queue length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 listenSocket(i32 fd, i32 backlog) {
+        if (fd < 0) {
+            return -1;
+        }
+        return listen(fd, backlog);
+    }
+
+    /**
+     * Accepts the next pending connection on a listening socket (`accept4(2)`).
+     *
+     * Pass `Linux.SOCK_NONBLOCK | Linux.SOCK_CLOEXEC` in `flags` to configure
+     * the accepted descriptor atomically without extra `fcntl` syscalls.
+     *
+     * @param fd          listening socket descriptor
+     * @param addr        optional writable peer `sockaddr` buffer address, or `0`
+     * @param addrLenAddr optional pointer to `u32` buffer length, or `0`
+     * @param flags       `0`, `SOCK_NONBLOCK`, `SOCK_CLOEXEC`, or their bitwise OR
+     * @return non-negative accepted client descriptor, or `-1` on error
+     */
+    i32 acceptSocket(i32 fd, u64 addr, u64 addrLenAddr, i32 flags) {
+        if (fd < 0) {
+            return -1;
+        }
+        return accept4(fd, addr, addrLenAddr, flags);
+    }
+
+    /**
+     * Sets a socket option via Linux `setsockopt(2)`.
+     *
+     * @param fd         open socket descriptor
+     * @param level      option level (for example `Linux.SOL_SOCKET`)
+     * @param optname    option name (for example `Linux.SO_REUSEADDR`)
+     * @param optvalAddr readable option value buffer address
+     * @param optlen     byte length of option value
+     * @return `0` on success, or `-1` on error
+     */
+    i32 setSocketOption(i32 fd, i32 level, i32 optname, u64 optvalAddr, u32 optlen) {
+        if (fd < 0 || optvalAddr == 0 || optlen == 0) {
+            return -1;
+        }
+        return setsockopt(fd, level, optname, optvalAddr, optlen);
+    }
+
+    /**
+     * Performs a descriptor control operation via `fcntl(2)`.
+     *
+     * @param fd  open Linux descriptor
+     * @param cmd `F_GETFD`, `F_SETFD`, `F_GETFL`, or `F_SETFL`
+     * @param arg command argument (`0` for `F_GETFD`/`F_GETFL`)
+     * @return command-dependent non-negative result, or `-1` on error
+     */
+    i32 fileControl(i32 fd, i32 cmd, i64 arg) {
+        if (fd < 0) {
+            return -1;
+        }
+        return fcntl(fd, cmd, arg);
+    }
+
+    /**
+     * Creates an anonymous unidirectional pipe with atomic flags (`pipe2(2)`).
+     *
+     * Writes `[readFd, writeFd]` as two 32-bit integers into `fdsAddr`.
+     *
+     * @param fdsAddr writable address of an 8-byte (`i32[2]`) buffer
+     * @param flags   `0`, `O_NONBLOCK`, `O_CLOEXEC`, or their bitwise OR
+     * @return `0` on success, or `-1` on error
+     */
+    i32 createPipe(u64 fdsAddr, i32 flags) {
+        if (fdsAddr == 0) {
+            return -1;
+        }
+        return pipe2(fdsAddr, flags);
+    }
+
+    /**
+     * Waits for I/O readiness across an array of `struct pollfd` entries (`poll(2)`).
+     *
+     * @param fdsAddr   address of `pollfd` array (`{ i32 fd; i16 events; i16 revents; }`)
+     * @param nfds      number of entries in `fdsAddr`
+     * @param timeoutMs timeout in milliseconds (`-1` blocks indefinitely, `0` returns immediately)
+     * @return number of ready descriptors, `0` on timeout, or `-1` on error
+     */
+    i32 pollFds(u64 fdsAddr, u32 nfds, i32 timeoutMs) {
+        if (fdsAddr == 0 && nfds > 0) {
+            return -1;
+        }
+        return poll(fdsAddr, nfds, timeoutMs);
+    }
+
+    /**
+     * Flushes modified file data and metadata to storage (`fsync(2)`).
+     *
+     * @param fd open file descriptor
+     * @return `0` on success, or `-1` on error
+     */
+    i32 syncFd(i32 fd) {
+        if (fd < 0) {
+            return -1;
+        }
+        return fsync(fd);
+    }
+
+    /**
+     * Resizes an open file to `length` bytes (`ftruncate(2)`).
+     *
+     * @param fd     open writable file descriptor
+     * @param length target file size in bytes
+     * @return `0` on success, or `-1` on error
+     */
+    i32 truncateFd(i32 fd, i64 length) {
+        if (fd < 0 || length < 0) {
+            return -1;
+        }
+        return ftruncate(fd, length);
+    }
+
+    /**
+     * Maps virtual memory pages via Linux `mmap(2)`.
+     *
+     * Pass `fd = -1` with `MAP_PRIVATE | MAP_ANONYMOUS` for anonymous memory.
+     *
+     * @param addr   preferred base address, or `0` for kernel choice
+     * @param length byte length to map (must be non-zero)
+     * @param prot   bitwise OR of `PROT_*` flags
+     * @param flags  bitwise OR of `MAP_*` flags
+     * @param fd     backing file descriptor, or `-1` for anonymous mappings
+     * @param offset page-aligned byte offset into `fd`
+     * @return mapped base address, or `Linux.MAP_FAILED` on error
+     */
+    u64 mapMemory(u64 addr, bytes length, i32 prot, i32 flags, i32 fd, i64 offset) {
+        if (length == 0) {
+            return MAP_FAILED;
+        }
+        return mmap(addr, length, prot, flags, fd, offset);
+    }
+
+    /**
+     * Unmaps a previously mapped virtual memory range (`munmap(2)`).
+     *
+     * @param addr   page-aligned base address returned by `Linux.mapMemory`
+     * @param length byte length to unmap
+     * @return `0` on success, or `-1` on error
+     */
+    i32 unmapMemory(u64 addr, bytes length) {
+        if (addr == 0 || addr == MAP_FAILED || length == 0) {
+            return -1;
+        }
+        return munmap(addr, length);
+    }
+
+    /**
+     * Changes page protection bits on a mapped memory range (`mprotect(2)`).
+     *
+     * @param addr   page-aligned base address
+     * @param length byte length of region
+     * @param prot   new `PROT_*` flag combination
+     * @return `0` on success, or `-1` on error
+     */
+    i32 protectMemory(u64 addr, bytes length, i32 prot) {
+        if (addr == 0 || addr == MAP_FAILED || length == 0) {
+            return -1;
+        }
+        return mprotect(addr, length, prot);
+    }
+
+    /**
+     * Reads up to `count` bytes at `offset` without moving the file cursor (`pread(2)`).
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr raw writable buffer address
+     * @param count   maximum bytes to read
+     * @param offset  non-negative byte offset from start of file
+     * @return bytes read (`>= 0`), or `-1` on error
+     */
+    i64 preadFd(i32 fd, u64 bufAddr, bytes count, i64 offset) {
+        if (fd < 0 || bufAddr == 0 || count == 0 || offset < 0) {
+            return 0;
+        }
+        return pread(fd, bufAddr, count, offset);
+    }
+
+    /**
+     * Writes up to `count` bytes at `offset` without moving the file cursor (`pwrite(2)`).
+     *
+     * @param fd      open POSIX file descriptor
+     * @param bufAddr raw readable buffer address
+     * @param count   number of bytes to write
+     * @param offset  non-negative byte offset from start of file
+     * @return bytes written (`>= 0`), or `-1` on error
+     */
+    i64 pwriteFd(i32 fd, u64 bufAddr, bytes count, i64 offset) {
+        if (fd < 0 || bufAddr == 0 || count == 0 || offset < 0) {
+            return 0;
+        }
+        return pwrite(fd, bufAddr, count, offset);
+    }
+
+    /**
+     * Applies or removes an advisory lock on `fd` (`flock(2)`).
+     *
+     * @param fd        open POSIX file descriptor
+     * @param operation Linux `LOCK_EX` (2), `LOCK_NB` (4), or `LOCK_UN` (8)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 flockFd(i32 fd, i32 operation) {
+        if (fd < 0) {
+            return -1;
+        }
+        return flock(fd, operation);
+    }
+
+    /**
+     * Atomically renames or replaces `to` with `from` (`rename(2)`).
+     *
+     * @param from source filesystem path
+     * @param to   destination filesystem path
+     * @return `0` on success, or `-1` on error
+     */
+    i32 renamePath(string from, string to) {
+        return rename(from, to);
+    }
+
+    /**
+     * Checks file accessibility (`access(2)`).
+     *
+     * @param path filesystem path to probe
+     * @param mode POSIX access mode (`0` for `F_OK`)
+     * @return `0` when accessible, or `-1` on error
+     */
+    i32 accessPath(string path, i32 mode) {
+        return access(path, mode);
+    }
+
+    /**
+     * Populates a Linux `struct stat` buffer for `path` (`stat(2)`).
+     *
+     * @param path        filesystem path to stat
+     * @param statBufAddr raw address of a 144-byte writable buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 statPath(string path, u64 statBufAddr) {
+        if (statBufAddr == 0) {
+            return -1;
+        }
+        return stat(path, statBufAddr);
+    }
+
+    /**
+     * Populates a Linux `struct stat` buffer for `fd` (`fstat(2)`).
+     *
+     * @param fd          open POSIX file descriptor
+     * @param statBufAddr raw address of a 144-byte writable buffer
+     * @return `0` on success, or `-1` on error
+     */
+    i32 statFd(i32 fd, u64 statBufAddr) {
+        if (fd < 0 || statBufAddr == 0) {
+            return -1;
+        }
+        return fstat(fd, statBufAddr);
+    }
+
+    /**
+     * Writes the NUL-terminated current working directory into `bufAddr` (`getcwd(3)`).
+     *
+     * @param bufAddr raw writable buffer address
+     * @param size    buffer capacity in bytes
+     * @return `bufAddr` on success, or `0` on error
+     */
+    u64 currentDir(u64 bufAddr, bytes size) {
+        if (bufAddr == 0 || size == 0) {
+            return 0;
+        }
+        return getcwd(bufAddr, size);
+    }
+
+    /**
+     * Opens a directory stream for `path` (`opendir(3)`).
+     *
+     * @param path directory path to open
+     * @return opaque `DIR *` handle as `u64`, or `0` on error
+     */
+    u64 openDir(string path) {
+        return opendir(path);
+    }
+
+    /**
+     * Reads the next `struct dirent *` pointer from `dirHandle` (`readdir(3)`).
+     *
+     * @param dirHandle opaque `DIR *` handle from `openDir`
+     * @return raw `struct dirent *` address, or `0` at end of directory
+     */
+    u64 readDirEntry(u64 dirHandle) {
+        if (dirHandle == 0) {
+            return 0;
+        }
+        return readdir(dirHandle);
+    }
+
+    /**
+     * Closes a directory stream opened by `openDir` (`closedir(3)`).
+     *
+     * @param dirHandle opaque `DIR *` handle
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeDir(u64 dirHandle) {
+        if (dirHandle == 0) {
+            return -1;
+        }
+        return closedir(dirHandle);
+    }
+
+    /**
+     * Converts a 64-bit Unix epoch second timestamp to local `struct tm` (`localtime_r(3)`).
+     *
+     * @param timeSecAddr address of a little-endian 64-bit `time_t` value
+     * @param tmBufAddr   address of a 56-byte writable `struct tm` buffer
+     * @return `tmBufAddr` on success, or `0` on error
+     */
+    u64 localTime(u64 timeSecAddr, u64 tmBufAddr) {
+        if (timeSecAddr == 0 || tmBufAddr == 0) {
+            return 0;
+        }
+        return localtime_r(timeSecAddr, tmBufAddr);
+    }
+
+    /**
+     * Copies `count` bytes from `srcAddr` to `dstAddr` (`memcpy(3)`).
+     *
+     * @param dstAddr raw destination address
+     * @param srcAddr raw source address
+     * @param count   number of bytes to copy
+     * @return `dstAddr`, or `0` if either pointer is zero or `count == 0`
+     */
+    u64 copyMemory(u64 dstAddr, u64 srcAddr, bytes count) {
+        if (dstAddr == 0 || srcAddr == 0 || count == 0) {
+            return 0;
+        }
+        return memcpy(dstAddr, srcAddr, count);
+    }
+
+    /**
+     * Spawns a POSIX thread running `startRoutine(arg)` (`pthread_create(3)`).
+     *
+     * @param threadOutAddr address of an 8-byte writable `pthread_t` output slot
+     * @param startRoutine  thread entry point receiving `arg`
+     * @param arg           opaque 64-bit argument forwarded to `startRoutine`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadCreate(u64 threadOutAddr, fn(u64) startRoutine, u64 arg) {
+        if (threadOutAddr == 0 || startRoutine == null) {
+            return EINVAL;
+        }
+        return pthread_create(threadOutAddr, 0, startRoutine, arg);
+    }
+
+    /**
+     * Blocks until the target POSIX thread terminates (`pthread_join(3)`).
+     *
+     * @param threadHandle opaque `pthread_t` handle from `threadCreate`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadJoin(u64 threadHandle) {
+        if (threadHandle == 0) {
+            return EINVAL;
+        }
+        return pthread_join(threadHandle, 0);
+    }
+
+    /**
+     * Marks a POSIX thread as detached so resources reclaim on exit (`pthread_detach(3)`).
+     *
+     * @param threadHandle opaque `pthread_t` handle from `threadCreate`
+     * @return `0` on success, or positive errno code on failure
+     */
+    i32 threadDetach(u64 threadHandle) {
+        if (threadHandle == 0) {
+            return EINVAL;
+        }
+        return pthread_detach(threadHandle);
+    }
+
+    /**
+     * Returns the calling thread's opaque `pthread_t` handle (`pthread_self(3)`).
+     *
+     * @return current thread's `pthread_t` handle
+     */
+    u64 threadSelf() {
+        return pthread_self();
+    }
+
+    /**
+     * Sleeps on `clockId` for a relative or absolute `Timespec` (`clock_nanosleep(2)`).
+     *
+     * Pass `TIMER_ABSTIME` in `flags` to wait until an absolute `CLOCK_MONOTONIC`
+     * deadline without relative-sleep drift.
+     *
+     * @param clockId         clock identifier (for example `CLOCK_MONOTONIC`)
+     * @param flags           `0` for relative sleep, or `TIMER_ABSTIME` for absolute deadline
+     * @param reqTimespecAddr address of a 16-byte `Timespec` buffer
+     * @param remTimespecAddr optional address of a 16-byte remaining buffer (or `0`)
+     * @return `0` on completion, or positive errno code on interruption or error
+     */
+    i32 clockNanoSleep(i32 clockId, i32 flags, u64 reqTimespecAddr, u64 remTimespecAddr) {
+        if (reqTimespecAddr == 0) {
+            return EINVAL;
+        }
+        return clock_nanosleep(clockId, flags, reqTimespecAddr, remTimespecAddr);
+    }
+
+    /**
+     * Suspends the calling thread for a relative `Timespec` duration (`nanosleep(2)`).
+     *
+     * @param reqTimespecAddr address of a 16-byte `Timespec` requested duration
+     * @param remTimespecAddr optional address of a 16-byte remaining buffer (or `0`)
+     * @return `0` on completion, or `-1` if interrupted
+     */
+    i32 nanoSleep(u64 reqTimespecAddr, u64 remTimespecAddr) {
+        if (reqTimespecAddr == 0) {
+            return -1;
+        }
+        return nanosleep(reqTimespecAddr, remTimespecAddr);
+    }
+
+    /**
+     * Configures per-thread Linux kernel timer slack (`prctl(PR_SET_TIMERSLACK, slackNs)`).
+     *
+     * Passing `1` minimizes kernel timer coalescing for the calling thread without
+     * requiring elevated privileges.
+     *
+     * @param slackNs desired timer slack in nanoseconds (`1` for minimum, `0` to reset default)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 setTimerSlack(u64 slackNs) {
+        return prctl(PR_SET_TIMERSLACK, slackNs, 0, 0, 0);
+    }
+
+    /**
+     * Sets a thread's Linux scheduling policy and priority (`pthread_setschedparam(3)`).
+     *
+     * @param threadHandle `pthread_t` handle
+     * @param policy       `SCHED_OTHER`, `SCHED_FIFO`, or `SCHED_RR`
+     * @param paramAddr    address of a 4-byte `struct sched_param` (`i32 sched_priority`)
+     * @return `0` on success, or positive errno code (`EPERM` if lacking `CAP_SYS_NICE`)
+     */
+    i32 threadSetSchedParam(u64 threadHandle, i32 policy, u64 paramAddr) {
+        if (threadHandle == 0 || paramAddr == 0) {
+            return EINVAL;
+        }
+        return pthread_setschedparam(threadHandle, policy, paramAddr);
+    }
+
+    /**
+     * Waits on a 32-bit futex word if `*uaddr == expected` (`SYS_futex`).
+     *
+     * @param uaddr       address of a 4-byte aligned 32-bit futex word
+     * @param expected    expected 32-bit value
+     * @param timeoutAddr optional address of a 16-byte relative `Timespec` timeout (or `0`)
+     * @return `0` on wake, or `-1` on timeout, mismatch, or interruption
+     */
+    i64 futexWait(u64 uaddr, u32 expected, u64 timeoutAddr) {
+        if (uaddr == 0) {
+            return -1;
+        }
+        i64 nr = SYS_FUTEX_X86_64;
+        #platform_linux_arm {
+            nr = SYS_FUTEX_ARM64;
+        }
+        return syscall(nr, uaddr, (u64) FUTEX_WAIT_PRIVATE, (u64) expected, timeoutAddr, 0, 0);
+    }
+
+    /**
+     * Wakes up to `count` threads waiting on a 32-bit futex word (`SYS_futex`).
+     *
+     * @param uaddr address of a 4-byte aligned 32-bit futex word
+     * @param count maximum number of waiters to wake
+     * @return number of woken waiters, or `-1` on error
+     */
+    i64 futexWake(u64 uaddr, u32 count) {
+        if (uaddr == 0 || count == 0) {
+            return -1;
+        }
+        i64 nr = SYS_FUTEX_X86_64;
+        #platform_linux_arm {
+            nr = SYS_FUTEX_ARM64;
+        }
+        return syscall(nr, uaddr, (u64) FUTEX_WAKE_PRIVATE, (u64) count, 0, 0, 0);
+    }
+
+    /**
+     * Executes a shell command string via Linux `system(3)`.
+     *
+     * Spawns `/bin/sh -c <cmd>` synchronously and returns the raw wait status.
+     * Not `#hotcode`-safe.
+     *
+     * @param cmd shell command string to execute
+     * @return wait status from `system(3)`, or `-1` on spawn error
+     */
+    i32 runShell(string cmd) {
+        return system(cmd);
+    }
+
+    /**
+     * Queries a socket option value via Linux `getsockopt(2)`.
+     *
+     * @param fd         open socket descriptor
+     * @param level      option namespace (for example `Linux.SOL_SOCKET`)
+     * @param optname    option name (for example `Linux.SO_ERROR`)
+     * @param optvalAddr raw address of output value buffer
+     * @param optlenAddr raw address of `socklen_t` in/out length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 getSocketOption(i32 fd, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr) {
+        if (fd < 0 || optvalAddr == 0 || optlenAddr == 0) {
+            return -1;
+        }
+        return getsockopt(fd, level, optname, optvalAddr, optlenAddr);
+    }
+
+    /**
+     * Retrieves the local bound socket address via Linux `getsockname(2)`.
+     *
+     * @param fd          open socket descriptor
+     * @param addr        raw address of output `sockaddr` buffer
+     * @param addrLenAddr raw address of `socklen_t` in/out length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 getSocketName(i32 fd, u64 addr, u64 addrLenAddr) {
+        if (fd < 0 || addr == 0 || addrLenAddr == 0) {
+            return -1;
+        }
+        return getsockname(fd, addr, addrLenAddr);
+    }
+
+    /**
+     * Resolves a host name and service string into a linked list of `addrinfo` records.
+     *
+     * Caller must release the returned list via `Linux.freeAddrInfo` when `0` is returned.
+     *
+     * @param node       host name or IP literal
+     * @param service    port number or service name
+     * @param hintsAddr  raw address of `struct addrinfo` hints (or `0`)
+     * @param resOutAddr raw address of `u64` slot receiving `struct addrinfo *`
+     * @return `0` on success, or a non-zero `EAI_*` error code
+     */
+    i32 getAddrInfo(string node, string service, u64 hintsAddr, u64 resOutAddr) {
+        if (resOutAddr == 0) {
+            return -1;
+        }
+        return getaddrinfo(node, service, hintsAddr, resOutAddr);
+    }
+
+    /**
+     * Frees a `struct addrinfo` linked list returned by `Linux.getAddrInfo`.
+     *
+     * @param resAddr raw address of the head `struct addrinfo` node (no-op if `0`)
+     */
+    fn freeAddrInfo(u64 resAddr) {
+        if (resAddr == 0) {
+            return;
+        }
+        freeaddrinfo(resAddr);
+    }
+
+    /**
+     * Parses a decimal floating-point number from a NUL-terminated ASCII buffer via `strtod(3)`.
+     *
+     * @param nptrAddr   raw address of NUL-terminated input bytes
+     * @param endptrAddr raw address of `u64` slot receiving the end pointer (or `0`)
+     * @return parsed `f64` value (or `0.0` if `nptrAddr == 0`)
+     */
+    f64 parseDouble(u64 nptrAddr, u64 endptrAddr) {
+        if (nptrAddr == 0) {
+            return 0.0;
+        }
+        return strtod(nptrAddr, endptrAddr);
+    }
+}

@@ -1,0 +1,1412 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.sys
+
+/**
+ * Direct Windows DLL system binding layer (`kernel32.dll`, `ws2_32.dll`,
+ * `bcrypt.dll`, and `vulkan-1.dll`).
+ *
+ * Use `Windows` when implementing zero-Clang, pure-Vex platform bindings for
+ * Windows x86_64 and arm64 -- covering DLL loading (`LoadLibraryA` /
+ * `GetProcAddress`), Win32 file and directory handles, high-resolution
+ * `QueryPerformanceCounter` timing, cryptographic randomness (`BCryptGenRandom`),
+ * Winsock2 sockets, and Vulkan loader lookup. Prefer higher-level `core.io.*`
+ * and `core.graphics.*` classes in application code.
+ *
+ * How it works: declares class-private `#extern` blocks targeting core Windows
+ * system DLLs (`kernel32.dll`, `ws2_32.dll`, `bcrypt.dll`, `vulkan-1.dll`)
+ * paired with Win32 ABI constants and thin public Vex wrappers. Native PE
+ * backends emit Import Address Table (IAT) entries directly, while VM/JIT
+ * backends resolve symbols via `LoadLibraryA`/`GetProcAddress`.
+ *
+ * ## Win32 PE ABI vs. POSIX & `x86_64` vs. `arm64`
+ *
+ * | Dimension | Windows `x86_64` (`Win64`) | Windows `arm64` (`AAPCS64`) | macOS / Linux Counterpart |
+ * | --- | --- | --- | --- |
+ * | System DLLs | `kernel32.dll`, `ws2_32.dll`, `bcrypt.dll`, `ucrtbase.dll`, `vulkan-1.dll` | Same | macOS `libSystem.B.dylib`; Linux `libc.so`/`libdl.so` |
+ * | Calling convention | `rcx, rdx, r8, r9` + stack after 32B shadow space | `x0..x7` (`AAPCS64`) | `SysV AMD64` / `AAPCS64` |
+ * | Handles | 64-bit `HANDLE`/`SOCKET` (`INVALID_* = ~0`) | Same | 32-bit `i32` fd (`-1` invalid) |
+ * | Error state | `GetLastError()` (`u32`) / `WSAGetLastError()` (`WSA*` +10000) | Same | TLS `errno` (`__error` / `__errno_location`) |
+ * | Epoch / clock | `FILETIME` 100ns ticks since `1601-01-01` + `QueryPerformanceCounter` | Same | Unix `1970-01-01` + `clock_gettime` |
+ * | Path APIs | ANSI `*A` bound here (`*W` UTF-16 needed for `\\?\` long paths) | Same | UTF-8 byte strings |
+ * | `struct sockaddr_in` | 16 bytes with `u16 sin_family` (little-endian) | Same | Darwin `u8 sin_len, u8 sin_family` |
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`,
+ * never constructed). Raw Win32 `HANDLE` (`u64`), `HMODULE` (`u64`), and
+ * `SOCKET` (`u64`) values are owned outside Vex arenas; callers must pair
+ * every `loadLibrary` with `freeLibrary`, every `openFile` with `closeHandle`,
+ * and every `createSocket` with `closeSocket`. Not `#hotcode`-safe (invokes
+ * Win32 kernel and DLL loader APIs).
+ *
+ * Scope and Limitations:
+ * - Windows PE targets only (uses Win32 `INVALID_HANDLE_VALUE`, `GENERIC_*`,
+ *   `CREATE_*`, and Winsock2 constants).
+ * - All `#extern` DLL declarations are strictly class-private to `Windows`.
+ * - Supported by VM/JIT/PE (IAT / `LoadLibraryA`) and by the C23 backend
+ *   via lazy `vex_dyn_resolve` (`LoadLibraryA`/`GetProcAddress`) wrappers.
+ * - ANSI (`*A`) Win32 entry points are bound here for ASCII/UTF-8 paths;
+ *   full Unicode long-path (`\\?\`) support requires UTF-16 (`*W`) wrappers.
+ *
+ * Example:
+ * ```vex
+ * u64 mod = Windows.loadLibrary("kernel32.dll");
+ * u64 sym = Windows.lookupSymbol(mod, "GetCurrentProcessId");
+ * u32 pid = Windows.processId();
+ * Windows.freeLibrary(mod);
+ * ```
+ *
+ * @see vex.sys.MacOS
+ * @see vex.sys.Linux
+ */
+#platform_windows
+class Windows {
+    /**
+     * Invalid Win32 `HANDLE` sentinel (`(u64)-1` / `0xFFFFFFFFFFFFFFFF`; POSIX uses `-1`).
+     */
+    #final u64 INVALID_HANDLE_VALUE = 18446744073709551615;
+    /**
+     * Invalid Winsock2 `SOCKET` sentinel (`(u64)-1` / `0xFFFFFFFFFFFFFFFF`; POSIX uses `-1`).
+     */
+    #final u64 INVALID_SOCKET = 18446744073709551615;
+
+    /**
+     * Request read access in `CreateFileA` (`0x80000000`; POSIX `O_RDONLY=0`).
+     */
+    #final u32 GENERIC_READ = 2147483648;
+    /**
+     * Request write access in `CreateFileA` (`0x40000000`; POSIX `O_WRONLY=1`).
+     */
+    #final u32 GENERIC_WRITE = 1073741824;
+    /**
+     * Allow concurrent readers on an open Win32 handle (`0x1`).
+     */
+    #final u32 FILE_SHARE_READ = 1;
+    /**
+     * Allow concurrent writers on an open Win32 handle (`0x2`).
+     */
+    #final u32 FILE_SHARE_WRITE = 2;
+    /**
+     * Default normal file attribute flag (`0x80`).
+     */
+    #final u32 FILE_ATTRIBUTE_NORMAL = 128;
+
+    /**
+     * Create file only if it does not exist (`1`; like POSIX `O_CREAT|O_EXCL`).
+     */
+    #final u32 CREATE_NEW = 1;
+    /**
+     * Create or overwrite/truncate existing file (`2`; like POSIX `O_CREAT|O_TRUNC`).
+     */
+    #final u32 CREATE_ALWAYS = 2;
+    /**
+     * Open existing file only (`3`; default POSIX open without `O_CREAT`).
+     */
+    #final u32 OPEN_EXISTING = 3;
+    /**
+     * Open existing file or create a new one (`4`; like POSIX `O_CREAT`).
+     */
+    #final u32 OPEN_ALWAYS = 4;
+    /**
+     * Open existing file and truncate to 0 bytes (`5`; like POSIX `O_TRUNC`).
+     */
+    #final u32 TRUNCATE_EXISTING = 5;
+
+    /**
+     * Use Windows system-preferred CSPRNG in `BCryptGenRandom` (`0x2`).
+     */
+    #final u32 BCRYPT_USE_SYSTEM_PREFERRED_RNG = 2;
+
+    /**
+     * IPv4 socket family (`2`; same on macOS and Linux).
+     */
+    #final i32 AF_INET = 2;
+    /**
+     * IPv6 socket family (`23`; differs from macOS `30` and Linux `10`).
+     */
+    #final i32 AF_INET6 = 23;
+    /**
+     * Stream socket type (TCP; `1` on Windows, macOS, and Linux).
+     */
+    #final i32 SOCK_STREAM = 1;
+    /**
+     * Datagram socket type (UDP; `2` on Windows, macOS, and Linux).
+     */
+    #final i32 SOCK_DGRAM = 2;
+    /**
+     * Socket-level option namespace (`0xFFFF`; matches macOS `0xFFFF`, differs from Linux `1`).
+     */
+    #final i32 SOL_SOCKET = 65535;
+    /**
+     * Allow local address reuse (`4`; matches macOS `4`, differs from Linux `2`).
+     */
+    #final i32 SO_REUSEADDR = 4;
+    /**
+     * Unspecified address family for `getaddrinfo` hints (`0`).
+     */
+    #final i32 AF_UNSPEC = 0;
+    /**
+     * Socket send timeout option (`0x1005` = `4101`).
+     */
+    #final i32 SO_SNDTIMEO = 4101;
+    /**
+     * Socket receive timeout option (`0x1006` = `4102`).
+     */
+    #final i32 SO_RCVTIMEO = 4102;
+    /**
+     * Pending socket error option (`0x1007` = `4103`).
+     */
+    #final i32 SO_ERROR = 4103;
+    /**
+     * Winsock `ioctlsocket` command to toggle non-blocking mode (`0x8004667E`).
+     */
+    #final u32 FIONBIO = 2147772030;
+    /**
+     * `WSAPoll` readable event flag (`POLLRDNORM | POLLRDBAND` = `0x0300` = `768`).
+     */
+    #final i32 POLLIN = 768;
+    /**
+     * `WSAPoll` writable event flag (`POLLWRNORM` = `0x0010` = `16`).
+     */
+    #final i32 POLLOUT = 16;
+
+    /**
+     * Win32 success status (`0`).
+     */
+    #final u32 ERROR_SUCCESS = 0;
+    /**
+     * File not found (`2`; matches POSIX `ENOENT=2`).
+     */
+    #final u32 ERROR_FILE_NOT_FOUND = 2;
+    /**
+     * Parent directory path not found (`3`).
+     */
+    #final u32 ERROR_PATH_NOT_FOUND = 3;
+    /**
+     * Permission denied (`5`; POSIX `EACCES=13` / `EPERM=1`).
+     */
+    #final u32 ERROR_ACCESS_DENIED = 5;
+    /**
+     * Invalid kernel handle (`6`; POSIX `EBADF=9`).
+     */
+    #final u32 ERROR_INVALID_HANDLE = 6;
+    /**
+     * Out of memory (`8`; POSIX `ENOMEM=12`).
+     */
+    #final u32 ERROR_NOT_ENOUGH_MEMORY = 8;
+    /**
+     * Pipe was closed by peer (`109`; POSIX `EPIPE=32`).
+     */
+    #final u32 ERROR_BROKEN_PIPE = 109;
+    /**
+     * File or object already exists (`183`; POSIX `EEXIST=17`).
+     */
+    #final u32 ERROR_ALREADY_EXISTS = 183;
+    /**
+     * Overlapped async I/O operation still in progress (`997`).
+     */
+    #final u32 ERROR_IO_PENDING = 997;
+
+    /**
+     * Non-blocking socket would block (`10035`; macOS `35`, Linux `11`).
+     */
+    #final i32 WSAEWOULDBLOCK = 10035;
+    /**
+     * Socket reset by remote peer (`10054`; macOS `54`, Linux `104`).
+     */
+    #final i32 WSAECONNRESET = 10054;
+    /**
+     * Socket operation timed out (`10060`; macOS `60`, Linux `110`).
+     */
+    #final i32 WSAETIMEDOUT = 10060;
+    /**
+     * Connection refused by peer (`10061`; macOS `61`, Linux `111`).
+     */
+    #final i32 WSAECONNREFUSED = 10061;
+
+    /**
+     * Commit backing storage in `VirtualAlloc` (`0x1000`).
+     */
+    #final u32 MEM_COMMIT = 4096;
+    /**
+     * Reserve virtual address range in `VirtualAlloc` (`0x2000`).
+     */
+    #final u32 MEM_RESERVE = 8192;
+    /**
+     * Release physical backing pages in `VirtualFree` (`0x4000`).
+     */
+    #final u32 MEM_DECOMMIT = 16384;
+    /**
+     * Release reserved virtual region in `VirtualFree` (`0x8000`).
+     */
+    #final u32 MEM_RELEASE = 32768;
+    /**
+     * Disable all access to committed pages (`0x1`; POSIX `PROT_NONE=0`).
+     */
+    #final u32 PAGE_NOACCESS = 1;
+    /**
+     * Read-only page protection (`0x2`; POSIX `PROT_READ=1`).
+     */
+    #final u32 PAGE_READONLY = 2;
+    /**
+     * Read-write page protection (`0x4`; POSIX `PROT_READ|PROT_WRITE=3`).
+     */
+    #final u32 PAGE_READWRITE = 4;
+    /**
+     * Execute-read page protection (`0x20`; POSIX `PROT_READ|PROT_EXEC=5`).
+     */
+    #final u32 PAGE_EXECUTE_READ = 32;
+    /**
+     * Execute-read-write page protection (`0x40`; POSIX `PROT_READ|PROT_WRITE|PROT_EXEC=7`).
+     */
+    #final u32 PAGE_EXECUTE_READWRITE = 64;
+    /**
+     * Infinite wait timeout constant for `WaitForSingleObject` / `WaitOnAddress` (`0xFFFFFFFF`).
+     */
+    #final u32 INFINITE = 4294967295;
+    /**
+     * Wait completed because the target object became signaled (`0`).
+     */
+    #final u32 WAIT_OBJECT_0 = 0;
+    /**
+     * Wait elapsed before the target object became signaled (`258`).
+     */
+    #final u32 WAIT_TIMEOUT = 258;
+    /**
+     * Flag for `CreateWaitableTimerExW` requesting high-resolution timer support (`2`).
+     */
+    #final u32 CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 2;
+    /**
+     * Standard access mask granting full timer rights (`0x1F0003`).
+     */
+    #final u32 TIMER_ALL_ACCESS = 2031619;
+    /**
+     * Above-normal Win32 thread priority (`2`).
+     */
+    #final i32 THREAD_PRIORITY_HIGHEST = 2;
+    /**
+     * Time-critical Win32 thread priority (`15`).
+     */
+    #final i32 THREAD_PRIORITY_TIME_CRITICAL = 15;
+
+    #extern "kernel32.dll" {
+        u64 LoadLibraryA(string libFileName);
+        u64 LoadLibraryW(u64 wideLibFileNameAddr);
+        u64 GetProcAddress(u64 moduleHandle, string procName);
+        i32 FreeLibrary(u64 moduleHandle);
+        u64 CreateFileA(string fileName, u32 desiredAccess, u32 shareMode,
+                        u64 secAttrs, u32 creationDisposition, u32 flagsAndAttrs,
+                        u64 templateFile);
+        u64 CreateFileW(u64 wideFileNameAddr, u32 desiredAccess, u32 shareMode,
+                        u64 secAttrs, u32 creationDisposition, u32 flagsAndAttrs,
+                        u64 templateFile);
+        i32 ReadFile(u64 fileHandle, u64 bufAddr, u32 bytesToRead,
+                     u64 bytesReadAddr, u64 overlappedAddr);
+        i32 WriteFile(u64 fileHandle, u64 bufAddr, u32 bytesToWrite,
+                      u64 bytesWrittenAddr, u64 overlappedAddr);
+        i32 FlushFileBuffers(u64 fileHandle);
+        i32 CloseHandle(u64 handle);
+        i32 DeleteFileA(string fileName);
+        i32 DeleteFileW(u64 wideFileNameAddr);
+        i32 CreateDirectoryA(string pathName, u64 secAttrs);
+        i32 CreateDirectoryW(u64 widePathAddr, u64 secAttrs);
+        i32 RemoveDirectoryA(string pathName);
+        i32 RemoveDirectoryW(u64 widePathAddr);
+        u64 VirtualAlloc(u64 addr, bytes size, u32 allocType, u32 protect);
+        i32 VirtualFree(u64 addr, bytes size, u32 freeType);
+        i32 VirtualProtect(u64 addr, bytes size, u32 newProtect, u64 oldProtectAddr);
+        u64 CreateIoCompletionPort(u64 fileHandle, u64 existingPort,
+                                   u64 completionKey, u32 numConcurrentThreads);
+        i32 GetQueuedCompletionStatus(u64 completionPort, u64 bytesTransferredAddr,
+                                      u64 completionKeyAddr, u64 overlappedPtrAddr,
+                                      u32 timeoutMs);
+        u32 GetCurrentProcessId();
+        u32 GetCurrentThreadId();
+        fn Sleep(u32 dwMilliseconds);
+        i32 SwitchToThread();
+        i32 QueryPerformanceCounter(u64 counterAddr);
+        i32 QueryPerformanceFrequency(u64 freqAddr);
+        fn GetSystemTimeAsFileTime(u64 fileTimeAddr);
+        fn GetLocalTime(u64 sysTimeAddr);
+        u32 GetLastError();
+        i32 MoveFileExA(string existingName, string newName, u32 flags);
+        u32 GetFileAttributesA(string path);
+        u32 GetCurrentDirectoryA(u32 bufLen, u64 bufAddr);
+        i32 SetFilePointerEx(u64 handle, i64 dist, u64 newPosAddr, u32 moveMethod);
+        i32 SetEndOfFile(u64 handle);
+        i32 GetFileSizeEx(u64 handle, u64 sizeAddr);
+        i32 LockFileEx(u64 handle, u32 flags, u32 reserved, u32 nLo, u32 nHi, u64 ovAddr);
+        i32 UnlockFileEx(u64 handle, u32 reserved, u32 nLo, u32 nHi, u64 ovAddr);
+        u64 FindFirstFileA(string pattern, u64 findDataAddr);
+        i32 FindNextFileA(u64 findHandle, u64 findDataAddr);
+        i32 FindClose(u64 findHandle);
+        u64 CreateThread(u64 secAttrs, bytes stackSize, fn(u64) startRoutine, u64 param, u32 flags, u64 tidOutAddr);
+        u32 WaitForSingleObject(u64 handle, u32 timeoutMs);
+        u64 GetCurrentThread();
+        i32 SetThreadPriority(u64 threadHandle, i32 priority);
+        u64 CreateWaitableTimerExW(u64 secAttrs, u64 nameAddr, u32 flags, u32 desiredAccess);
+        i32 SetWaitableTimerEx(u64 timerHandle, u64 dueTimeAddr, i32 periodMs, u64 completionRoutine, u64 arg, u64 reason, u32 tolerableDelayMs);
+    }
+
+    #extern "API-MS-Win-Core-Synch-l1-2-0.dll" {
+        i32 WaitOnAddress(u64 addr, u64 compareAddr, bytes size, u32 timeoutMs);
+        fn WakeByAddressSingle(u64 addr);
+    }
+
+    #extern "bcrypt.dll" {
+        i32 BCryptGenRandom(u64 algHandle, u64 bufAddr, u32 bufLen, u32 flags);
+    }
+
+    #extern "ws2_32.dll" {
+        i32 WSAStartup(u32 versionRequested, u64 wsaDataAddr);
+        i32 WSACleanup();
+        i32 WSAGetLastError();
+        u64 socket(i32 af, i32 sockType, i32 protocol);
+        i32 connect(u64 sock, u64 addr, i32 addrLen);
+        i32 bind(u64 sock, u64 addr, i32 addrLen);
+        i32 listen(u64 sock, i32 backlog);
+        u64 accept(u64 sock, u64 addr, u64 addrLenAddr);
+        i32 setsockopt(u64 sock, i32 level, i32 optname, u64 optvalAddr, u32 optlen);
+        i32 getsockopt(u64 sock, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr);
+        i32 getsockname(u64 sock, u64 addr, u64 addrLenAddr);
+        i32 getaddrinfo(string node, string service, u64 hintsAddr, u64 resOutAddr);
+        fn freeaddrinfo(u64 resAddr);
+        i32 ioctlsocket(u64 sock, u32 cmd, u64 argpAddr);
+        i32 WSAPoll(u64 fdArrayAddr, u32 fds, i32 timeoutMs);
+        i32 closesocket(u64 sock);
+        i32 shutdown(u64 sock, i32 how);
+        i32 send(u64 sock, u64 bufAddr, i32 len, i32 flags);
+        i32 recv(u64 sock, u64 bufAddr, i32 len, i32 flags);
+    }
+
+    #extern "ucrtbase.dll" {
+        string getenv(string name);
+        i32 system(string cmd);
+        f64 strtod(u64 nptrAddr, u64 endptrAddr);
+        u64 memcpy(u64 dstAddr, u64 srcAddr, bytes count);
+    }
+
+    #extern "vulkan-1.dll" {
+        u64 vkGetInstanceProcAddr(u64 instance, string pName);
+    }
+
+    /**
+     * Loads a Windows DLL into the current process address space (`LoadLibraryA`).
+     *
+     * @param dllName DLL filename or path (for example `"kernel32.dll"`)
+     * @return opaque `HMODULE` handle as `u64`, or `0` on failure
+     */
+    u64 loadLibrary(string dllName) {
+        return LoadLibraryA(dllName);
+    }
+
+    /**
+     * Resolves an exported function or variable address from a loaded DLL.
+     *
+     * @param moduleHandle `HMODULE` returned by `Windows.loadLibrary`
+     * @param procName     exact exported C symbol name
+     * @return symbol address as `u64`, or `0` if not found
+     */
+    u64 lookupSymbol(u64 moduleHandle, string procName) {
+        if (moduleHandle == 0) {
+            return 0;
+        }
+        return GetProcAddress(moduleHandle, procName);
+    }
+
+    /**
+     * Decrements the reference count of a loaded DLL (`FreeLibrary`).
+     *
+     * No-op returning `true` when `moduleHandle` is `0`.
+     *
+     * @param moduleHandle `HMODULE` returned by `Windows.loadLibrary`
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool freeLibrary(u64 moduleHandle) {
+        if (moduleHandle == 0) {
+            return true;
+        }
+        return FreeLibrary(moduleHandle) != 0;
+    }
+
+    /**
+     * Opens or creates a Win32 file handle (`CreateFileA`).
+     *
+     * @param path                file path
+     * @param desiredAccess       `GENERIC_READ`, `GENERIC_WRITE`, or their bitwise OR
+     * @param shareMode           `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, or `0`
+     * @param creationDisposition `CREATE_ALWAYS`, `OPEN_EXISTING`, `OPEN_ALWAYS`, etc.
+     * @return valid Win32 `HANDLE`, or `Windows.INVALID_HANDLE_VALUE` on failure
+     */
+    u64 openFile(string path, u32 desiredAccess, u32 shareMode, u32 creationDisposition) {
+        return CreateFileA(path, desiredAccess, shareMode, 0,
+                           creationDisposition, FILE_ATTRIBUTE_NORMAL, 0);
+    }
+
+    /**
+     * Reads up to `bytesToRead` bytes from a Win32 file handle (`ReadFile`).
+     *
+     * @param fileHandle    open Win32 file `HANDLE`
+     * @param bufAddr       writable destination buffer address
+     * @param bytesToRead   maximum bytes to read
+     * @param bytesReadAddr address of a `u32` receiving the actual byte count
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool readHandle(u64 fileHandle, u64 bufAddr, u32 bytesToRead, u64 bytesReadAddr) {
+        if (fileHandle == 0 || fileHandle == INVALID_HANDLE_VALUE || bufAddr == 0) {
+            return false;
+        }
+        return ReadFile(fileHandle, bufAddr, bytesToRead, bytesReadAddr, 0) != 0;
+    }
+
+    /**
+     * Writes up to `bytesToWrite` bytes to a Win32 file handle (`WriteFile`).
+     *
+     * @param fileHandle       open Win32 file `HANDLE`
+     * @param bufAddr          readable source buffer address
+     * @param bytesToWrite     byte count to write
+     * @param bytesWrittenAddr address of a `u32` receiving the actual byte count
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool writeHandle(u64 fileHandle, u64 bufAddr, u32 bytesToWrite, u64 bytesWrittenAddr) {
+        if (fileHandle == 0 || fileHandle == INVALID_HANDLE_VALUE || bufAddr == 0) {
+            return false;
+        }
+        return WriteFile(fileHandle, bufAddr, bytesToWrite, bytesWrittenAddr, 0) != 0;
+    }
+
+    /**
+     * Closes a Win32 kernel `HANDLE` (`CloseHandle`).
+     *
+     * No-op returning `true` when `handle` is `0` or `INVALID_HANDLE_VALUE`.
+     *
+     * @param handle open Win32 kernel handle
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool closeHandle(u64 handle) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE) {
+            return true;
+        }
+        return CloseHandle(handle) != 0;
+    }
+
+    /**
+     * Deletes a file at `path` (`DeleteFileA`).
+     *
+     * @param path file path
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool removeFile(string path) {
+        return DeleteFileA(path) != 0;
+    }
+
+    /**
+     * Creates a directory at `path` (`CreateDirectoryA`).
+     *
+     * @param path directory path to create
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool createDir(string path) {
+        return CreateDirectoryA(path, 0) != 0;
+    }
+
+    /**
+     * Removes an empty directory at `path` (`RemoveDirectoryA`).
+     *
+     * @param path empty directory path
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool removeDir(string path) {
+        return RemoveDirectoryA(path) != 0;
+    }
+
+    /**
+     * Looks up a process environment variable by name (`ucrtbase.dll` `getenv`).
+     *
+     * @param name environment variable name
+     * @return value string, or `null` if not set
+     */
+    string getEnv(string name) {
+        return getenv(name);
+    }
+
+    /**
+     * Returns the current Windows process identifier (`GetCurrentProcessId`).
+     *
+     * @return process ID
+     */
+    u32 processId() {
+        return GetCurrentProcessId();
+    }
+
+    /**
+     * Returns the calling thread identifier (`GetCurrentThreadId`).
+     *
+     * @return thread ID
+     */
+    u32 threadId() {
+        return GetCurrentThreadId();
+    }
+
+    /**
+     * Suspends the calling thread for at least `ms` milliseconds (`Sleep`).
+     *
+     * @param ms sleep duration in milliseconds
+     */
+    fn sleepMillis(u32 ms) {
+        Sleep(ms);
+    }
+
+    /**
+     * Yields execution to another ready thread on the current processor (`SwitchToThread`).
+     *
+     * @return `true` if another thread was scheduled, `false` otherwise
+     */
+    bool yieldThread() {
+        return SwitchToThread() != 0;
+    }
+
+    /**
+     * Queries the high-resolution Win32 performance counter into `counterAddr`.
+     *
+     * @param counterAddr writable address of an `i64` tick counter
+     * @return `true` on success, `false` on error
+     */
+    bool queryPerfCounter(u64 counterAddr) {
+        if (counterAddr == 0)
+            return false;
+        return QueryPerformanceCounter(counterAddr) != 0;
+    }
+
+    /**
+     * Queries the high-resolution Win32 performance counter frequency into `freqAddr`.
+     *
+     * @param freqAddr writable address of an `i64` counts-per-second value
+     * @return `true` on success, `false` on error
+     */
+    bool queryPerfFrequency(u64 freqAddr) {
+        if (freqAddr == 0) {
+            return false;
+        }
+        return QueryPerformanceFrequency(freqAddr) != 0;
+    }
+
+    /**
+     * Writes the current UTC system time as a 64-bit Win32 `FILETIME` (100ns
+     * ticks since 1601-01-01) into `fileTimeAddr`.
+     *
+     * No-op when `fileTimeAddr == 0`.
+     *
+     * @param fileTimeAddr writable 8-byte destination buffer address
+     */
+    fn systemTimeAsFileTime(u64 fileTimeAddr) {
+        if (fileTimeAddr == 0) {
+            return;
+        }
+        GetSystemTimeAsFileTime(fileTimeAddr);
+    }
+
+    /**
+     * Returns the calling thread's last Win32 error code (`GetLastError`).
+     *
+     * @return Win32 error code
+     */
+    u32 lastError() {
+        return GetLastError();
+    }
+
+    /**
+     * Fills `bufLen` bytes at `bufAddr` with cryptographically secure random bytes
+     * using the system-preferred CNG RNG (`BCryptGenRandom`).
+     *
+     * @param bufAddr writable destination buffer address
+     * @param bufLen  number of random bytes to generate
+     * @return `true` when `NTSTATUS == 0`, `false` on error
+     */
+    bool randomBytes(u64 bufAddr, u32 bufLen) {
+        if (bufAddr == 0 || bufLen == 0) {
+            return false;
+        }
+        return BCryptGenRandom(0, bufAddr, bufLen, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+    }
+
+    /**
+     * Initializes Winsock2 (`WSAStartup`).
+     *
+     * @param versionRequested packed Winsock version word (for example `514` for 2.2)
+     * @param wsaDataAddr      writable address of a `WSADATA` struct buffer
+     * @return `0` on success, or Winsock error code
+     */
+    i32 wsaStartup(u32 versionRequested, u64 wsaDataAddr) {
+        if (wsaDataAddr == 0) {
+            return -1;
+        }
+        return WSAStartup(versionRequested, wsaDataAddr);
+    }
+
+    /**
+     * Terminates use of Winsock2 (`WSACleanup`).
+     *
+     * @return `0` on success, or `SOCKET_ERROR` (`-1`)
+     */
+    i32 wsaCleanup() {
+        return WSACleanup();
+    }
+
+    /**
+     * Creates a Winsock2 socket handle (`socket`).
+     *
+     * @param af       address family (`AF_INET` or `AF_INET6`)
+     * @param sockType socket type (`SOCK_STREAM` or `SOCK_DGRAM`)
+     * @param protocol protocol number (`0` for default)
+     * @return valid `SOCKET` handle, or `Windows.INVALID_SOCKET` on error
+     */
+    u64 createSocket(i32 af, i32 sockType, i32 protocol) {
+        return socket(af, sockType, protocol);
+    }
+
+    /**
+     * Closes a Winsock2 socket handle (`closesocket`).
+     *
+     * No-op returning `0` when `sock` is `INVALID_SOCKET`.
+     *
+     * @param sock open Winsock2 socket handle
+     * @return `0` on success, or `-1` on error
+     */
+    i32 closeSocket(u64 sock) {
+        if (sock == INVALID_SOCKET) {
+            return 0;
+        }
+        return closesocket(sock);
+    }
+
+    /**
+     * Shuts down part or all of a full-duplex Winsock2 socket.
+     *
+     * @param sock open Winsock2 socket handle
+     * @param how  `0` (`SD_RECEIVE`), `1` (`SD_SEND`), or `2` (`SD_BOTH`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 shutdownSocket(u64 sock, i32 how) {
+        if (sock == INVALID_SOCKET) {
+            return -1;
+        }
+        return shutdown(sock, how);
+    }
+
+    /**
+     * Sends up to `len` bytes over a connected Winsock2 socket.
+     *
+     * @param sock    connected Winsock2 socket handle
+     * @param bufAddr readable source buffer address
+     * @param len     byte count to send
+     * @param flags   Winsock send flags (`0` for default)
+     * @return bytes sent, or `-1` on error
+     */
+    i32 sendSocket(u64 sock, u64 bufAddr, i32 len, i32 flags) {
+        if (sock == INVALID_SOCKET || bufAddr == 0 || len <= 0) {
+            return 0;
+        }
+        return send(sock, bufAddr, len, flags);
+    }
+
+    /**
+     * Receives up to `len` bytes from a connected Winsock2 socket.
+     *
+     * @param sock    connected Winsock2 socket handle
+     * @param bufAddr writable destination buffer address
+     * @param len     maximum byte count to receive
+     * @param flags   Winsock receive flags (`0` for default)
+     * @return bytes received (`0` on peer close), or `-1` on error
+     */
+    i32 recvSocket(u64 sock, u64 bufAddr, i32 len, i32 flags) {
+        if (sock == INVALID_SOCKET || bufAddr == 0 || len <= 0) {
+            return 0;
+        }
+        return recv(sock, bufAddr, len, flags);
+    }
+
+    /**
+     * Resolves a Vulkan entry-point function pointer via `vulkan-1.dll`.
+     *
+     * Pass `0` for `instance` to look up global loader functions such as
+     * `vkCreateInstance`.
+     *
+     * @param instance opaque `VkInstance` handle, or `0` for global lookup
+     * @param procName exact Vulkan function name
+     * @return function pointer address as `u64`, or `0` if unsupported
+     */
+    u64 vulkanProcAddr(u64 instance, string procName) {
+        return vkGetInstanceProcAddr(instance, procName);
+    }
+
+    /**
+     * Loads a Windows DLL using a null-terminated UTF-16LE path (`LoadLibraryW`).
+     *
+     * @param widePathAddr address of null-terminated UTF-16LE DLL path
+     * @return opaque `HMODULE` handle as `u64`, or `0` on failure
+     */
+    u64 loadLibraryWide(u64 widePathAddr) {
+        if (widePathAddr == 0) {
+            return 0;
+        }
+        return LoadLibraryW(widePathAddr);
+    }
+
+    /**
+     * Opens or creates a Win32 file using a null-terminated UTF-16LE path (`CreateFileW`).
+     *
+     * Supports full Unicode filenames and `\\?\` extended-length paths.
+     *
+     * @param widePathAddr        address of null-terminated UTF-16LE file path
+     * @param desiredAccess       `GENERIC_READ`, `GENERIC_WRITE`, or their bitwise OR
+     * @param shareMode           `FILE_SHARE_READ`, `FILE_SHARE_WRITE`, or `0`
+     * @param creationDisposition `CREATE_ALWAYS`, `OPEN_EXISTING`, `OPEN_ALWAYS`, etc.
+     * @return valid Win32 `HANDLE`, or `Windows.INVALID_HANDLE_VALUE` on failure
+     */
+    u64 openFileWide(u64 widePathAddr, u32 desiredAccess, u32 shareMode, u32 creationDisposition) {
+        if (widePathAddr == 0) {
+            return INVALID_HANDLE_VALUE;
+        }
+        return CreateFileW(widePathAddr, desiredAccess, shareMode, 0,
+                           creationDisposition, FILE_ATTRIBUTE_NORMAL, 0);
+    }
+
+    /**
+     * Deletes a file using a null-terminated UTF-16LE path (`DeleteFileW`).
+     *
+     * @param widePathAddr address of null-terminated UTF-16LE file path
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool removeFileWide(u64 widePathAddr) {
+        if (widePathAddr == 0) {
+            return false;
+        }
+        return DeleteFileW(widePathAddr) != 0;
+    }
+
+    /**
+     * Creates a directory using a null-terminated UTF-16LE path (`CreateDirectoryW`).
+     *
+     * @param widePathAddr address of null-terminated UTF-16LE directory path
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool createDirWide(u64 widePathAddr) {
+        if (widePathAddr == 0) {
+            return false;
+        }
+        return CreateDirectoryW(widePathAddr, 0) != 0;
+    }
+
+    /**
+     * Removes an empty directory using a null-terminated UTF-16LE path (`RemoveDirectoryW`).
+     *
+     * @param widePathAddr address of null-terminated UTF-16LE directory path
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool removeDirWide(u64 widePathAddr) {
+        if (widePathAddr == 0) {
+            return false;
+        }
+        return RemoveDirectoryW(widePathAddr) != 0;
+    }
+
+    /**
+     * Flushes buffered data for a Win32 file handle to storage (`FlushFileBuffers`).
+     *
+     * @param fileHandle open Win32 file handle
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool flushHandle(u64 fileHandle) {
+        if (fileHandle == 0 || fileHandle == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        return FlushFileBuffers(fileHandle) != 0;
+    }
+
+    /**
+     * Reserves or commits virtual memory pages via `VirtualAlloc`.
+     *
+     * @param addr      preferred base address, or `0` for OS choice
+     * @param size      byte length to allocate (must be non-zero)
+     * @param allocType `MEM_COMMIT`, `MEM_RESERVE`, or their bitwise OR
+     * @param protect   `PAGE_*` memory protection constant
+     * @return base address as `u64`, or `0` on failure
+     */
+    u64 allocMemory(u64 addr, bytes size, u32 allocType, u32 protect) {
+        if (size == 0) {
+            return 0;
+        }
+        return VirtualAlloc(addr, size, allocType, protect);
+    }
+
+    /**
+     * Releases or decommits virtual memory pages via `VirtualFree`.
+     *
+     * When `freeType` is `Windows.MEM_RELEASE`, pass `size = 0`.
+     *
+     * @param addr     base address returned by `Windows.allocMemory`
+     * @param size     byte size (`0` when releasing an entire allocation)
+     * @param freeType `MEM_RELEASE` or `MEM_DECOMMIT`
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool freeMemory(u64 addr, bytes size, u32 freeType) {
+        if (addr == 0) {
+            return false;
+        }
+        return VirtualFree(addr, size, freeType) != 0;
+    }
+
+    /**
+     * Changes page protection bits on a committed virtual memory range (`VirtualProtect`).
+     *
+     * @param addr           base address of region
+     * @param size           byte length of region
+     * @param newProtect     new `PAGE_*` protection constant
+     * @param oldProtectAddr writable address of a `u32` receiving the prior protection
+     * @return `true` on success, `false` on Win32 error
+     */
+    bool protectMemory(u64 addr, bytes size, u32 newProtect, u64 oldProtectAddr) {
+        if (addr == 0 || size == 0 || oldProtectAddr == 0) {
+            return false;
+        }
+        return VirtualProtect(addr, size, newProtect, oldProtectAddr) != 0;
+    }
+
+    /**
+     * Creates an I/O completion port (IOCP) or associates a handle with an existing one.
+     *
+     * Pass `fileHandle = Windows.INVALID_HANDLE_VALUE` and `existingPort = 0`
+     * to create a new standalone completion port.
+     *
+     * @param fileHandle           handle to associate, or `INVALID_HANDLE_VALUE`
+     * @param existingPort         existing IOCP handle, or `0` to create a new port
+     * @param completionKey        caller-defined per-handle completion key
+     * @param numConcurrentThreads max concurrent worker threads (`0` for CPU count)
+     * @return IOCP handle as `u64`, or `0` on failure
+     */
+    u64 createCompletionPort(u64 fileHandle, u64 existingPort, u64 completionKey, u32 numConcurrentThreads) {
+        return CreateIoCompletionPort(fileHandle, existingPort,
+                                      completionKey, numConcurrentThreads);
+    }
+
+    /**
+     * Dequeues a completed I/O packet from an I/O completion port (`GetQueuedCompletionStatus`).
+     *
+     * @param completionPort       IOCP handle from `Windows.createCompletionPort`
+     * @param bytesTransferredAddr writable `u32` address receiving transferred byte count
+     * @param completionKeyAddr    writable `u64` address receiving the completion key
+     * @param overlappedPtrAddr    writable `u64` address receiving the `OVERLAPPED*` pointer
+     * @param timeoutMs            timeout in milliseconds (or `Windows.INFINITE`)
+     * @return `true` when a completion packet was dequeued, `false` on timeout or error
+     */
+    bool pollCompletionPort(u64 completionPort, u64 bytesTransferredAddr, u64 completionKeyAddr, u64 overlappedPtrAddr, u32 timeoutMs) {
+        if (completionPort == 0 || bytesTransferredAddr == 0
+            || completionKeyAddr == 0 || overlappedPtrAddr == 0) {
+            return false;
+        }
+        return GetQueuedCompletionStatus(completionPort, bytesTransferredAddr,
+                                         completionKeyAddr, overlappedPtrAddr,
+                                         timeoutMs) != 0;
+    }
+
+    /**
+     * Returns the calling thread's last Winsock2 error code (`WSAGetLastError`).
+     *
+     * @return Winsock error code (compare against `Windows.WSAE*` constants)
+     */
+    i32 lastSocketError() {
+        return WSAGetLastError();
+    }
+
+    /**
+     * Connects a Winsock2 socket to a peer address encoded by `core.sys.SockAddr`.
+     *
+     * @param sock    open Winsock2 socket handle
+     * @param addr    address of a POSIX/Winsock `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 connectSocket(u64 sock, u64 addr, i32 addrLen) {
+        if (sock == INVALID_SOCKET || addr == 0 || addrLen <= 0) {
+            return -1;
+        }
+        return connect(sock, addr, addrLen);
+    }
+
+    /**
+     * Binds a Winsock2 socket to a local address encoded by `core.sys.SockAddr`.
+     *
+     * @param sock    open Winsock2 socket handle
+     * @param addr    address of a POSIX/Winsock `sockaddr` buffer
+     * @param addrLen byte length of the `sockaddr` buffer (`16` for IPv4)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 bindSocket(u64 sock, u64 addr, i32 addrLen) {
+        if (sock == INVALID_SOCKET || addr == 0 || addrLen <= 0) {
+            return -1;
+        }
+        return bind(sock, addr, addrLen);
+    }
+
+    /**
+     * Marks a bound stream socket as passive to accept incoming connections.
+     *
+     * @param sock    bound Winsock2 socket handle
+     * @param backlog maximum pending connection queue length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 listenSocket(u64 sock, i32 backlog) {
+        if (sock == INVALID_SOCKET) {
+            return -1;
+        }
+        return listen(sock, backlog);
+    }
+
+    /**
+     * Accepts the next pending connection on a listening Winsock2 socket.
+     *
+     * @param sock        listening Winsock2 socket handle
+     * @param addr        optional writable peer `sockaddr` buffer address, or `0`
+     * @param addrLenAddr optional pointer to `i32` buffer length, or `0`
+     * @return accepted client `SOCKET`, or `Windows.INVALID_SOCKET` on error
+     */
+    u64 acceptSocket(u64 sock, u64 addr, u64 addrLenAddr) {
+        if (sock == INVALID_SOCKET) {
+            return INVALID_SOCKET;
+        }
+        return accept(sock, addr, addrLenAddr);
+    }
+
+    /**
+     * Sets a Winsock2 socket option (`setsockopt`).
+     *
+     * @param sock       open Winsock2 socket handle
+     * @param level      option level (for example `Windows.SOL_SOCKET`)
+     * @param optname    option name (for example `Windows.SO_REUSEADDR`)
+     * @param optvalAddr readable option value buffer address
+     * @param optlen     byte length of option value
+     * @return `0` on success, or `-1` on error
+     */
+    i32 setSocketOption(u64 sock, i32 level, i32 optname, u64 optvalAddr, i32 optlen) {
+        if (sock == INVALID_SOCKET || optvalAddr == 0 || optlen <= 0) {
+            return -1;
+        }
+        return setsockopt(sock, level, optname, optvalAddr, optlen);
+    }
+
+    /**
+     * Moves or replaces `newName` with `existingName` (`MoveFileExA`).
+     *
+     * @param existingName source path
+     * @param newName      destination path
+     * @param flags        Win32 `MOVEFILE_*` flags (for example `1` for `REPLACE_EXISTING`)
+     * @return true on success
+     */
+    bool moveFile(string existingName, string newName, u32 flags) {
+        return MoveFileExA(existingName, newName, flags) != 0;
+    }
+
+    /**
+     * Returns Win32 file attributes for `path` (`GetFileAttributesA`).
+     *
+     * @param path filesystem path to probe
+     * @return attribute bitmask, or `0xFFFFFFFF` if missing or inaccessible
+     */
+    u32 fileAttributes(string path) {
+        return GetFileAttributesA(path);
+    }
+
+    /**
+     * Writes the current working directory into `bufAddr` (`GetCurrentDirectoryA`).
+     *
+     * @param bufLen  buffer capacity in bytes
+     * @param bufAddr raw writable buffer address
+     * @return bytes written (excluding NUL), or `0` on error
+     */
+    u32 currentDir(u32 bufLen, u64 bufAddr) {
+        if (bufLen == 0 || bufAddr == 0) {
+            return 0;
+        }
+        return GetCurrentDirectoryA(bufLen, bufAddr);
+    }
+
+    /**
+     * Repositions the file pointer for `handle` (`SetFilePointerEx`).
+     *
+     * @param handle     open Win32 file `HANDLE`
+     * @param dist       signed byte distance
+     * @param newPosAddr raw address of an 8-byte `i64` receiving the new offset
+     * @param moveMethod `0` (`FILE_BEGIN`), `1` (`FILE_CURRENT`), or `2` (`FILE_END`)
+     * @return true on success
+     */
+    bool seekHandle(u64 handle, i64 dist, u64 newPosAddr, u32 moveMethod) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE || newPosAddr == 0) {
+            return false;
+        }
+        return SetFilePointerEx(handle, dist, newPosAddr, moveMethod) != 0;
+    }
+
+    /**
+     * Truncates or extends `handle` to the current file pointer (`SetEndOfFile`).
+     *
+     * @param handle open Win32 file `HANDLE`
+     * @return true on success
+     */
+    bool setEndOfFile(u64 handle) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        return SetEndOfFile(handle) != 0;
+    }
+
+    /**
+     * Queries the byte length of an open file `handle` (`GetFileSizeEx`).
+     *
+     * @param handle   open Win32 file `HANDLE`
+     * @param sizeAddr raw address of an 8-byte `i64` receiving the file size
+     * @return true on success
+     */
+    bool fileSizeHandle(u64 handle, u64 sizeAddr) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE || sizeAddr == 0) {
+            return false;
+        }
+        return GetFileSizeEx(handle, sizeAddr) != 0;
+    }
+
+    /**
+     * Acquires a Win32 byte-range lock on `handle` (`LockFileEx`).
+     *
+     * @param handle open Win32 file `HANDLE`
+     * @param flags  Win32 `LOCKFILE_*` flags
+     * @param ovAddr raw address of a zeroed 32-byte `OVERLAPPED` struct
+     * @return true on success
+     */
+    bool lockHandle(u64 handle, u32 flags, u64 ovAddr) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE || ovAddr == 0) {
+            return false;
+        }
+        return LockFileEx(handle, flags, (u32) 0, (u32) 0xFFFFFFFF, (u32) 0xFFFFFFFF, ovAddr) != 0;
+    }
+
+    /**
+     * Releases a Win32 byte-range lock on `handle` (`UnlockFileEx`).
+     *
+     * @param handle open Win32 file `HANDLE`
+     * @param ovAddr raw address of a zeroed 32-byte `OVERLAPPED` struct
+     * @return true on success
+     */
+    bool unlockHandle(u64 handle, u64 ovAddr) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE || ovAddr == 0) {
+            return false;
+        }
+        return UnlockFileEx(handle, (u32) 0, (u32) 0xFFFFFFFF, (u32) 0xFFFFFFFF, ovAddr) != 0;
+    }
+
+    /**
+     * Begins directory enumeration matching `pattern` (`FindFirstFileA`).
+     *
+     * @param pattern      search pattern such as `dir\*`
+     * @param findDataAddr raw address of a 320-byte `WIN32_FIND_DATAA` buffer
+     * @return search handle, or `INVALID_HANDLE_VALUE` on failure
+     */
+    u64 findFirstFile(string pattern, u64 findDataAddr) {
+        if (findDataAddr == 0) {
+            return INVALID_HANDLE_VALUE;
+        }
+        return FindFirstFileA(pattern, findDataAddr);
+    }
+
+    /**
+     * Advances a directory enumeration handle (`FindNextFileA`).
+     *
+     * @param findHandle   handle from `findFirstFile`
+     * @param findDataAddr raw address of a 320-byte `WIN32_FIND_DATAA` buffer
+     * @return true while another entry was retrieved
+     */
+    bool findNextFile(u64 findHandle, u64 findDataAddr) {
+        if (findHandle == 0 || findHandle == INVALID_HANDLE_VALUE || findDataAddr == 0) {
+            return false;
+        }
+        return FindNextFileA(findHandle, findDataAddr) != 0;
+    }
+
+    /**
+     * Closes a directory enumeration handle (`FindClose`).
+     *
+     * @param findHandle handle from `findFirstFile`
+     * @return true on success
+     */
+    bool findClose(u64 findHandle) {
+        if (findHandle == 0 || findHandle == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        return FindClose(findHandle) != 0;
+    }
+
+    /**
+     * Writes the local wall-clock time into a 16-byte `SYSTEMTIME` buffer (`GetLocalTime`).
+     *
+     * @param sysTimeAddr raw address of a 16-byte writable buffer
+     */
+    fn localTime(u64 sysTimeAddr) {
+        if (sysTimeAddr == 0) {
+            return;
+        }
+        GetLocalTime(sysTimeAddr);
+    }
+
+    /**
+     * Spawns a Win32 thread running `startRoutine(param)` (`CreateThread`).
+     *
+     * @param startRoutine thread entry point receiving `param`
+     * @param param        opaque 64-bit argument forwarded to `startRoutine`
+     * @param tidOutAddr   optional address of a 4-byte `u32` thread-ID output slot (or `0`)
+     * @return Win32 thread `HANDLE`, or `0` on failure
+     */
+    u64 threadCreate(fn(u64) startRoutine, u64 param, u64 tidOutAddr) {
+        if (startRoutine == null) {
+            return 0;
+        }
+        return CreateThread(0, 0, startRoutine, param, 0, tidOutAddr);
+    }
+
+    /**
+     * Blocks until `handle` becomes signaled or `timeoutMs` elapses (`WaitForSingleObject`).
+     *
+     * @param handle    Win32 waitable `HANDLE` (thread, timer, event)
+     * @param timeoutMs timeout in milliseconds, or `INFINITE`
+     * @return `WAIT_OBJECT_0`, `WAIT_TIMEOUT`, or Win32 failure code
+     */
+    u32 waitForSingleObject(u64 handle, u32 timeoutMs) {
+        if (handle == 0 || handle == INVALID_HANDLE_VALUE) {
+            return WAIT_TIMEOUT;
+        }
+        return WaitForSingleObject(handle, timeoutMs);
+    }
+
+    /**
+     * Returns a pseudo-handle to the calling thread (`GetCurrentThread`).
+     *
+     * @return pseudo-handle for the calling thread
+     */
+    u64 currentThreadHandle() {
+        return GetCurrentThread();
+    }
+
+    /**
+     * Sets the Win32 scheduling priority of a thread (`SetThreadPriority`).
+     *
+     * @param threadHandle Win32 thread handle
+     * @param priority     priority level (for example `THREAD_PRIORITY_HIGHEST`)
+     * @return true on success
+     */
+    bool setThreadPriority(u64 threadHandle, i32 priority) {
+        if (threadHandle == 0) {
+            return false;
+        }
+        return SetThreadPriority(threadHandle, priority) != 0;
+    }
+
+    /**
+     * Creates an anonymous high-resolution waitable timer (`CreateWaitableTimerExW`).
+     *
+     * @return Win32 timer `HANDLE`, or `0` on failure
+     */
+    u64 createHighResTimer() {
+        return CreateWaitableTimerExW(0, 0, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    }
+
+    /**
+     * Arms a waitable timer for a one-shot due time (`SetWaitableTimerEx`).
+     *
+     * Pass a negative value in 100-nanosecond units at `dueTimeAddr` for a relative wait.
+     *
+     * @param timerHandle Win32 timer handle from `createHighResTimer`
+     * @param dueTimeAddr address of an 8-byte little-endian `LARGE_INTEGER` due time
+     * @return true on success
+     */
+    bool setWaitableTimer(u64 timerHandle, u64 dueTimeAddr) {
+        if (timerHandle == 0 || dueTimeAddr == 0) {
+            return false;
+        }
+        return SetWaitableTimerEx(timerHandle, dueTimeAddr, 0, 0, 0, 0, 0) != 0;
+    }
+
+    /**
+     * Blocks while `*addr == *compareAddr` up to `timeoutMs` (`WaitOnAddress`).
+     *
+     * @param addr        address of the atomic wait word
+     * @param compareAddr address of a buffer holding the undesired value
+     * @param size        byte width (`1`, `2`, `4`, or `8`)
+     * @param timeoutMs   timeout in milliseconds, or `INFINITE`
+     * @return true on wake, or false on timeout/error
+     */
+    bool waitOnAddress(u64 addr, u64 compareAddr, bytes size, u32 timeoutMs) {
+        if (addr == 0 || compareAddr == 0 || size == 0) {
+            return false;
+        }
+        return WaitOnAddress(addr, compareAddr, size, timeoutMs) != 0;
+    }
+
+    /**
+     * Wakes one thread waiting on `addr` (`WakeByAddressSingle`).
+     *
+     * @param addr address of the atomic wait word
+     */
+    fn wakeByAddress(u64 addr) {
+        if (addr == 0) {
+            return;
+        }
+        WakeByAddressSingle(addr);
+    }
+
+    /**
+     * Executes a shell command string via `ucrtbase.dll` `system`.
+     *
+     * Spawns `cmd.exe /c <cmd>` synchronously and returns the exit status.
+     * Not `#hotcode`-safe.
+     *
+     * @param cmd shell command string to execute
+     * @return command exit status, or `-1` on spawn error
+     */
+    i32 runShell(string cmd) {
+        return system(cmd);
+    }
+
+    /**
+     * Queries a Winsock option value via `getsockopt`.
+     *
+     * @param sock       open Winsock handle
+     * @param level      option namespace (for example `Windows.SOL_SOCKET`)
+     * @param optname    option name (for example `Windows.SO_ERROR`)
+     * @param optvalAddr raw address of output value buffer
+     * @param optlenAddr raw address of `i32` in/out length
+     * @return `0` on success, or `-1` (`SOCKET_ERROR`) on error
+     */
+    i32 getSocketOption(u64 sock, i32 level, i32 optname, u64 optvalAddr, u64 optlenAddr) {
+        if (optvalAddr == 0 || optlenAddr == 0) {
+            return -1;
+        }
+        return getsockopt(sock, level, optname, optvalAddr, optlenAddr);
+    }
+
+    /**
+     * Retrieves the local bound socket address via Winsock `getsockname`.
+     *
+     * @param sock        open Winsock handle
+     * @param addr        raw address of output `sockaddr` buffer
+     * @param addrLenAddr raw address of `i32` in/out length
+     * @return `0` on success, or `-1` on error
+     */
+    i32 getSocketName(u64 sock, u64 addr, u64 addrLenAddr) {
+        if (addr == 0 || addrLenAddr == 0) {
+            return -1;
+        }
+        return getsockname(sock, addr, addrLenAddr);
+    }
+
+    /**
+     * Resolves a host name and service string via Winsock `getaddrinfo`.
+     *
+     * Caller must release the returned list via `Windows.freeAddrInfo` when `0` is returned.
+     *
+     * @param node       host name or IP literal
+     * @param service    port number or service name
+     * @param hintsAddr  raw address of `struct addrinfo` hints (or `0`)
+     * @param resOutAddr raw address of `u64` slot receiving `struct addrinfo *`
+     * @return `0` on success, or a non-zero Winsock error code
+     */
+    i32 getAddrInfo(string node, string service, u64 hintsAddr, u64 resOutAddr) {
+        if (resOutAddr == 0) {
+            return -1;
+        }
+        return getaddrinfo(node, service, hintsAddr, resOutAddr);
+    }
+
+    /**
+     * Frees a `struct addrinfo` linked list returned by `Windows.getAddrInfo`.
+     *
+     * @param resAddr raw address of the head `struct addrinfo` node (no-op if `0`)
+     */
+    fn freeAddrInfo(u64 resAddr) {
+        if (resAddr == 0) {
+            return;
+        }
+        freeaddrinfo(resAddr);
+    }
+
+    /**
+     * Controls the I/O mode of a Winsock socket via `ioctlsocket`.
+     *
+     * @param sock     open Winsock handle
+     * @param cmd      command code (for example `Windows.FIONBIO`)
+     * @param argpAddr raw address of `u32` mode argument
+     * @return `0` on success, or `-1` on error
+     */
+    i32 ioctlSocket(u64 sock, u32 cmd, u64 argpAddr) {
+        if (argpAddr == 0) {
+            return -1;
+        }
+        return ioctlsocket(sock, cmd, argpAddr);
+    }
+
+    /**
+     * Polls one or more Winsock descriptors via `WSAPoll`.
+     *
+     * @param fdArrayAddr raw address of `WSAPOLLFD` array
+     * @param fds         number of entries in `fdArrayAddr`
+     * @param timeoutMs   timeout in milliseconds
+     * @return count of ready descriptors, `0` on timeout, or `-1` on error
+     */
+    i32 pollSockets(u64 fdArrayAddr, u32 fds, i32 timeoutMs) {
+        if (fdArrayAddr == 0 || fds == 0) {
+            return -1;
+        }
+        return WSAPoll(fdArrayAddr, fds, timeoutMs);
+    }
+
+    /**
+     * Parses a decimal floating-point number from a NUL-terminated ASCII buffer via `strtod`.
+     *
+     * @param nptrAddr   raw address of NUL-terminated input bytes
+     * @param endptrAddr raw address of `u64` slot receiving the end pointer (or `0`)
+     * @return parsed `f64` value (or `0.0` if `nptrAddr == 0`)
+     */
+    f64 parseDouble(u64 nptrAddr, u64 endptrAddr) {
+        if (nptrAddr == 0) {
+            return 0.0;
+        }
+        return strtod(nptrAddr, endptrAddr);
+    }
+
+    /**
+     * Copies `count` bytes from `srcAddr` to `dstAddr` (`memcpy`).
+     *
+     * @param dstAddr destination raw address
+     * @param srcAddr source raw address
+     * @param count   number of bytes to copy
+     * @return `dstAddr`, or `0` if either address is `0` or `count == 0`
+     */
+    u64 copyMemory(u64 dstAddr, u64 srcAddr, bytes count) {
+        if (dstAddr == 0 || srcAddr == 0 || count == 0) {
+            return 0;
+        }
+        return memcpy(dstAddr, srcAddr, count);
+    }
+}
