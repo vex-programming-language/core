@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Fixed-stride generational slot pool with O(1) claim/release and automatic doubling.
@@ -64,17 +64,17 @@
  * @field freeList  LIFO stack of released slot indices for O(1) reuse
  * @field freeCount number of indices currently on freeList
  * @field nextBump  next never-used slot index
- * @see core.re.LinkedList
- * @see core.structures.SparseSet
+ * @see vex.re.LinkedList
+ * @see vex.structures.SparseSet
  */
 class BitPool {
     struct<T> {
-        T[] slots,
-        u32[] gens,
-        u8[] used,
+        array<T> slots,
+        array<u32> gens,
+        array<u8> used,
         bytes cap,
         bytes liveCount,
-        i32[] freeList,
+        array<i32> freeList,
         bytes freeCount,
         bytes nextBump
     }
@@ -92,10 +92,10 @@ class BitPool {
         if (c < 8) {
             c = 8;
         }
-        self.slots = T[c];
-        self.gens = u32[c];
-        self.used = u8[c];
-        self.freeList = i32[c];
+        self.slots = Array(c);
+        self.gens = Array(c);
+        self.used = Array(c);
+        self.freeList = Array(c);
         for (bytes i = 0; i < c && i < self.gens.len; i++) {
             self.gens[i] = 1;
         }
@@ -116,10 +116,10 @@ class BitPool {
     fn grow(self) {
         bytes oldCap = self.cap;
         bytes newCap = oldCap * 2;
-        T[] newSlots = T[newCap];
-        u32[] newGens = u32[newCap];
-        u8[] newUsed = u8[newCap];
-        i32[] newFree = i32[newCap];
+        array<T> newSlots = Array(newCap);
+        array<u32> newGens = Array(newCap);
+        array<u8> newUsed = Array(newCap);
+        array<i32> newFree = Array(newCap);
 
         for (bytes i = 0; i < oldCap && i < newSlots.len && i < self.slots.len && i < newGens.len && i < self.gens.len && i < newUsed.len && i < self.used.len; i++) {
             newSlots[i] = self.slots[i];

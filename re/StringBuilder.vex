@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.UTF8
+#import vex.lang.UTF8
 
 /**
  * Mutable growable UTF-8 text buffer for assembling strings without O(n^2) copies.
@@ -55,13 +55,13 @@
  * @field buf   backing arena `utf8[]` buffer
  * @field count number of UTF-8 bytes currently written
  * @field cap   allocated capacity in bytes
- * @see core.lang.String
- * @see core.lang.UTF8
- * @see core.re.ByteBuffer
+ * @see vex.lang.String
+ * @see vex.lang.UTF8
+ * @see vex.re.ByteBuffer
  */
 class StringBuilder {
     struct {
-        utf8[] buf,
+        array<utf8> buf,
         bytes count,
         bytes cap
     }
@@ -75,7 +75,7 @@ class StringBuilder {
      */
     construct(bytes initialCap) {
         bytes c = (initialCap < 16) ? 16 : initialCap;
-        self.buf = utf8[c];
+        self.buf = Array(c);
         self.count = 0;
         self.cap = c;
     }
@@ -86,7 +86,7 @@ class StringBuilder {
      * Allocates in the active arena; not `#hotcode`-safe.
      */
     construct() {
-        self.buf = utf8[64];
+        self.buf = Array(64);
         self.count = 0;
         self.cap = 64;
     }
@@ -106,8 +106,8 @@ class StringBuilder {
         while (newCap < needed) {
             newCap = newCap * 2;
         }
-        utf8[] oldBuf = self.buf;
-        utf8[] next = utf8[newCap];
+        utf8[] oldBuf = self.buf.view();
+        array<utf8> next = Array(newCap);
         bytes copyLen = self.count;
         if (copyLen > oldBuf.len || copyLen > next.len) {
             copyLen = (oldBuf.len < next.len) ? oldBuf.len : next.len;
@@ -133,7 +133,7 @@ class StringBuilder {
             return;
         }
         StringBuilder.ensureCap(self, n);
-        utf8[] dstBuf = self.buf;
+        utf8[] dstBuf = self.buf.view();
         bytes base = self.count;
         if (base + n > dstBuf.len || n > s.len) {
             return;
@@ -158,7 +158,7 @@ class StringBuilder {
             return;
         }
         StringBuilder.ensureCap(self, n);
-        utf8[] dstBuf = self.buf;
+        utf8[] dstBuf = self.buf.view();
         bytes base = self.count;
         if (base + n > dstBuf.len || n > c.len) {
             return;
@@ -200,7 +200,7 @@ class StringBuilder {
             StringBuilder.appendChar(self, (utf8) '0');
             return;
         }
-        utf8[] digits = utf8[24];
+        array<utf8> digits = Array(24);
         bytes pos = 24;
         u64 cur = v;
         while (cur > 0 && pos > 0) {
@@ -211,7 +211,7 @@ class StringBuilder {
         }
         bytes n = 24 - pos;
         StringBuilder.ensureCap(self, n);
-        utf8[] dstBuf = self.buf;
+        utf8[] dstBuf = self.buf.view();
         bytes base = self.count;
         if (base + n > dstBuf.len || pos + n > digits.len) {
             deconstruct(digits);
@@ -280,11 +280,11 @@ class StringBuilder {
         if (n > self.buf.len) {
             n = self.buf.len;
         }
-        utf8[] out = utf8[n];
+        array<utf8> out = Array(n);
         for (bytes i = 0; i < n; i++) {
             out[i] = self.buf[i];
         }
-        return UTF8.toString(out);
+        return UTF8.toString(out.view());
     }
 
     /**
@@ -296,12 +296,12 @@ class StringBuilder {
      * @param self builder instance
      * @return newly allocated `utf8[]` copy of length `len(self)`
      */
-    utf8[] toUtf8(self) {
+    array<utf8> toUtf8(self) {
         bytes n = self.count;
         if (n > self.buf.len) {
             n = self.buf.len;
         }
-        utf8[] out = utf8[n];
+        array<utf8> out = Array(n);
         for (bytes i = 0; i < n; i++) {
             out[i] = self.buf[i];
         }

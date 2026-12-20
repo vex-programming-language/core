@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
 /**
  * Fair FIFO ticket spinlock built on `atomic<u64>` counters with bounded spin waits.
@@ -54,8 +54,8 @@
  *
  * @field nextTicket monotonically increasing atomic ticket counter
  * @field serving    atomic ticket currently permitted to hold the lock
- * @see core.concurrent.Thread
- * @see core.primitive.Sync
+ * @see vex.concurrent.Thread
+ * @see vex.primitive.Sync
  */
 class SpinLock {
     struct {

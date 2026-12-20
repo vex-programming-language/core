@@ -17,7 +17,7 @@
  */
 
 /**
- * Relational Engine (`core.re`) -- deterministic, arena-friendly collections,
+ * Relational Engine (`vex.re`) -- deterministic, arena-friendly collections,
  * buffers, hashing, and low-level synchronization primitives for vex lang.
  *
  * Why `re`? `re` stands for **Relational Engine**. This package is modeled
@@ -25,20 +25,20 @@
  * allocation and garbage collection with explicit relational memory ownership,
  * flat data-oriented containers, and predictable O(1)/cache-friendly layouts.
  *
- * Every type in `core.re` follows the same design contract:
+ * Every type in `vex.re` follows the same design contract:
  * - Explicit construction and `deconstruct(...)` ownership with zero GC pauses.
  * - Flat backing storage (`ByteBuffer`, `ChunkedList`, `Ring`, `BitPool`) for
  *   deterministic latency and `#hotcode`-friendly paths.
  * - Deterministic non-cryptographic hashing (`Hash`, `HashMap`, `HashSet`,
  *   `SymbolTable`) and lightweight lock primitives (`SpinLock`).
  *
- * @see core.re.ByteBuffer
- * @see core.structures.HashMap
- * @see core.structures.HashSet
- * @see core.re.SymbolTable
- * @see core.re.BitPool
- * @see core.re.Ring
- * @see core.re.SpinLock
+ * @see vex.re.ByteBuffer
+ * @see vex.structures.HashMap
+ * @see vex.structures.HashSet
+ * @see vex.re.SymbolTable
+ * @see vex.re.BitPool
+ * @see vex.re.Ring
+ * @see vex.re.SpinLock
  */
 #document
-#package core.re
+#package vex.re

@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.re.Hash
+#import vex.re.Hash
 
 /**
  * Append-only interned string table mapping unique strings to permanent 0-based `i32` IDs.
@@ -57,16 +57,16 @@
  * @field symCap     allocated capacity of `names` and `nameHashes`
  * @field buckets    power-of-two linear-probing table storing `slot + 1` (`0` = empty)
  * @field bucketCap  power-of-two capacity of `buckets`
- * @see core.re.Hash
- * @see core.structures.HashMap
+ * @see vex.re.Hash
+ * @see vex.structures.HashMap
  */
 class SymbolTable {
     struct {
-        string[] names,
-        u64[] nameHashes,
+        array<string> names,
+        array<u64> nameHashes,
         bytes symCount,
         bytes symCap,
-        i32[] buckets,
+        array<i32> buckets,
         bytes bucketCap
     }
 
@@ -87,11 +87,11 @@ class SymbolTable {
         while (bc < sc * 2) {
             bc = bc * 2;
         }
-        self.names = string[sc];
-        self.nameHashes = u64[sc];
+        self.names = Array(sc);
+        self.nameHashes = Array(sc);
         self.symCount = 0;
         self.symCap = sc;
-        self.buckets = i32[bc];
+        self.buckets = Array(bc);
         self.bucketCap = bc;
     }
 
@@ -117,8 +117,8 @@ class SymbolTable {
     fn growSymbols(self) {
         bytes oldCap = self.symCap;
         bytes newCap = oldCap * 2;
-        string[] newNames = string[newCap];
-        u64[] newHashes = u64[newCap];
+        array<string> newNames = Array(newCap);
+        array<u64> newHashes = Array(newCap);
         for (bytes i = 0; i < oldCap && i < newNames.len && i < self.names.len && i < newHashes.len && i < self.nameHashes.len; i++) {
             newNames[i] = self.names[i];
             newHashes[i] = self.nameHashes[i];
@@ -141,7 +141,7 @@ class SymbolTable {
         if (newCap == 0) {
             return;
         }
-        i32[] newBuckets = i32[newCap];
+        array<i32> newBuckets = Array(newCap);
         bytes mask = newCap - 1;
         for (bytes i = 0; i < self.symCount && i < self.nameHashes.len; i++) {
             u64 h = self.nameHashes[i];

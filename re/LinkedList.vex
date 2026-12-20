@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Arena-backed index-linked doubly-linked list with zero raw pointers.
@@ -66,20 +66,20 @@
  * @field freeList  LIFO stack of freed slot indices for O(1) reuse
  * @field freeCount number of indices currently on `freeList`
  * @field nextBump  next never-used slot index
- * @see core.re.Deque
- * @see core.re.BitPool
+ * @see vex.re.Deque
+ * @see vex.re.BitPool
  */
 class LinkedList {
     struct<T> {
-        T[] vals,
-        i32[] nextIdx,
-        i32[] prevIdx,
-        u8[] used,
+        array<T> vals,
+        array<i32> nextIdx,
+        array<i32> prevIdx,
+        array<u8> used,
         i32 head,
         i32 tail,
         bytes count,
         bytes cap,
-        i32[] freeList,
+        array<i32> freeList,
         bytes freeCount,
         bytes nextBump
     }
@@ -96,11 +96,11 @@ class LinkedList {
         if (c < 8) {
             c = 8;
         }
-        self.vals = T[c];
-        self.nextIdx = i32[c];
-        self.prevIdx = i32[c];
-        self.used = u8[c];
-        self.freeList = i32[c];
+        self.vals = Array(c);
+        self.nextIdx = Array(c);
+        self.prevIdx = Array(c);
+        self.used = Array(c);
+        self.freeList = Array(c);
         for (bytes i = 0; i < c && i < self.nextIdx.len && i < self.prevIdx.len; i++) {
             self.nextIdx[i] = -1;
             self.prevIdx[i] = -1;
@@ -123,11 +123,11 @@ class LinkedList {
     fn grow(self) {
         bytes oldCap = self.cap;
         bytes newCap = oldCap * 2;
-        T[] newVals = T[newCap];
-        i32[] newNext = i32[newCap];
-        i32[] newPrev = i32[newCap];
-        u8[] newUsed = u8[newCap];
-        i32[] newFree = i32[newCap];
+        array<T> newVals = Array(newCap);
+        array<i32> newNext = Array(newCap);
+        array<i32> newPrev = Array(newCap);
+        array<u8> newUsed = Array(newCap);
+        array<i32> newFree = Array(newCap);
 
         for (bytes i = 0; i < oldCap && i < newVals.len && i < self.vals.len && i < newNext.len && i < self.nextIdx.len && i < newPrev.len && i < self.prevIdx.len && i < newUsed.len && i < self.used.len; i++) {
             newVals[i] = self.vals[i];

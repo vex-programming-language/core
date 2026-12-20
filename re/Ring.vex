@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Fixed-capacity FIFO ring buffer with zero post-construction allocations.
@@ -56,8 +56,8 @@
  * @field tail  0-based index for the next push
  * @field count number of active elements (`0 <= count <= cap`)
  * @field cap   fixed maximum capacity (`> 0`)
- * @see core.re.Queue
- * @see core.re.Deque
+ * @see vex.re.Queue
+ * @see vex.re.Deque
  */
 class Ring {
     struct<T> {
@@ -81,7 +81,7 @@ class Ring {
         if (cap == 0) {
             System.crash("Ring.construct: capacity must be > 0");
         }
-        self.buf = T[cap];
+        self.buf = Array(cap);
         self.head = 0;
         self.tail = 0;
         self.count = 0;

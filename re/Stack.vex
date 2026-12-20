@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Growable LIFO stack backed by a doubling arena slice.
@@ -52,12 +52,12 @@
  * @field data  backing arena element slice
  * @field count number of active elements
  * @field cap   allocated capacity in elements
- * @see core.re.Queue
- * @see core.re.Deque
+ * @see vex.re.Queue
+ * @see vex.re.Deque
  */
 class Stack {
     struct<T> {
-        T[] data,
+        array<T> data,
         bytes count,
         bytes cap
     }
@@ -69,7 +69,7 @@ class Stack {
      */
     construct() {
         bytes c = 16;
-        self.data = T[c];
+        self.data = Array(c);
         self.count = 0;
         self.cap = c;
     }
@@ -86,7 +86,7 @@ class Stack {
     fn push(self, T val) {
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
-            T[] nextData = T[nextCap];
+            array<T> nextData = Array(nextCap);
             for (bytes i = 0; i < self.count && i < self.data.len && i < nextData.len; i++) {
                 nextData[i] = self.data[i];
             }

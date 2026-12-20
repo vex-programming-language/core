@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
 /**
  * Deterministic non-cryptographic 64-bit hash and bit-avalanche utility functions.
@@ -43,9 +43,9 @@
  * u64 h = Hash.mix64(Hash.stringFnv1a("vexlang"));
  * ```
  *
- * @see core.structures.HashMap
- * @see core.structures.HashSet
- * @see core.re.SymbolTable
+ * @see vex.structures.HashMap
+ * @see vex.structures.HashSet
+ * @see vex.re.SymbolTable
  */
 class Hash {
     #final u64 FNV_OFFSET = 0xCBF29CE484222325;

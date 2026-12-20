@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Growable circular FIFO queue with O(1) amortized enqueue and O(1) dequeue.
@@ -55,13 +55,13 @@
  * @field tail  0-based index where the next element will be written
  * @field count number of active elements
  * @field cap   allocated capacity in elements
- * @see core.re.Deque
- * @see core.re.Ring
- * @see core.re.Stack
+ * @see vex.re.Deque
+ * @see vex.re.Ring
+ * @see vex.re.Stack
  */
 class Queue {
     struct<T> {
-        T[] buf,
+        array<T> buf,
         bytes head,
         bytes tail,
         bytes count,
@@ -77,7 +77,7 @@ class Queue {
      */
     construct(bytes initialCap) {
         bytes c = initialCap > 0 ? initialCap : 16;
-        self.buf = T[c];
+        self.buf = Array(c);
         self.head = 0;
         self.tail = 0;
         self.count = 0;
@@ -96,7 +96,7 @@ class Queue {
     fn enqueue(self, T val) {
         if (self.count == self.cap) {
             bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
-            T[] nextBuf = T[nextCap];
+            array<T> nextBuf = Array(nextCap);
             if (self.cap > 0 && self.buf.len > 0) {
                 for (bytes i = 0; i < self.count && i < nextBuf.len; i++) {
                     bytes src = (self.head + i) % self.cap;

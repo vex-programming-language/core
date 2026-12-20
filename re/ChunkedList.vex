@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
-#import core.structures.List
+#import vex.lang.System
+#import vex.structures.List
 
 /**
  * Zero-copy exponentially-bucketed dynamic list (`ChunkedList<T>`) implementing `List<T>`.
@@ -73,8 +73,8 @@
  * @field baseSize    power-of-two element capacity of bucket 0
  * @field baseShift   bit shift such that `(1 << baseShift) == baseSize`
  * @field count       active element count across all buckets
- * @see core.structures.ArrayList
- * @see core.structures.List
+ * @see vex.structures.ArrayList
+ * @see vex.structures.List
  */
 class ChunkedList : List {
     private class Chunk {
@@ -83,7 +83,7 @@ class ChunkedList : List {
         }
 
         construct(bytes cap) {
-            self.data = U[cap];
+            self.data = Array(cap);
         }
 
         fn close(self) {
@@ -95,7 +95,7 @@ class ChunkedList : List {
     }
 
     struct<T> {
-        Chunk<T>[] buckets,
+        array<Chunk<T>> buckets,
         bytes bucketCount,
         bytes baseSize,
         bytes baseShift,
@@ -129,7 +129,7 @@ class ChunkedList : List {
             sz = sz << 1;
             shift = shift + 1;
         }
-        self.buckets = {};
+        self.buckets = Array(0);
         self.baseSize = sz;
         self.baseShift = shift;
         self.bucketCount = 0;
@@ -256,8 +256,8 @@ class ChunkedList : List {
             if (newCap > 32) {
                 newCap = 32;
             }
-            Chunk<T>[] oldSpine = self.buckets;
-            Chunk<T>[] newSpine = Chunk<T>[newCap];
+            array<Chunk<T>> oldSpine = self.buckets;
+            array<Chunk<T>> newSpine = Array(newCap);
             bytes copyN = self.bucketCount;
             for (bytes i = 0; i < copyN && i < oldSpine.len && i < newSpine.len; ++i) {
                 newSpine[i] = oldSpine[i];
@@ -267,7 +267,7 @@ class ChunkedList : List {
             }
             self.buckets = newSpine;
         }
-        Chunk<T>[] spine = self.buckets;
+        Chunk<T>[] spine = self.buckets.view();
         if (bi >= spine.len) {
             System.crash("ChunkedList.add: spine index out of bounds");
         }
@@ -304,7 +304,7 @@ class ChunkedList : List {
             System.crash("ChunkedList.get: index out of bounds");
         }
         bytes bi = bucketIndexOf(idx, self.baseShift);
-        Chunk<T>[] spine = self.buckets;
+        Chunk<T>[] spine = self.buckets.view();
         if (bi >= self.bucketCount || bi >= spine.len) {
             System.crash("ChunkedList.get: index out of bounds");
         }
@@ -334,7 +334,7 @@ class ChunkedList : List {
             System.crash("ChunkedList.set: index out of bounds");
         }
         bytes bi = bucketIndexOf(idx, self.baseShift);
-        Chunk<T>[] spine = self.buckets;
+        Chunk<T>[] spine = self.buckets.view();
         if (bi >= self.bucketCount || bi >= spine.len) {
             System.crash("ChunkedList.set: index out of bounds");
         }
@@ -364,7 +364,7 @@ class ChunkedList : List {
         }
         bytes idx = self.count - 1;
         bytes bi = bucketIndexOf(idx, self.baseShift);
-        Chunk<T>[] spine = self.buckets;
+        Chunk<T>[] spine = self.buckets.view();
         if (bi >= self.bucketCount || bi >= spine.len) {
             System.crash("ChunkedList.pop: index out of bounds");
         }
@@ -402,7 +402,7 @@ class ChunkedList : List {
      */
     #override
     fn close(self) {
-        Chunk<T>[] spine = self.buckets;
+        Chunk<T>[] spine = self.buckets.view();
         bytes n = self.bucketCount;
         for (bytes i = 0; i < n && i < spine.len; ++i) {
             Chunk<T> cur = spine[i];

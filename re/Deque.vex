@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.re
+#package vex.re
 
-#import core.lang.System
+#import vex.lang.System
 
 /**
  * Growable circular double-ended queue supporting O(1) amortized push/pop at both ends.
@@ -58,13 +58,13 @@
  * @field tail  0-based index one past the back element
  * @field count number of active elements
  * @field cap   allocated capacity in elements
- * @see core.re.Queue
- * @see core.re.Ring
- * @see core.re.Stack
+ * @see vex.re.Queue
+ * @see vex.re.Ring
+ * @see vex.re.Stack
  */
 class Deque {
     struct<T> {
-        T[] buf,
+        array<T> buf,
         bytes head,
         bytes tail,
         bytes count,
@@ -80,7 +80,7 @@ class Deque {
      */
     construct(bytes initialCap) {
         bytes c = initialCap > 0 ? initialCap : 16;
-        self.buf = T[c];
+        self.buf = Array(c);
         self.head = 0;
         self.tail = 0;
         self.count = 0;
@@ -96,7 +96,7 @@ class Deque {
      */
     fn grow(self) {
         bytes nextCap = self.cap > 0 ? self.cap * 2 : 16;
-        T[] nextBuf = T[nextCap];
+        array<T> nextBuf = Array(nextCap);
         if (self.cap > 0 && self.buf.len > 0) {
             for (bytes i = 0; i < self.count && i < nextBuf.len; i++) {
                 bytes src = (self.head + i) % self.cap;
