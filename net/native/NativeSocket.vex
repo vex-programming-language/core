@@ -1,0 +1,826 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.net.native
+
+#import vex.sys.MacOS
+#import vex.sys.Linux
+#import vex.sys.Windows
+#import vex.sys.RawAbi
+#import vex.lang.System
+#import vex.lang.String
+#import vex.lang.UTF8
+
+/**
+ * Package-internal OS socket, poll, DNS, and cryptographic-randomness bridge
+ * for `vex.net.*`.
+ *
+ * Use `NativeSocket` only from `vex.net` classes (`Http`, `WebSocket`,
+ * `FrameInbox`). External packages cannot import or call this `internal`
+ * class; application code should use `vex.net.Http` or `vex.net.WebSocket`.
+ *
+ * How it works: dispatches directly to `vex.sys.MacOS`, `vex.sys.Linux`, and
+ * `vex.sys.Windows` dynamic-library bindings (`getaddrinfo`, `socket`,
+ * `connect`, `bind`, `listen`, `accept`, `poll`/`WSAPoll`, `send`, `recv`,
+ * `setsockopt`, `getsockopt`, `getsockname`, `arc4random_buf`/`getrandom`/
+ * `BCryptGenRandom`) using explicit `array<u8>` ABI staging buffers and
+ * `RawAbi.bufferAddress(...)` -- zero C shim files required.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`).
+ * Every temporary `array<u8>` ABI buffer allocated inside a method is
+ * explicitly released via `deconstruct(...)` before returning. Returned
+ * socket descriptors (`i32 fd >= 0`) are OS-owned resources that callers
+ * must close via `NativeSocket.close(fd)`. Not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - Internal to `vex.net` and `vex.net.native` only.
+ * - `tcpListen` binds exclusively to IPv4 loopback (`127.0.0.1`) for local
+ *   in-process servers and tests.
+ * - `tcpConnect` uses non-blocking `connect` + `poll(POLLOUT)` +
+ *   `getsockopt(SO_ERROR)` rather than inspecting C `errno` directly, keeping
+ *   the implementation portable across macOS, Linux, and Windows.
+ *
+ * Example:
+ * ```vex
+ * i32 fd = NativeSocket.tcpConnect("127.0.0.1", 8080, 3000);
+ * if (fd >= 0) {
+ *     NativeSocket.close(fd);
+ * }
+ * ```
+ *
+ * @see vex.net.Http
+ * @see vex.net.WebSocket
+ * @see vex.net.FrameInbox
+ */
+internal class NativeSocket {
+    private fn writeI32Le(u8[] buf, bytes off, i32 val) {
+        if (off + 4 > buf.len) {
+            return;
+        }
+        u32 u = (u32) val;
+        buf[off] = (u8) (u & 255);
+        buf[off + 1] = (u8) ((u >> 8) & 255);
+        buf[off + 2] = (u8) ((u >> 16) & 255);
+        buf[off + 3] = (u8) ((u >> 24) & 255);
+    }
+
+    private fn writeU32Le(u8[] buf, bytes off, u32 val) {
+        if (off + 4 > buf.len) {
+            return;
+        }
+        buf[off] = (u8) (val & 255);
+        buf[off + 1] = (u8) ((val >> 8) & 255);
+        buf[off + 2] = (u8) ((val >> 16) & 255);
+        buf[off + 3] = (u8) ((val >> 24) & 255);
+    }
+
+    private fn writeI64Le(u8[] buf, bytes off, i64 val) {
+        if (off + 8 > buf.len) {
+            return;
+        }
+        u64 u = (u64) val;
+        buf[off] = (u8) (u & 255);
+        buf[off + 1] = (u8) ((u >> 8) & 255);
+        buf[off + 2] = (u8) ((u >> 16) & 255);
+        buf[off + 3] = (u8) ((u >> 24) & 255);
+        buf[off + 4] = (u8) ((u >> 32) & 255);
+        buf[off + 5] = (u8) ((u >> 40) & 255);
+        buf[off + 6] = (u8) ((u >> 48) & 255);
+        buf[off + 7] = (u8) ((u >> 56) & 255);
+    }
+
+    private i32 readI32Le(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) {
+            return 0;
+        }
+        u32 b0 = (u32) buf[off];
+        u32 b1 = (u32) buf[off + 1];
+        u32 b2 = (u32) buf[off + 2];
+        u32 b3 = (u32) buf[off + 3];
+        return (i32) (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24));
+    }
+
+    private u32 readU32Le(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) {
+            return 0;
+        }
+        u32 b0 = (u32) buf[off];
+        u32 b1 = (u32) buf[off + 1];
+        u32 b2 = (u32) buf[off + 2];
+        u32 b3 = (u32) buf[off + 3];
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+    }
+
+    private u64 readU64Le(u8[] buf, bytes off) {
+        u64 lo = (u64) NativeSocket.readU32Le(buf, off);
+        u64 hi = (u64) NativeSocket.readU32Le(buf, off + 4);
+        return lo | (hi << 32);
+    }
+
+    private string portToString(i32 port) {
+        array<utf8> digits = Array(16);
+        bytes n = 0;
+        i32 v = port;
+        if (v <= 0) {
+            digits[0] = (utf8) 48;
+            n = 1;
+        } else {
+            while (v > 0 && n < 15) {
+                i32 rem = v % 10;
+                digits[n] = (utf8) (48 + rem);
+                n = n + 1;
+                v = v / 10;
+            }
+            bytes lo = 0;
+            bytes hi = n - 1;
+            while (lo < hi && lo < digits.len && hi < digits.len) {
+                utf8 tmp = digits[lo];
+                digits[lo] = digits[hi];
+                digits[hi] = tmp;
+                lo = lo + 1;
+                hi = hi - 1;
+            }
+        }
+        string out = UTF8.toString(digits.view()[0, n]);
+        deconstruct(digits);
+        return out;
+    }
+
+    /**
+     * Returns monotonic clock time in nanoseconds.
+     *
+     * Delegates to `System.monotonicNanos()`.
+     *
+     * @return monotonic timestamp in nanoseconds
+     */
+    u64 nowNs() {
+        return System.monotonicNanos();
+    }
+
+    /**
+     * Returns monotonic clock time in milliseconds.
+     *
+     * Delegates to `System.monotonicNanos() / 1000000`.
+     *
+     * @return monotonic timestamp in milliseconds
+     */
+    u64 nowMs() {
+        return System.monotonicNanos() / 1000000;
+    }
+
+    /**
+     * Sleeps the calling thread for approximately `us` microseconds.
+     *
+     * @param us sleep duration in microseconds
+     */
+    fn sleepUs(u32 us) {
+        if (us == 0) {
+            return;
+        }
+        #platform_macos {
+            MacOS.sleepMicros(us);
+            return;
+        }
+        #platform_linux {
+            array<u8> ts = Array(16);
+            NativeSocket.writeI64Le(ts.view(), 0, (i64) (us / 1000000));
+            NativeSocket.writeI64Le(ts.view(), 8, (i64) ((us % 1000000) * 1000));
+            Linux.nanoSleep(RawAbi.bufferAddress(ts), 0);
+            deconstruct(ts);
+            return;
+        }
+        #platform_windows {
+            u32 ms = us / 1000;
+            if (ms == 0) {
+                ms = 1;
+            }
+            Windows.sleepMillis(ms);
+            return;
+        }
+    }
+
+    /**
+     * Sets both `SO_RCVTIMEO` and `SO_SNDTIMEO` on `fd` in milliseconds.
+     *
+     * No-op if `fd < 0`.
+     *
+     * @param fd        open socket descriptor
+     * @param timeoutMs timeout in milliseconds (`0` disables timeout)
+     */
+    fn setTimeout(i32 fd, u32 timeoutMs) {
+        if (fd < 0) {
+            return;
+        }
+        #platform_macos {
+            array<u8> tv = Array(16);
+            NativeSocket.writeI64Le(tv.view(), 0, (i64) (timeoutMs / 1000));
+            NativeSocket.writeI64Le(tv.view(), 8, (i64) ((timeoutMs % 1000) * 1000));
+            u64 addr = RawAbi.bufferAddress(tv);
+            MacOS.setSocketOption(fd, MacOS.SOL_SOCKET, MacOS.SO_RCVTIMEO, addr, 16);
+            MacOS.setSocketOption(fd, MacOS.SOL_SOCKET, MacOS.SO_SNDTIMEO, addr, 16);
+            deconstruct(tv);
+            return;
+        }
+        #platform_linux {
+            array<u8> tv = Array(16);
+            NativeSocket.writeI64Le(tv.view(), 0, (i64) (timeoutMs / 1000));
+            NativeSocket.writeI64Le(tv.view(), 8, (i64) ((timeoutMs % 1000) * 1000));
+            u64 addr = RawAbi.bufferAddress(tv);
+            Linux.setSocketOption(fd, Linux.SOL_SOCKET, Linux.SO_RCVTIMEO, addr, 16);
+            Linux.setSocketOption(fd, Linux.SOL_SOCKET, Linux.SO_SNDTIMEO, addr, 16);
+            deconstruct(tv);
+            return;
+        }
+        #platform_windows {
+            array<u8> tv = Array(4);
+            NativeSocket.writeU32Le(tv.view(), 0, timeoutMs);
+            u64 addr = RawAbi.bufferAddress(tv);
+            Windows.setSocketOption((u64) fd, Windows.SOL_SOCKET, Windows.SO_RCVTIMEO, addr, 4);
+            Windows.setSocketOption((u64) fd, Windows.SOL_SOCKET, Windows.SO_SNDTIMEO, addr, 4);
+            deconstruct(tv);
+            return;
+        }
+    }
+
+    /**
+     * Connects a TCP stream socket to `host:port` with a bounded timeout.
+     *
+     * Resolves `host` via `getaddrinfo`, tries each returned address using
+     * non-blocking `connect` + `poll(POLLOUT)` + `getsockopt(SO_ERROR)`,
+     * restores blocking mode, and applies `SO_RCVTIMEO`/`SO_SNDTIMEO`.
+     *
+     * @param host      DNS name or IP literal
+     * @param port      TCP port in `1..65535`
+     * @param timeoutMs connect and I/O timeout in milliseconds
+     * @return connected socket descriptor (`>= 0`), or `-1` on failure
+     */
+    i32 tcpConnect(string host, i32 port, u32 timeoutMs) {
+        if (host.len == 0 || port <= 0 || port > 65535) {
+            return -1;
+        }
+        string service = NativeSocket.portToString(port);
+        array<u8> hints = Array(48);
+        array<u8> resOut = Array(8);
+        array<u8> nodeBuf = Array(48);
+        NativeSocket.writeI32Le(hints.view(), 4, 0);
+        NativeSocket.writeI32Le(hints.view(), 8, 1);
+
+        i32 gai = -1;
+        #platform_macos {
+            gai = MacOS.getAddrInfo(host, service, RawAbi.bufferAddress(hints), RawAbi.bufferAddress(resOut));
+        }
+        #platform_linux {
+            gai = Linux.getAddrInfo(host, service, RawAbi.bufferAddress(hints), RawAbi.bufferAddress(resOut));
+        }
+        #platform_windows {
+            gai = Windows.getAddrInfo(host, service, RawAbi.bufferAddress(hints), RawAbi.bufferAddress(resOut));
+        }
+        u64 resolved = NativeSocket.readU64Le(resOut.view(), 0);
+        if (gai != 0 || resolved == 0) {
+            deconstruct(hints);
+            deconstruct(resOut);
+            deconstruct(nodeBuf);
+            return -1;
+        }
+
+        i32 fd = -1;
+        u64 cur = resolved;
+        u64 nodeAddr = RawAbi.bufferAddress(nodeBuf);
+        while (cur != 0) {
+            #platform_macos {
+                MacOS.copyMemory(nodeAddr, cur, 48);
+            }
+            #platform_linux {
+                Linux.copyMemory(nodeAddr, cur, 48);
+            }
+            #platform_windows {
+                Windows.copyMemory(nodeAddr, cur, 48);
+            }
+            i32 family = NativeSocket.readI32Le(nodeBuf.view(), 4);
+            i32 sockType = NativeSocket.readI32Le(nodeBuf.view(), 8);
+            i32 protocol = NativeSocket.readI32Le(nodeBuf.view(), 12);
+            u32 addrLen = NativeSocket.readU32Le(nodeBuf.view(), 16);
+            u64 aiAddr = NativeSocket.readU64Le(nodeBuf.view(), 32);
+            #platform_linux {
+                aiAddr = NativeSocket.readU64Le(nodeBuf.view(), 24);
+            }
+            u64 aiNext = NativeSocket.readU64Le(nodeBuf.view(), 40);
+            cur = aiNext;
+
+            #platform_macos {
+                fd = MacOS.createSocket(family, sockType, protocol);
+                if (fd < 0) {
+                    continue;
+                }
+                i32 flags = MacOS.fileControl(fd, MacOS.F_GETFL, 0);
+                if (flags < 0 || MacOS.fileControl(fd, MacOS.F_SETFL, (i64) (flags | MacOS.O_NONBLOCK)) < 0) {
+                    MacOS.closeFd(fd);
+                    fd = -1;
+                    continue;
+                }
+                i32 state = MacOS.connectSocket(fd, aiAddr, addrLen);
+                if (state != 0) {
+                    array<u8> pfd = Array(8);
+                    NativeSocket.writeI32Le(pfd.view(), 0, fd);
+                    pfd[4] = (u8) (MacOS.POLLOUT & 255);
+                    pfd[5] = (u8) ((MacOS.POLLOUT >> 8) & 255);
+                    if (MacOS.pollFds(RawAbi.bufferAddress(pfd), 1, (i32) timeoutMs) > 0) {
+                        array<u8> errBuf = Array(4);
+                        array<u8> lenBuf = Array(4);
+                        NativeSocket.writeU32Le(lenBuf.view(), 0, 4);
+                        if (MacOS.getSocketOption(fd, MacOS.SOL_SOCKET, MacOS.SO_ERROR,
+                                                  RawAbi.bufferAddress(errBuf), RawAbi.bufferAddress(lenBuf)) == 0 &&
+                            NativeSocket.readI32Le(errBuf.view(), 0) == 0) {
+                            state = 0;
+                        }
+                        deconstruct(errBuf);
+                        deconstruct(lenBuf);
+                    }
+                    deconstruct(pfd);
+                }
+                if (state == 0) {
+                    MacOS.fileControl(fd, MacOS.F_SETFL, (i64) flags);
+                    array<u8> oneBuf = Array(4);
+                    NativeSocket.writeI32Le(oneBuf.view(), 0, 1);
+                    MacOS.setSocketOption(fd, MacOS.SOL_SOCKET, MacOS.SO_NOSIGPIPE, RawAbi.bufferAddress(oneBuf), 4);
+                    deconstruct(oneBuf);
+                    break;
+                }
+                MacOS.closeFd(fd);
+                fd = -1;
+            }
+            #platform_linux {
+                fd = Linux.createSocket(family, sockType, protocol);
+                if (fd < 0) {
+                    continue;
+                }
+                i32 flags = Linux.fileControl(fd, Linux.F_GETFL, 0);
+                if (flags < 0 || Linux.fileControl(fd, Linux.F_SETFL, (i64) (flags | Linux.O_NONBLOCK)) < 0) {
+                    Linux.closeFd(fd);
+                    fd = -1;
+                    continue;
+                }
+                i32 state = Linux.connectSocket(fd, aiAddr, addrLen);
+                if (state != 0) {
+                    array<u8> pfd = Array(8);
+                    NativeSocket.writeI32Le(pfd.view(), 0, fd);
+                    pfd[4] = (u8) (Linux.POLLOUT & 255);
+                    pfd[5] = (u8) ((Linux.POLLOUT >> 8) & 255);
+                    if (Linux.pollFds(RawAbi.bufferAddress(pfd), 1, (i32) timeoutMs) > 0) {
+                        array<u8> errBuf = Array(4);
+                        array<u8> lenBuf = Array(4);
+                        NativeSocket.writeU32Le(lenBuf.view(), 0, 4);
+                        if (Linux.getSocketOption(fd, Linux.SOL_SOCKET, Linux.SO_ERROR,
+                                                  RawAbi.bufferAddress(errBuf), RawAbi.bufferAddress(lenBuf)) == 0 &&
+                            NativeSocket.readI32Le(errBuf.view(), 0) == 0) {
+                            state = 0;
+                        }
+                        deconstruct(errBuf);
+                        deconstruct(lenBuf);
+                    }
+                    deconstruct(pfd);
+                }
+                if (state == 0) {
+                    Linux.fileControl(fd, Linux.F_SETFL, (i64) flags);
+                    break;
+                }
+                Linux.closeFd(fd);
+                fd = -1;
+            }
+            #platform_windows {
+                u64 s = Windows.createSocket(family, sockType, protocol);
+                if (s == 18446744073709551615) {
+                    continue;
+                }
+                array<u8> nb = Array(4);
+                NativeSocket.writeU32Le(nb.view(), 0, 1);
+                Windows.ioctlSocket(s, Windows.FIONBIO, RawAbi.bufferAddress(nb));
+                i32 state = Windows.connectSocket(s, aiAddr, (i32) addrLen);
+                if (state != 0) {
+                    array<u8> pfd = Array(16);
+                    NativeSocket.writeI64Le(pfd.view(), 0, (i64) s);
+                    pfd[8] = (u8) (Windows.POLLOUT & 255);
+                    pfd[9] = (u8) ((Windows.POLLOUT >> 8) & 255);
+                    if (Windows.pollSockets(RawAbi.bufferAddress(pfd), 1, (i32) timeoutMs) > 0) {
+                        array<u8> errBuf = Array(4);
+                        array<u8> lenBuf = Array(4);
+                        NativeSocket.writeU32Le(lenBuf.view(), 0, 4);
+                        if (Windows.getSocketOption(s, Windows.SOL_SOCKET, Windows.SO_ERROR,
+                                                    RawAbi.bufferAddress(errBuf), RawAbi.bufferAddress(lenBuf)) == 0 &&
+                            NativeSocket.readI32Le(errBuf.view(), 0) == 0) {
+                            state = 0;
+                        }
+                        deconstruct(errBuf);
+                        deconstruct(lenBuf);
+                    }
+                    deconstruct(pfd);
+                }
+                if (state == 0) {
+                    NativeSocket.writeU32Le(nb.view(), 0, 0);
+                    Windows.ioctlSocket(s, Windows.FIONBIO, RawAbi.bufferAddress(nb));
+                    deconstruct(nb);
+                    fd = (i32) s;
+                    break;
+                }
+                deconstruct(nb);
+                Windows.closeSocket(s);
+            }
+        }
+
+        #platform_macos {
+            MacOS.freeAddrInfo(resolved);
+        }
+        #platform_linux {
+            Linux.freeAddrInfo(resolved);
+        }
+        #platform_windows {
+            Windows.freeAddrInfo(resolved);
+        }
+        deconstruct(hints);
+        deconstruct(resOut);
+        deconstruct(nodeBuf);
+
+        if (fd >= 0) {
+            NativeSocket.setTimeout(fd, timeoutMs);
+        }
+        return fd;
+    }
+
+    /**
+     * Sends all `len` bytes from `data[offset..offset + len)` over `fd`.
+     *
+     * Loops until every requested byte is transmitted or the OS returns `<= 0`.
+     *
+     * @param fd     open socket descriptor
+     * @param data   source byte view
+     * @param offset starting byte index inside `data`
+     * @param len    number of bytes to transmit
+     * @return `true` if all bytes were sent, `false` on error or bounds violation
+     */
+    bool sendAll(i32 fd, u8[] data, bytes offset, bytes len) {
+        if (fd < 0) {
+            return false;
+        }
+        if (len == 0) {
+            return true;
+        }
+        if (offset + len > data.len) {
+            return false;
+        }
+        u64 base = RawAbi.bufferAddress(data);
+        if (base == 0) {
+            return false;
+        }
+        bytes sent = 0;
+        while (sent < len) {
+            i64 n = -1;
+            #platform_macos {
+                n = MacOS.sendSocket(fd, base + (u64) (offset + sent), len - sent, 0);
+            }
+            #platform_linux {
+                n = Linux.sendSocket(fd, base + (u64) (offset + sent), len - sent, 0);
+            }
+            #platform_windows {
+                n = (i64) Windows.sendSocket((u64) fd, base + (u64) (offset + sent), (i32) (len - sent), 0);
+            }
+            if (n <= 0) {
+                return false;
+            }
+            sent = sent + (bytes) n;
+        }
+        return true;
+    }
+
+    /**
+     * Sends `len` bytes from UTF-8 string `data` over `fd`.
+     *
+     * Clamps `len` to `data.len` and forwards through `NativeSocket.sendAll`.
+     *
+     * @param fd   open socket descriptor
+     * @param data source UTF-8 string
+     * @param len  number of bytes to transmit
+     * @return `true` if all bytes were sent, `false` on error
+     */
+    bool sendStrAll(i32 fd, string data, bytes len) {
+        if (fd < 0) {
+            return false;
+        }
+        if (len == 0) {
+            return true;
+        }
+        bytes actual = len;
+        if (actual > data.len) {
+            actual = data.len;
+        }
+        if (actual == 0) {
+            return true;
+        }
+        utf8[] src = String.toUtf8(data);
+        if (actual > src.len) {
+            actual = src.len;
+        }
+        array<u8> buf = Array(actual);
+        for (bytes i = 0; i < actual; i++) {
+            buf[i] = (u8) src[i];
+        }
+        bool ok = NativeSocket.sendAll(fd, buf.view(), 0, actual);
+        deconstruct(buf);
+        return ok;
+    }
+
+    /**
+     * Receives up to `cap` bytes from `fd` into `dst[offset..offset + cap)`.
+     *
+     * @param fd     open socket descriptor
+     * @param dst    destination byte view
+     * @param offset starting byte index inside `dst`
+     * @param cap    maximum bytes to receive
+     * @return bytes received (`> 0`), or `-1` on EOF, timeout, or error
+     */
+    i64 recv(i32 fd, u8[] dst, bytes offset, bytes cap) {
+        if (fd < 0 || cap == 0 || offset + cap > dst.len) {
+            return -1;
+        }
+        u64 base = RawAbi.bufferAddress(dst);
+        if (base == 0) {
+            return -1;
+        }
+        i64 r = -1;
+        #platform_macos {
+            r = MacOS.recvSocket(fd, base + (u64) offset, cap, 0);
+        }
+        #platform_linux {
+            r = Linux.recvSocket(fd, base + (u64) offset, cap, 0);
+        }
+        #platform_windows {
+            r = (i64) Windows.recvSocket((u64) fd, base + (u64) offset, (i32) cap, 0);
+        }
+        if (r <= 0) {
+            return -1;
+        }
+        return r;
+    }
+
+    /**
+     * Polls `fd` for readability (`POLLIN`) up to `timeoutMs` milliseconds.
+     *
+     * @param fd        open socket descriptor
+     * @param timeoutMs poll timeout in milliseconds
+     * @return `1` if readable, `0` on timeout, or `-1` on error
+     */
+    i32 pollIn(i32 fd, i32 timeoutMs) {
+        if (fd < 0) {
+            return -1;
+        }
+        #platform_macos {
+            array<u8> pfd = Array(8);
+            NativeSocket.writeI32Le(pfd.view(), 0, fd);
+            pfd[4] = (u8) (MacOS.POLLIN & 255);
+            pfd[5] = (u8) ((MacOS.POLLIN >> 8) & 255);
+            i32 r = MacOS.pollFds(RawAbi.bufferAddress(pfd), 1, timeoutMs);
+            deconstruct(pfd);
+            if (r < 0) {
+                return -1;
+            }
+            return r > 0 ? 1 : 0;
+        }
+        #platform_linux {
+            array<u8> pfd = Array(8);
+            NativeSocket.writeI32Le(pfd.view(), 0, fd);
+            pfd[4] = (u8) (Linux.POLLIN & 255);
+            pfd[5] = (u8) ((Linux.POLLIN >> 8) & 255);
+            i32 r = Linux.pollFds(RawAbi.bufferAddress(pfd), 1, timeoutMs);
+            deconstruct(pfd);
+            if (r < 0) {
+                return -1;
+            }
+            return r > 0 ? 1 : 0;
+        }
+        #platform_windows {
+            array<u8> pfd = Array(16);
+            NativeSocket.writeI64Le(pfd.view(), 0, (i64) fd);
+            pfd[8] = (u8) (Windows.POLLIN & 255);
+            pfd[9] = (u8) ((Windows.POLLIN >> 8) & 255);
+            i32 r = Windows.pollSockets(RawAbi.bufferAddress(pfd), 1, timeoutMs);
+            deconstruct(pfd);
+            if (r < 0) {
+                return -1;
+            }
+            return r > 0 ? 1 : 0;
+        }
+        return -1;
+    }
+
+    /**
+     * Closes socket descriptor `fd` if `fd >= 0`.
+     *
+     * @param fd socket descriptor to close (negative values are ignored)
+     */
+    fn close(i32 fd) {
+        if (fd < 0) {
+            return;
+        }
+        #platform_macos {
+            MacOS.closeFd(fd);
+            return;
+        }
+        #platform_linux {
+            Linux.closeFd(fd);
+            return;
+        }
+        #platform_windows {
+            Windows.closeSocket((u64) fd);
+            return;
+        }
+    }
+
+    /**
+     * Binds and listens on IPv4 loopback (`127.0.0.1`) at `port` (`0` for ephemeral).
+     *
+     * Writes the actual bound port into `portOut[0]` when `portOut.len > 0`.
+     *
+     * @param port    requested TCP port (`0` asks the OS for an ephemeral port)
+     * @param portOut optional 1-element slice receiving the bound port
+     * @return listening socket descriptor (`>= 0`), or `-1` on failure
+     */
+    i32 tcpListen(i32 port, i32[] portOut) {
+        i32 fd = -1;
+        #platform_macos {
+            fd = MacOS.createSocket(MacOS.AF_INET, MacOS.SOCK_STREAM, 0);
+        }
+        #platform_linux {
+            fd = Linux.createSocket(Linux.AF_INET, Linux.SOCK_STREAM, 0);
+        }
+        #platform_windows {
+            u64 s = Windows.createSocket(Windows.AF_INET, Windows.SOCK_STREAM, 0);
+            if (s != 18446744073709551615) {
+                fd = (i32) s;
+            }
+        }
+        if (fd < 0) {
+            return -1;
+        }
+
+        array<u8> reuse = Array(4);
+        NativeSocket.writeI32Le(reuse.view(), 0, 1);
+        #platform_macos {
+            MacOS.setSocketOption(fd, MacOS.SOL_SOCKET, MacOS.SO_REUSEADDR, RawAbi.bufferAddress(reuse), 4);
+        }
+        #platform_linux {
+            Linux.setSocketOption(fd, Linux.SOL_SOCKET, Linux.SO_REUSEADDR, RawAbi.bufferAddress(reuse), 4);
+        }
+        #platform_windows {
+            Windows.setSocketOption((u64) fd, Windows.SOL_SOCKET, Windows.SO_REUSEADDR, RawAbi.bufferAddress(reuse), 4);
+        }
+        deconstruct(reuse);
+
+        array<u8> addr = Array(16);
+        u32 p = port > 0 ? (u32) port : 0;
+        #platform_macos {
+            addr[0] = 16;
+            addr[1] = (u8) MacOS.AF_INET;
+        }
+        #platform_linux {
+            addr[0] = (u8) Linux.AF_INET;
+            addr[1] = 0;
+        }
+        #platform_windows {
+            addr[0] = (u8) Windows.AF_INET;
+            addr[1] = 0;
+        }
+        addr[2] = (u8) ((p >> 8) & 255);
+        addr[3] = (u8) (p & 255);
+        addr[4] = 127;
+        addr[5] = 0;
+        addr[6] = 0;
+        addr[7] = 1;
+
+        i32 bindRc = -1;
+        i32 listenRc = -1;
+        #platform_macos {
+            bindRc = MacOS.bindSocket(fd, RawAbi.bufferAddress(addr), 16);
+            if (bindRc == 0) {
+                listenRc = MacOS.listenSocket(fd, 4);
+            }
+        }
+        #platform_linux {
+            bindRc = Linux.bindSocket(fd, RawAbi.bufferAddress(addr), 16);
+            if (bindRc == 0) {
+                listenRc = Linux.listenSocket(fd, 4);
+            }
+        }
+        #platform_windows {
+            bindRc = Windows.bindSocket((u64) fd, RawAbi.bufferAddress(addr), 16);
+            if (bindRc == 0) {
+                listenRc = Windows.listenSocket((u64) fd, 4);
+            }
+        }
+        if (bindRc != 0 || listenRc != 0) {
+            deconstruct(addr);
+            NativeSocket.close(fd);
+            return -1;
+        }
+
+        array<u8> lenBuf = Array(4);
+        NativeSocket.writeU32Le(lenBuf.view(), 0, 16);
+        i32 gnRc = -1;
+        #platform_macos {
+            gnRc = MacOS.getSocketName(fd, RawAbi.bufferAddress(addr), RawAbi.bufferAddress(lenBuf));
+        }
+        #platform_linux {
+            gnRc = Linux.getSocketName(fd, RawAbi.bufferAddress(addr), RawAbi.bufferAddress(lenBuf));
+        }
+        #platform_windows {
+            gnRc = Windows.getSocketName((u64) fd, RawAbi.bufferAddress(addr), RawAbi.bufferAddress(lenBuf));
+        }
+        if (gnRc == 0 && portOut.len > 0) {
+            u32 hi = (u32) addr[2];
+            u32 lo = (u32) addr[3];
+            portOut[0] = (i32) ((hi << 8) | lo);
+        }
+        deconstruct(lenBuf);
+        deconstruct(addr);
+        return fd;
+    }
+
+    /**
+     * Polls `listenFd` for `timeoutMs` and accepts one incoming TCP connection.
+     *
+     * Applies a 5-second default read/write timeout to the accepted socket.
+     *
+     * @param listenFd  listening socket descriptor returned by `tcpListen`
+     * @param timeoutMs accept wait timeout in milliseconds
+     * @return accepted client socket descriptor (`>= 0`), or `-1` on timeout/error
+     */
+    i32 tcpAccept(i32 listenFd, u32 timeoutMs) {
+        if (listenFd < 0) {
+            return -1;
+        }
+        if (NativeSocket.pollIn(listenFd, (i32) timeoutMs) <= 0) {
+            return -1;
+        }
+        i32 clientFd = -1;
+        #platform_macos {
+            clientFd = MacOS.acceptSocket(listenFd, 0, 0);
+        }
+        #platform_linux {
+            clientFd = Linux.acceptSocket(listenFd, 0, 0, 0);
+        }
+        #platform_windows {
+            u64 s = Windows.acceptSocket((u64) listenFd, 0, 0);
+            if (s != 18446744073709551615) {
+                clientFd = (i32) s;
+            }
+        }
+        if (clientFd >= 0) {
+            NativeSocket.setTimeout(clientFd, 5000);
+        }
+        return clientFd;
+    }
+
+    /**
+     * Fills `dst[0..len)` with cryptographically secure OS random bytes.
+     *
+     * Uses `arc4random_buf` on macOS, `getrandom` on Linux, and
+     * `BCryptGenRandom` on Windows.
+     *
+     * @param dst destination byte view
+     * @param len number of random bytes to fill
+     */
+    fn randomBytes(u8[] dst, bytes len) {
+        if (len == 0 || len > dst.len) {
+            return;
+        }
+        u64 addr = RawAbi.bufferAddress(dst);
+        if (addr == 0) {
+            return;
+        }
+        #platform_macos {
+            MacOS.randomBytes(addr, len);
+            return;
+        }
+        #platform_linux {
+            Linux.randomBytes(addr, len, 0);
+            return;
+        }
+        #platform_windows {
+            Windows.randomBytes(addr, (u32) len);
+            return;
+        }
+    }
+}
