@@ -16,11 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.terminal.MouseHandler
-#import core.terminal.Key
-#import core.lang.Nanotime
+#import vex.terminal.MouseHandler
+#import vex.terminal.Key
+#import vex.lang.Nanotime
 
 /**
  * Mouse pointer position, button state, scroll delta, and per-window `MouseHandler` listener hub.
@@ -78,9 +78,9 @@
  * @field winListenerCount     number of active window-scoped listeners
  * @field winListenerCap       allocated window-scoped listener capacity
  * @field ready                true while state arrays and ring are initialized
- * @see core.terminal.MouseHandler
- * @see core.terminal.KeyMap
- * @see core.terminal.Focus
+ * @see vex.terminal.MouseHandler
+ * @see vex.terminal.KeyMap
+ * @see vex.terminal.Focus
  */
 class Mouse {
     #final i32 MOUSE_LEFT = 0;
@@ -103,26 +103,26 @@ class Mouse {
     #final u32 FOCUS_BROADCAST = 0;
 
     struct {
-        u64[] pressTimes,
-        u64[] lastReleaseTimes,
-        u64[] pendingUntils,
-        u64[] lastHoldDurations,
-        i32[] taps,
-        u8[] lastTapMods,
-        bool[] longPressFired,
+        array<u64> pressTimes,
+        array<u64> lastReleaseTimes,
+        array<u64> pendingUntils,
+        array<u64> lastHoldDurations,
+        array<i32> taps,
+        array<u8> lastTapMods,
+        array<bool> longPressFired,
         f64 posX,
         f64 posY,
         Key keys,
-        u64[] queuePacked,
-        u32[] queueWindowIds,
+        array<u64> queuePacked,
+        array<u32> queueWindowIds,
         i32 queueHead,
         i32 queueTail,
         i32 queueCount,
-        MouseHandler[] listeners,
+        array<MouseHandler> listeners,
         i32 listenerCount,
         i32 listenerCap,
-        u32[] winListenerWindowIds,
-        MouseHandler[] winListeners,
+        array<u32> winListenerWindowIds,
+        array<MouseHandler> winListeners,
         i32 winListenerCount,
         i32 winListenerCap,
         bool ready
@@ -136,26 +136,26 @@ class Mouse {
      */
     construct() {
         Nanotime.init();
-        self.pressTimes = u64[Mouse.BUTTON_COUNT];
-        self.lastReleaseTimes = u64[Mouse.BUTTON_COUNT];
-        self.pendingUntils = u64[Mouse.BUTTON_COUNT];
-        self.lastHoldDurations = u64[Mouse.BUTTON_COUNT];
-        self.taps = i32[Mouse.BUTTON_COUNT];
-        self.lastTapMods = u8[Mouse.BUTTON_COUNT];
-        self.longPressFired = bool[Mouse.BUTTON_COUNT];
+        self.pressTimes = Array((u64) Mouse.BUTTON_COUNT);
+        self.lastReleaseTimes = Array((u64) Mouse.BUTTON_COUNT);
+        self.pendingUntils = Array((u64) Mouse.BUTTON_COUNT);
+        self.lastHoldDurations = Array((u64) Mouse.BUTTON_COUNT);
+        self.taps = Array((u64) Mouse.BUTTON_COUNT);
+        self.lastTapMods = Array((u64) Mouse.BUTTON_COUNT);
+        self.longPressFired = Array((u64) Mouse.BUTTON_COUNT);
         self.posX = 0.0;
         self.posY = 0.0;
         self.keys = null;
-        self.queuePacked = u64[Mouse.QUEUE_CAPACITY];
-        self.queueWindowIds = u32[Mouse.QUEUE_CAPACITY];
+        self.queuePacked = Array((u64) Mouse.QUEUE_CAPACITY);
+        self.queueWindowIds = Array((u64) Mouse.QUEUE_CAPACITY);
         self.queueHead = 0;
         self.queueTail = 0;
         self.queueCount = 0;
-        self.listeners = MouseHandler[0];
+        self.listeners = Array(0);
         self.listenerCount = 0;
         self.listenerCap = 0;
-        self.winListenerWindowIds = u32[0];
-        self.winListeners = MouseHandler[0];
+        self.winListenerWindowIds = Array(0);
+        self.winListeners = Array(0);
         self.winListenerCount = 0;
         self.winListenerCap = 0;
         self.ready = true;
@@ -241,13 +241,13 @@ class Mouse {
      * @param listener MouseHandler instance to register
      */
     fn addListener(self, MouseHandler listener) {
-        if (listener == null) {
+        if (!listener) {
             return;
         }
         if (self.listenerCount >= self.listenerCap) {
             i32 newCap = (self.listenerCap == 0) ? 16 : self.listenerCap * 2;
-            MouseHandler[] nb = MouseHandler[newCap];
-            MouseHandler[] lOld = self.listeners;
+            array<MouseHandler> nb = Array((u64) newCap);
+            MouseHandler[] lOld = self.listeners.view();
             for (i32 i = 0; i < self.listenerCount && (bytes) i < lOld.len && (bytes) i < nb.len; i++) {
                 nb[(bytes) i] = lOld[(bytes) i];
             }
@@ -257,7 +257,7 @@ class Mouse {
             self.listeners = nb;
             self.listenerCap = newCap;
         }
-        MouseHandler[] lCur = self.listeners;
+        MouseHandler[] lCur = self.listeners.view();
         if (self.listenerCount >= 0 && (bytes) self.listenerCount < lCur.len) {
             lCur[(bytes) self.listenerCount] = listener;
             self.listenerCount = self.listenerCount + 1;
@@ -275,7 +275,7 @@ class Mouse {
      * @return true if found and removed
      */
     bool removeListener(self, MouseHandler listener) {
-        MouseHandler[] lCur = self.listeners;
+        MouseHandler[] lCur = self.listeners.view();
         for (i32 i = 0; i < self.listenerCount && (bytes) i < lCur.len; i++) {
             if (Class.equals(lCur[(bytes) i], listener)) {
                 i32 last = self.listenerCount - 1;
@@ -300,15 +300,15 @@ class Mouse {
      * @param listener MouseHandler instance to attach
      */
     fn attachWindow(self, u32 windowId, MouseHandler listener) {
-        if (listener == null || windowId == 0) {
+        if (!listener || windowId == 0) {
             return;
         }
         if (self.winListenerCount >= self.winListenerCap) {
             i32 newCap = (self.winListenerCap == 0) ? 16 : self.winListenerCap * 2;
-            u32[] nIds = u32[newCap];
-            MouseHandler[] nHandlers = MouseHandler[newCap];
-            u32[] lOldIds = self.winListenerWindowIds;
-            MouseHandler[] lOldHandlers = self.winListeners;
+            array<u32> nIds = Array((u64) newCap);
+            array<MouseHandler> nHandlers = Array((u64) newCap);
+            u32[] lOldIds = self.winListenerWindowIds.view();
+            MouseHandler[] lOldHandlers = self.winListeners.view();
             for (i32 i = 0; i < self.winListenerCount && (bytes) i < lOldIds.len && (bytes) i < lOldHandlers.len && (bytes) i < nIds.len && (bytes) i < nHandlers.len; i++) {
                 nIds[(bytes) i] = lOldIds[(bytes) i];
                 nHandlers[(bytes) i] = lOldHandlers[(bytes) i];
@@ -323,8 +323,8 @@ class Mouse {
             self.winListeners = nHandlers;
             self.winListenerCap = newCap;
         }
-        u32[] lWinIds = self.winListenerWindowIds;
-        MouseHandler[] lWinHandlers = self.winListeners;
+        u32[] lWinIds = self.winListenerWindowIds.view();
+        MouseHandler[] lWinHandlers = self.winListeners.view();
         if (self.winListenerCount >= 0 && (bytes) self.winListenerCount < lWinIds.len && (bytes) self.winListenerCount < lWinHandlers.len) {
             lWinIds[(bytes) self.winListenerCount] = windowId;
             lWinHandlers[(bytes) self.winListenerCount] = listener;
@@ -344,11 +344,11 @@ class Mouse {
      * @return true if found and detached
      */
     bool detachWindow(self, u32 windowId, MouseHandler listener) {
-        if (listener == null || windowId == 0) {
+        if (!listener || windowId == 0) {
             return false;
         }
-        u32[] lWinIds = self.winListenerWindowIds;
-        MouseHandler[] lWinHandlers = self.winListeners;
+        u32[] lWinIds = self.winListenerWindowIds.view();
+        MouseHandler[] lWinHandlers = self.winListeners.view();
         for (i32 i = 0; i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len; i++) {
             if (lWinIds[(bytes) i] == windowId && Class.equals(lWinHandlers[(bytes) i], listener)) {
                 i32 last = self.winListenerCount - 1;
@@ -376,8 +376,8 @@ class Mouse {
         if (windowId == 0) {
             return;
         }
-        u32[] lWinIds = self.winListenerWindowIds;
-        MouseHandler[] lWinHandlers = self.winListeners;
+        u32[] lWinIds = self.winListenerWindowIds.view();
+        MouseHandler[] lWinHandlers = self.winListeners.view();
         i32 i = 0;
         while (i < self.winListenerCount && (bytes) i < lWinIds.len && (bytes) i < lWinHandlers.len) {
             if (lWinIds[(bytes) i] == windowId) {
@@ -409,8 +409,8 @@ class Mouse {
         if (self.queueCount >= Mouse.QUEUE_CAPACITY) {
             return;
         }
-        u64[] lQP = self.queuePacked;
-        u32[] lQW = self.queueWindowIds;
+        u64[] lQP = self.queuePacked.view();
+        u32[] lQW = self.queueWindowIds.view();
         if (self.queueTail < 0 || (bytes) self.queueTail >= lQP.len || (bytes) self.queueTail >= lQW.len) {
             return;
         }
@@ -479,19 +479,19 @@ class Mouse {
             return;
         }
         bytes b = (bytes) button;
-        u64[] lPress = self.pressTimes;
-        u64[] lLastRel = self.lastReleaseTimes;
-        u64[] lPending = self.pendingUntils;
-        u64[] lHold = self.lastHoldDurations;
-        i32[] lTaps = self.taps;
-        u8[] lMods = self.lastTapMods;
-        bool[] lLPF = self.longPressFired;
+        u64[] lPress = self.pressTimes.view();
+        u64[] lLastRel = self.lastReleaseTimes.view();
+        u64[] lPending = self.pendingUntils.view();
+        u64[] lHold = self.lastHoldDurations.view();
+        i32[] lTaps = self.taps.view();
+        u8[] lMods = self.lastTapMods.view();
+        bool[] lLPF = self.longPressFired.view();
         if (b >= lPress.len || b >= lLastRel.len || b >= lPending.len || b >= lHold.len || b >= lTaps.len || b >= lMods.len || b >= lLPF.len) {
             return;
         }
         u64 now = Nanotime.now();
         u64 micros = (Nanotime.elapsedNanos() / 1000) & 0x3FFFFFFFFFFF;
-        i32 rawMods = (self.keys != null) ? (Key.modifierMask(self.keys) & 0xF) : 0;
+        i32 rawMods = self.keys ? (Key.modifierMask(self.keys) & 0xF) : 0;
 
         if (action == Key.KEY_ACTION_DOWN) {
             if (lPress[b] != 0) {
@@ -683,11 +683,11 @@ class Mouse {
         if (!self.ready) {
             return;
         }
-        u64[] lQP = self.queuePacked;
-        u32[] lQW = self.queueWindowIds;
-        MouseHandler[] lListeners = self.listeners;
-        u32[] lWinIds = self.winListenerWindowIds;
-        MouseHandler[] lWinHandlers = self.winListeners;
+        u64[] lQP = self.queuePacked.view();
+        u32[] lQW = self.queueWindowIds.view();
+        MouseHandler[] lListeners = self.listeners.view();
+        u32[] lWinIds = self.winListenerWindowIds.view();
+        MouseHandler[] lWinHandlers = self.winListeners.view();
         while (self.queueCount > 0) {
             if (self.queueHead < 0 || (bytes) self.queueHead >= lQP.len || (bytes) self.queueHead >= lQW.len) {
                 break;
@@ -801,7 +801,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return false;
         }
-        u64[] lPress = self.pressTimes;
+        u64[] lPress = self.pressTimes.view();
         if ((bytes) button >= lPress.len) {
             return false;
         }
@@ -821,7 +821,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        u64[] lPress = self.pressTimes;
+        u64[] lPress = self.pressTimes.view();
         if ((bytes) button >= lPress.len) {
             return 0;
         }
@@ -841,7 +841,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        u64[] lLastRel = self.lastReleaseTimes;
+        u64[] lLastRel = self.lastReleaseTimes.view();
         if ((bytes) button >= lLastRel.len) {
             return 0;
         }
@@ -861,7 +861,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        u64[] lHold = self.lastHoldDurations;
+        u64[] lHold = self.lastHoldDurations.view();
         if ((bytes) button >= lHold.len) {
             return 0;
         }
@@ -898,7 +898,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return 0;
         }
-        i32[] lTaps = self.taps;
+        i32[] lTaps = self.taps.view();
         if ((bytes) button >= lTaps.len) {
             return 0;
         }
@@ -917,7 +917,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return;
         }
-        i32[] lTaps = self.taps;
+        i32[] lTaps = self.taps.view();
         if ((bytes) button >= lTaps.len) {
             return;
         }
@@ -937,8 +937,8 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return Mouse.MOUSE_TAP_NONE;
         }
-        i32[] lTaps = self.taps;
-        u64[] lPending = self.pendingUntils;
+        i32[] lTaps = self.taps.view();
+        u64[] lPending = self.pendingUntils.view();
         if ((bytes) button >= lTaps.len || (bytes) button >= lPending.len) {
             return Mouse.MOUSE_TAP_NONE;
         }
@@ -972,7 +972,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return false;
         }
-        bool[] lLPF = self.longPressFired;
+        bool[] lLPF = self.longPressFired.view();
         if ((bytes) button >= lLPF.len) {
             return false;
         }
@@ -992,7 +992,7 @@ class Mouse {
         if (!self.ready || button < 0 || button >= Mouse.BUTTON_COUNT) {
             return;
         }
-        bool[] lLPF = self.longPressFired;
+        bool[] lLPF = self.longPressFired.view();
         if ((bytes) button >= lLPF.len) {
             return;
         }

@@ -16,12 +16,12 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.terminal.Gamepad
-#import core.terminal.Gesture
-#import core.terminal.PianoKey
-#import core.terminal.Turntable
+#import vex.terminal.Gamepad
+#import vex.terminal.Gesture
+#import vex.terminal.PianoKey
+#import vex.terminal.Turntable
 
 /**
  * Tagged hardware input event envelope wrapping `PianoKey`, `Turntable`, `Gesture`, or `Gamepad` payloads.
@@ -58,10 +58,10 @@
  * @field turntable   optional Turntable payload when type == TYPE_TURNTABLE
  * @field gesture     optional Gesture payload when type == TYPE_GESTURE
  * @field gamepad     optional Gamepad payload when type == TYPE_GAMEPAD
- * @see core.terminal.Gamepad
- * @see core.terminal.Gesture
- * @see core.terminal.PianoKey
- * @see core.terminal.Turntable
+ * @see vex.terminal.Gamepad
+ * @see vex.terminal.Gesture
+ * @see vex.terminal.PianoKey
+ * @see vex.terminal.Turntable
  */
 class HardwareEvent {
     #final i32 TYPE_NONE = 0;

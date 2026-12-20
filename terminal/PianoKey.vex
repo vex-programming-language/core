@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.lang.Math
-#import core.re.StringBuilder
+#import vex.lang.Math
+#import vex.re.StringBuilder
 
 /**
  * MIDI keyboard / piano note state and 12-TET equal-temperament pitch/frequency utilities.
@@ -62,8 +62,8 @@
  * @field eventPressure    latest event aftertouch [0.0, 1.0]
  * @field eventPitchBend   latest event pitch bend [-1.0, +1.0]
  * @field eventTimestampUs latest event microsecond timestamp
- * @see core.terminal.HardwareEvent
- * @see core.terminal.Turntable
+ * @see vex.terminal.HardwareEvent
+ * @see vex.terminal.Turntable
  */
 class PianoKey {
     #final u32 MAX_NOTES = 128;
@@ -86,8 +86,8 @@ class PianoKey {
     }
 
     struct {
-        f32[] velocities,
-        f32[] pressures,
+        array<f32> velocities,
+        array<f32> pressures,
         u32 activeNotesCount,
         f32 pitchBend,
         f32 modWheel,
@@ -108,8 +108,8 @@ class PianoKey {
      * `deconstruct(...)` (and `close(...)` if provided).
      */
     construct() {
-        self.velocities = f32[128];
-        self.pressures = f32[128];
+        self.velocities = Array(128);
+        self.pressures = Array(128);
         self.activeNotesCount = 0;
         self.pitchBend = 0.0;
         self.modWheel = 0.0;
@@ -134,11 +134,11 @@ class PianoKey {
     fn close(self) {
         if (self.velocities.len > 0) {
             deconstruct(self.velocities);
-            self.velocities = f32[0];
+            self.velocities = Array(0);
         }
         if (self.pressures.len > 0) {
             deconstruct(self.pressures);
-            self.pressures = f32[0];
+            self.pressures = Array(0);
         }
         self.activeNotesCount = 0;
     }
@@ -261,8 +261,8 @@ class PianoKey {
      * @param pitchBend pitch wheel bend [-1.0, +1.0]
      */
     fn processEvent(self, u8 note, bool isDown, f32 velocity, f32 pressure, f32 pitchBend) {
-        f32[] vel = self.velocities;
-        f32[] pres = self.pressures;
+        f32[] vel = self.velocities.view();
+        f32[] pres = self.pressures.view();
         bytes idx = (bytes) note;
         if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len || idx >= pres.len) {
             return;
@@ -295,7 +295,7 @@ class PianoKey {
      * @return true when note velocity is positive
      */
     bool isNoteOn(self, u8 note) {
-        f32[] vel = self.velocities;
+        f32[] vel = self.velocities.view();
         bytes idx = (bytes) note;
         if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len) {
             return false;
@@ -313,7 +313,7 @@ class PianoKey {
      * @return normalized velocity [0.0, 1.0]
      */
     f32 noteVelocity(self, u8 note) {
-        f32[] vel = self.velocities;
+        f32[] vel = self.velocities.view();
         bytes idx = (bytes) note;
         if ((u32) note >= PianoKey.MAX_NOTES || idx >= vel.len) {
             return 0.0;

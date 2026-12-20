@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.lang.Math
+#import vex.lang.Math
 
 /**
  * Multi-frame hardware gesture recognizer tracking pointer/touch gesture state over time.
@@ -57,8 +57,8 @@
  * @field scrollVelY         vertical scroll inertia velocity
  * @field isPinching         true while pinch gesture is active
  * @field isRotating         true while rotation gesture is active
- * @see core.terminal.Touch
- * @see core.terminal.HardwareEvent
+ * @see vex.terminal.Touch
+ * @see vex.terminal.HardwareEvent
  */
 class Gesture {
     #final i32 PHASE_NONE = 0;

@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.lang.Console
+#import vex.lang.Console
 
 /**
  * Terminal viewport dimension state (`cols`, `rows`) and ANSI screen clear helper.
@@ -48,8 +48,7 @@
  * @field cols    terminal width in columns
  * @field rows    terminal height in rows
  * @field rawMode true when raw input mode is active
- * @see core.terminal.ConsoleUi
- * @see core.lang.Console
+ * @see vex.lang.Console
  */
 class Terminal {
     struct {

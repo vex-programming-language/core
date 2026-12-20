@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
 /**
  * Callback bundle for multi-touch down, up, move, and cancel events.
@@ -49,7 +49,7 @@
  * @field onTouchUp     callback invoked on touch lift (touchId, x, y, pressure, exactNanos)
  * @field onTouchMove   callback invoked on touch movement (touchId, x, y, pressure, exactNanos)
  * @field onTouchCancel callback invoked on touch cancellation (touchId, exactNanos)
- * @see core.terminal.Touch
+ * @see vex.terminal.Touch
  */
 class TouchHandler {
     struct {

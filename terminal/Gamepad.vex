@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.lang.Math
+#import vex.lang.Math
 
 /**
  * Gamepad controller state (button bitmask, dual analog sticks) with radial deadzone filtering.
@@ -60,7 +60,7 @@
  * @field rumbleLowFreq  low-frequency heavy rumble intensity [0.0, 1.0]
  * @field rumbleHighFreq high-frequency sharp rumble intensity [0.0, 1.0]
  * @field isConnected    true if controller is currently connected
- * @see core.terminal.HardwareEvent
+ * @see vex.terminal.HardwareEvent
  */
 class Gamepad {
     #final f32 DEFAULT_DEADZONE = 0.15;

@@ -16,9 +16,9 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
-#import core.lang.Math
+#import vex.lang.Math
 
 /**
  * DJ/rotary deck controller state tracking platter velocity, inertia, and crossfade curves.
@@ -61,8 +61,8 @@
  * @field hotCues                         8 saved hot cue positions (-1.0 = unset)
  * @field crossfadeLeft                   computed left channel crossfade volume
  * @field crossfadeRight                  computed right channel crossfade volume
- * @see core.terminal.HardwareEvent
- * @see core.terminal.PianoKey
+ * @see vex.terminal.HardwareEvent
+ * @see vex.terminal.PianoKey
  */
 class Turntable {
     #final i32 RPM_33 = 0;
@@ -81,7 +81,7 @@ class Turntable {
         f32 pitchFader,
         f32 playheadSeconds,
         f32 cuePositionSeconds,
-        f32[] hotCues,
+        array<f32> hotCues,
         f32 crossfadeLeft,
         f32 crossfadeRight
     }
@@ -103,7 +103,7 @@ class Turntable {
         self.pitchFader = 0.0;
         self.playheadSeconds = 0.0;
         self.cuePositionSeconds = 0.0;
-        self.hotCues = f32[8];
+        self.hotCues = Array(8);
         bytes i = 0;
         while (i < self.hotCues.len) {
             self.hotCues[i] = -1.0;
@@ -124,7 +124,7 @@ class Turntable {
     fn close(self) {
         if (self.hotCues.len > 0) {
             deconstruct(self.hotCues);
-            self.hotCues = f32[0];
+            self.hotCues = Array(0);
         }
     }
 

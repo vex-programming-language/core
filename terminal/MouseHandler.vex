@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
 /**
  * Callback bundle for mouse button, move, delta, scroll, drag, and zoom events.
@@ -54,7 +54,7 @@
  * @field onMouseDrag      callback invoked on pointer drag (mouseEvent, x, y)
  * @field onMouseScroll    callback invoked on scroll wheel or trackpad pan (dx, dy)
  * @field onMouseZoom      callback invoked on pinch-to-zoom (magnification)
- * @see core.terminal.Mouse
+ * @see vex.terminal.Mouse
  */
 class MouseHandler {
     struct {

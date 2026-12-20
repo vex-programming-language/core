@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
 /**
  * Window focus state tracker storing the active `u32 windowId`.
@@ -45,8 +45,8 @@
  * ```
  *
  * @field focusId atomic currently focused window ID (0 = BROADCAST)
- * @see core.terminal.Key
- * @see core.terminal.Mouse
+ * @see vex.terminal.Key
+ * @see vex.terminal.Mouse
  */
 class Focus {
     #final u32 BROADCAST = 0;

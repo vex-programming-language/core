@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-#package core.terminal
+#package vex.terminal
 
 /**
  * Callback bundle for keyboard events (`onKeyDown`, `onKeyUp`, `onKeyRepeat`, `onCharTyped`).
@@ -50,8 +50,8 @@
  * @field onKeyUp     callback invoked on key release (keyEvent, exactNanos)
  * @field onKeyRepeat callback invoked on key auto-repeat (keyEvent, exactNanos)
  * @field onCharTyped callback invoked on translated Unicode codepoint (character)
- * @see core.terminal.Key
- * @see core.terminal.KeyMap
+ * @see vex.terminal.Key
+ * @see vex.terminal.KeyMap
  */
 class KeyHandler {
     struct {
