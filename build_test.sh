@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT_LANG="/Users/vexgraph/~vexlang/language"
-CORE_DIR="/Users/vexgraph/~vexlang/core"
+CORE_DIR="/Users/vexgraph/~vexlang/library/core"
 VEXC="/Users/vexgraph/~vexlang/language/build/vexc"
 PKG_ROOT="/Users/vexgraph/~vexlang"
 OUT="$CORE_DIR/build"
-MAIN="$CORE_DIR/test/Main.vex"
+MAIN="/Users/vexgraph/~vexlang/library/test/Main.vex"
 FILTER="${1:-all}"
 
 mkdir -p "$OUT"
@@ -14,13 +14,7 @@ cd "$ROOT_LANG"
 
 CC_FILES=(
     --cc-file "$ROOT_LANG/runtime/vex_os_shim.c"
-    --cc-file "$CORE_DIR/shim/time_os.c"
-    --cc-file "$CORE_DIR/shim/thread_os.c"
-    --cc-file "$CORE_DIR/shim/net_posix.c"
     --cc-file "$CORE_DIR/shim/tls_apple.m"
-    --cc-file "$CORE_DIR/shim/system_mac.c"
-    --cc-file "$CORE_DIR/shim/discovery.m"
-    --cc-file "$CORE_DIR/shim/image_mac.m"
     --cc-file "$CORE_DIR/shim/metal.m"
     --cc-file "$CORE_DIR/shim/vulkan.c"
 )

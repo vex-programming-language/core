@@ -1,6 +1,6 @@
 # vex-programming-language/core
 
-Native `.vex` v0.1.3 rewrite of the Vex core platform stack and standard library (`core.annotation`, `core.lang`, `core.math`, `core.re`, `core.reactive`, `core.graphics`, plus platform modules backed by `core.re`, OS page-pooled `MemoryArena`, `context.arena` / `context.temp`, 16-byte generation-checked class handles, and `T[]` typed block pointers).
+Native `.vex` v0.1.5 standard library and platform stack (`vex.primitive`, `vex.lang`, `vex.sys`, `vex.net`, `vex.error`, `vex.re`, `vex.structures`, `vex.graphics`, `vex.concurrent`, `vex.io`, `vex.reflection`, `vex.terminal`) backed by OS page-pooled `MemoryArena`, 16-byte generation-checked class handles, and `array<T>` / `T[]` slices.
 
 ## Repository Map
 
@@ -10,8 +10,14 @@ Native `.vex` v0.1.3 rewrite of the Vex core platform stack and standard library
 | **[`vex-programming-language/core`](https://github.com/vex-programming-language/core)** (this repo) | Native `.vex` v0.1.3 stdlib + platform modules & thin OS shims in `shim/` | `.vex` + C23/ObjC shims |
 | **[`vex-lib/vexspoke`](https://github.com/vex-lib/vexspoke)** | Preserved legacy C23 library snapshot (no `.vex` sources) | C23 |
 
-- **Retired directories:** `c23/` and `generic/` were retired during the `.vex` rewrite (replaced by native `.vex` generics, `Class.equals`, and `deconstruct(x)`).
+- **Retired directories:** `c23/`, `generic/`, and legacy C/ObjC `shim/` wrappers were retired in favor of native `.vex` generics and pure-Vex `vex.sys` OS bindings.
 - **`.gitattributes`:** `*.vex` files are marked `text eol=lf diff=java linguist-detectable=true linguist-language=Vex`.
+
+## `.vex` v0.1.5 Highlights
+
+- **Standalone Generic Math & Geometry Primitives (`vex.primitive`):** Replaced nested `Vector.vex`/`Matrix.vex` with standalone `#primitive class` files (`Vec2.vex`, `Vec3.vex`, `Vec4.vex`, `Mat2.vex`, `Mat3.vex`, `Mat4.vex`, `Rect.vex`) constrained to `#scalar T`, with all shorthand aliases (`vec2f..vec4q`, `mat2f..mat4d`, `rectf..rectq`) removed.
+- **Pure-Vex `vex.sys`, `vex.net`, & `vex.error`:** Moves OS bindings (`MacOS`, `Linux`, `Windows`, `RawAbi`, `Sys`), networking (`Url`, `Tls`, `Http`, `WebSocket`, `FrameInbox`), and typed `Error` hierarchies into pure `.vex` without C shim files.
+- **Migrated Core Math & Windowing APIs:** `Math.vex`, `ObjC.vex`, `Window.vex`, and `Point.vex` use generic `vec2<T>`..`vec4<T>` and `rect<T>` throughout.
 
 ## `.vex` v0.1.3 Highlights
 
