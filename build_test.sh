@@ -15,7 +15,6 @@ cd "$ROOT_LANG"
 CC_FILES=(
     --cc-file "$ROOT_LANG/runtime/vex_os_shim.c"
     --cc-file "$CORE_DIR/shim/tls_apple.m"
-    --cc-file "$CORE_DIR/shim/metal.m"
     --cc-file "$CORE_DIR/shim/vulkan.c"
 )
 
@@ -24,8 +23,6 @@ FRAMEWORKS=(
     -framework AppKit
     -framework CoreGraphics
     -framework IOKit
-    -framework Metal
-    -framework IOSurface
     -framework QuartzCore
     -framework Security
     -framework Network
