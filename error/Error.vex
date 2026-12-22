@@ -45,7 +45,7 @@
  * | `"net"` | `core.error.NetError` | `Http`, `WebSocket`, `Tls`, sockets | POSIX `errno` or Winsock2 `WSAGetLastError` (`WSA*` +10000) | Use `NetError` for transport failures |
  * | `"parse"` | `core.error.ParseError` | `Json`, `Manifest`, `Regex`, `Url`, CLI | Usually `0` (adds `line`/`col` coordinates) | Use `ParseError` when callers report location diagnostics |
  * | `"security"` | `core.error.SecurityError` | `DarkVault`, `SecureRandom`, signature checks | OS CSPRNG error or `0` (never embed secret bytes) | Use `SecurityError` for crypto/auth/policy denials |
- * | `"gpu"` | `core.error.GpuError` | `GpuCompute`, Metal/Vulkan backends | Backend status (for example `VkResult`) or `0` | Use `GpuError` for device/shader/pipeline failures |
+ * | `"gpu"` | `core.error.GpuError` | `GraphicsCompute`, Metal/Vulkan backends | Backend status (for example `VkResult`) or `0` | Use `GpuError` for device/shader/pipeline failures |
  * | `"state"` | `core.error.StateError` | Containers, lifecycle APIs, validation | Usually `0` | Use `StateError` for invalid args, closed handles, bounds/capacity |
  *
  * Memory, Ownership & `#hotcode`:

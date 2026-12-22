@@ -56,7 +56,7 @@
  *
  * @field kind GPU error discriminant matching one of `GpuError.*` constants
  * @see vex.error.Error
- * @see vex.graphics.GpuCompute
+ * @see vex.graphics.GraphicsCompute
  */
 class GpuError : Error {
     /**
