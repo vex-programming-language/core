@@ -221,8 +221,8 @@ class Annotation {
      *
      * `#discrete` automatically implies `#hotcode` (zero heap/arena allocations)
      * and forbids host I/O, OS locks (`sync<T>`), closures, recursion, and non-GPU
-     * payload types (`string`, `any`, heap classes), allowing `Parallel.run` and
-     * `GpuCompute.fromDiscrete` to dispatch kernels across CPU lanes or GPU
+     * payload types (`string`, `any`, heap classes), allowing `Discrete.run` and
+     * `GraphicsCompute.fromDiscrete` to dispatch kernels across CPU lanes or GPU
      * compute backends (defaulting to workgroup `(64, 1, 1)` when omitted).
      *
      * @param threads up to 3 positive `u32` threadgroup dimensions (`x`, `y`, `z`)

@@ -1,0 +1,149 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+/**
+ * Disk-backed, OS-paged bulk payload wrapper for large buffers (>= 16 KiB).
+ *
+ * Use `paged<T>` for large arrays or bulk structs (such as tile caches,
+ * large tables, or cold history buffers) that should live in an unlinked
+ * temporary file mapped via `mmap(MAP_SHARED)` and be evictable from resident
+ * RAM on demand via `Paged.evict(p)`. Small scalar types (`u32`, `i64`, etc.)
+ * are rejected at compile time (`[PAGED-SIZE]`) because OS paging operates at
+ * 16 KiB page granularity.
+ *
+ * How it works: initialization opens an unlinked temporary file (`mkstemp` +
+ * immediate `unlink` so zero orphan files remain on exit or crash), sizes it
+ * with `ftruncate`, and maps it with `mmap(PROT_READ | PROT_WRITE, MAP_SHARED)`.
+ * Reading a `paged<array<T>>` yields a direct zero-copy view over the mapped
+ * pages so the OS faults pages back from SSD/page-cache transparently on touch.
+ * Calling `Paged.evict(p)` flushes dirty pages (`msync(MS_ASYNC)`) and drops
+ * resident RAM pages (`madvise(MADV_DONTNEED)`).
+ *
+ * Memory, Ownership & `#hotcode`: initialization, `evict`, `sync`, and
+ * `deconstruct` invoke OS virtual-memory syscalls (not `#hotcode`-safe).
+ * `isAlive` and `byteSize` are O(1) zero-allocation metadata queries
+ * (`#hotcode`-safe). Release explicitly with `deconstruct(p)` or let the
+ * compiler emit automatic last-use deconstruction for non-escaping locals.
+ *
+ * Scope and Limitations:
+ * - Requires bulk payloads (`array<T>` or structs >= 16384 bytes); small
+ *   scalars are rejected at compile time with `[PAGED-SIZE]`.
+ * - Unlinked temp files leave zero directory entries on disk and are
+ *   reclaimed automatically by the OS kernel when unmapped or on process exit.
+ * - `Paged.evict(p)` is an OS advisory hint (`msync(MS_ASYNC)` +
+ *   `madvise(MADV_DONTNEED)`); data remains intact on re-read.
+ * - Not thread-safe for concurrent mutation across threads.
+ *
+ * Example:
+ * ```vex
+ * array<u64> buf = Array(2048);
+ * buf[0] = 42;
+ * paged<array<u64>> cold = buf;
+ * Paged.evict(cold);
+ * array<u64> view = cold;
+ * deconstruct(cold);
+ * deconstruct(buf);
+ * ```
+ *
+ * @field value    compile-time typed payload mirror for `T`
+ * @field box      opaque native paged box handle (`0` when unallocated/released)
+ * @field elemSize element byte size of the paged payload
+ * @see vex.primitive.Transient
+ * @see vex.primitive.Secure
+ * @see vex.primitive.Virtual
+ */
+#primitive class Paged<T> {
+
+    #primitive paged<T> {
+        T value
+    }
+
+    struct {
+        u64 box,
+        bytes elemSize
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this paged region is currently mapped and alive.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self paged instance
+     * @return true when the backing mmap region is live, or false after release
+     */
+    #hotcode
+    #intrinsic
+    bool isAlive(self);
+
+    /**
+     * Returns the logical payload size in bytes stored in this paged mapping.
+     *
+     * Returns `0` when unallocated or released. O(1) time, zero allocations
+     * (`#hotcode`-safe).
+     *
+     * @param self paged instance
+     * @return logical payload size in bytes
+     */
+    #hotcode
+    #intrinsic
+    bytes byteSize(self);
+
+    /**
+     * Flushes dirty pages synchronously and advises the OS to evict resident
+     * RAM pages back to the unlinked backing file (`msync(MS_SYNC |
+     * MS_INVALIDATE)` + `madvise(MADV_DONTNEED)`).
+     *
+     * Subsequent reads transparently fault pages back in without data loss.
+     *
+     * @param self paged instance
+     */
+    #intrinsic
+    fn evict(self);
+
+    /**
+     * Synchronously flushes dirty pages to the backing file (`msync(MS_SYNC)`).
+     *
+     * @param self paged instance
+     */
+    #intrinsic
+    fn sync(self);
+
+    /**
+     * Appends `data` to the end of this paged mapping, automatically growing
+     * the backing file and committed mapping in exact 16 KiB page increments
+     * over a stable virtual reservation without relocating the base address.
+     *
+     * @param self paged instance
+     * @param data slice or array of elements to append
+     * @return starting element offset where `data` was written
+     */
+    #intrinsic
+    bytes append(self, T data);
+
+    /**
+     * Releases all warm recycled `paged<T>` backing handles currently held by
+     * the bounded 8-slot runtime recycle pool back to the OS (`munmap` +
+     * `close`).
+     */
+    #intrinsic
+    fn clearCache();
+}

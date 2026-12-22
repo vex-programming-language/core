@@ -23,18 +23,18 @@
  *
  * Use `virtual<T>` when a scalar, vector/matrix, `string`, or `array<T>` should
  * live in GPU VRAM and synchronize on demand with CPU code using ordinary read
- * and write syntax (`v = next;`, `T hostVal = v;`). Use `core.graphics.GpuBuffer`
+ * and write syntax (`v = next;`, `T hostVal = v;`). Use `core.graphics.GraphicsBuffer`
  * for explicit low-level command-buffer uploads and staging control, and
  * `core.primitive.Array` (`array<T>`) for host-RAM-only buffers.
  *
- * How it works: initialization calls `vex_virtual_alloc` to allocate a native
- * GPU buffer (`gpuBuf`, falling back to CPU-backed storage when no GPU is
- * available) and uploads the initial value. Writes (`v = ...`) upload RAM -> VRAM
- * via `vex_virtual_upload` (or reallocate `gpuBuf` when reassigning a `string`
- * or `array<T>`) and clear `dirtyOnGpu = false`. Reads (`T x = v;`) check
- * `gpuBuf != 0 && dirtyOnGpu` and pull VRAM -> RAM via `vex_virtual_readback`
- * before returning `value`. The `#extern "shim/metal.h"` declaration is strictly
- * private to `Virtual`.
+ * How it works: initialization calls `vex_virtual_alloc` (implemented in pure
+ * C23 inside `vex_runtime.c` using `dlopen` + `objc_msgSend` against Apple's
+ * built-in `Metal.framework/Metal` and `libobjc.A.dylib`, with a CPU-backed
+ * fallback on non-Apple or software-only hosts) and uploads the initial value.
+ * Writes (`v = ...`) upload RAM -> VRAM via `vex_virtual_upload` (or reallocate
+ * `gpuBuf` when reassigning a `string` or `array<T>`) and clear
+ * `dirtyOnGpu = false`. Reads (`T x = v;`) check `gpuBuf != 0 && dirtyOnGpu`
+ * and pull VRAM -> RAM via `vex_virtual_readback` before returning `value`.
  *
  * Memory, Ownership & `#hotcode`: initialization and `string`/`array<T>`
  * reassignment allocate GPU/arena memory (not `#hotcode`-safe; reading a dirty
@@ -53,7 +53,6 @@
  * - Reassigning `virtual<array<T>>` or `virtual<string>` frees the previous GPU
  *   buffer and allocates a new one sized to the new payload.
  * - Not thread-safe for concurrent host writes or simultaneous GPU readback.
- * - `#extern "shim/metal.h"` is strictly class-private to `Virtual`.
  *
  * Example:
  * ```vex
@@ -69,14 +68,10 @@
  * @field byteLen    byte length of the GPU-resident region
  * @field dirtyOnGpu true when GPU memory is newer than `value`
  * @see vex.primitive.Array
- * @see vex.primitive.Parallel
- * @see vex.graphics.GpuBuffer
+ * @see vex.lang.Discrete
+ * @see vex.graphics.GraphicsBuffer
  */
 #primitive class Virtual<T> {
-
-    #extern "shim/metal.h" {
-        bool metal_is_available();
-    }
 
     #primitive virtual<T> {
         T value

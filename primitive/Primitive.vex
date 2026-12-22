@@ -28,7 +28,7 @@
  * directly in any `.vex` file without `#import`. Use sibling `vex.primitive.*`
  * classes (`Vec2`, `Vec3`, `Vec4`, `Mat2`, `Mat3`, `Mat4`, `Rect`, `Atomic`,
  * `Final`, `Maybe`, `Coexist`, `Probable`, `Future`, `Sync`, `Reactive`,
- * `Lazy`, `Mail`, `Secure`, `Transient`, `Virtual`, `Array`, `Parallel`) for
+ * `Lazy`, `Mail`, `Secure`, `Transient`, `Virtual`, `Array`) for
  * generic value and wrapper primitives.
  *
  * How it works: `vexc` reflects `#primitive` declarations directly from this

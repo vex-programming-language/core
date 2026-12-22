@@ -47,7 +47,7 @@
  * Example:
  * ```vex
  * mat3<f32> m = Mat3<f32>.identity();
- * vec3<f32> v = m * vec3<f32>(1.0f, 2.0f, 3.0f);
+ * vec3<f32> v = m * Vec3(1.0f, 2.0f, 3.0f);
  * f32 tr = m.trace();
  * ```
  *
@@ -93,10 +93,10 @@
     #discrete
     #hotcode
     mat3<T> identity() {
-        return mat3<T>(
-            vec3<T>((T) 1, (T) 0, (T) 0),
-            vec3<T>((T) 0, (T) 1, (T) 0),
-            vec3<T>((T) 0, (T) 0, (T) 1)
+        return Mat3(
+            Vec3((T) 1, (T) 0, (T) 0),
+            Vec3((T) 0, (T) 1, (T) 0),
+            Vec3((T) 0, (T) 0, (T) 1)
         );
     }
 
@@ -113,10 +113,10 @@
     #discrete
     #hotcode
     mat3<T> diagonal(T sx, T sy, T sz) {
-        return mat3<T>(
-            vec3<T>(sx, (T) 0, (T) 0),
-            vec3<T>((T) 0, sy, (T) 0),
-            vec3<T>((T) 0, (T) 0, sz)
+        return Mat3(
+            Vec3(sx, (T) 0, (T) 0),
+            Vec3((T) 0, sy, (T) 0),
+            Vec3((T) 0, (T) 0, sz)
         );
     }
 
@@ -131,10 +131,10 @@
     #discrete
     #hotcode
     mat3<T> transpose(self) {
-        return mat3<T>(
-            vec3<T>(self.c0.x, self.c1.x, self.c2.x),
-            vec3<T>(self.c0.y, self.c1.y, self.c2.y),
-            vec3<T>(self.c0.z, self.c1.z, self.c2.z)
+        return Mat3(
+            Vec3(self.c0.x, self.c1.x, self.c2.x),
+            Vec3(self.c0.y, self.c1.y, self.c2.y),
+            Vec3(self.c0.z, self.c1.z, self.c2.z)
         );
     }
 
@@ -181,7 +181,7 @@
     #discrete
     #hotcode
     vec3<T> mulVec(self, vec3<T> v) {
-        return vec3<T>(
+        return Vec3(
             self.c0.x * v.x + self.c1.x * v.y + self.c2.x * v.z,
             self.c0.y * v.x + self.c1.y * v.y + self.c2.y * v.z,
             self.c0.z * v.x + self.c1.z * v.y + self.c2.z * v.z
@@ -200,7 +200,7 @@
     #discrete
     #hotcode
     mat3<T> mul(self, mat3<T> other) {
-        return mat3<T>(
+        return Mat3(
             self.mulVec(other.c0),
             self.mulVec(other.c1),
             self.mulVec(other.c2)
@@ -219,7 +219,7 @@
     #discrete
     #hotcode
     mat3<T> add(self, mat3<T> other) {
-        return mat3<T>(
+        return Mat3(
             self.c0 + other.c0,
             self.c1 + other.c1,
             self.c2 + other.c2
@@ -238,7 +238,7 @@
     #discrete
     #hotcode
     mat3<T> sub(self, mat3<T> other) {
-        return mat3<T>(
+        return Mat3(
             self.c0 - other.c0,
             self.c1 - other.c1,
             self.c2 - other.c2
@@ -257,7 +257,7 @@
     #discrete
     #hotcode
     mat3<T> scale(self, T factor) {
-        return mat3<T>(
+        return Mat3(
             self.c0 * factor,
             self.c1 * factor,
             self.c2 * factor

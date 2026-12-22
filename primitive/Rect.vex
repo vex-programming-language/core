@@ -22,7 +22,7 @@
  * Generic axis-aligned 2D rectangle value primitive (`rect<T>`).
  *
  * Use `rect<T>` for viewports, scissor regions, UI layout boxes, texture
- * sub-rects, and 2D AABB bounds (e.g., `rect<u32>(0, 0, 1280, 720)`).
+ * sub-rects, and 2D AABB bounds (e.g., `Rect(0, 0, 1280, 720)`).
  *
  * How it works: stores origin `(x, y)` and extent `(w, h)` as four contiguous
  * numeric `#scalar` fields `{ T x; T y; T w; T h; }`. Containment uses
@@ -48,9 +48,9 @@
  *
  * Example:
  * ```vex
- * rect<u32> viewport = rect<u32>(0, 0, 1280, 720);
+ * rect<u32> viewport = Rect(0, 0, 1280, 720);
  * rect<u32> safe = viewport.inset(16, 16);
- * bool inside = safe.contains(vec2<u32>(640, 360));
+ * bool inside = safe.contains(Vec2(640, 360));
  * ```
  *
  * @field x left origin coordinate
@@ -103,7 +103,7 @@
     rect<T> fromBounds(T minX, T minY, T maxX, T maxY) {
         T rw = maxX > minX ? maxX - minX : (T) 0;
         T rh = maxY > minY ? maxY - minY : (T) 0;
-        return rect<T>(minX, minY, rw, rh);
+        return Rect(minX, minY, rw, rh);
     }
 
     /**
@@ -139,7 +139,7 @@
     #discrete
     #hotcode
     vec2<T> origin(self) {
-        return vec2<T>(self.x, self.y);
+        return Vec2(self.x, self.y);
     }
 
     /**
@@ -151,7 +151,7 @@
     #discrete
     #hotcode
     vec2<T> size(self) {
-        return vec2<T>(self.w, self.h);
+        return Vec2(self.w, self.h);
     }
 
     /**
@@ -165,7 +165,7 @@
     #discrete
     #hotcode
     vec2<T> center(self) {
-        return vec2<T>(self.x + self.w / (T) 2, self.y + self.h / (T) 2);
+        return Vec2(self.x + self.w / (T) 2, self.y + self.h / (T) 2);
     }
 
     /**
@@ -263,7 +263,7 @@
     #discrete
     #hotcode
     rect<T> translate(self, T dx, T dy) {
-        return rect<T>(self.x + dx, self.y + dy, self.w, self.h);
+        return Rect(self.x + dx, self.y + dy, self.w, self.h);
     }
 
     /**
@@ -277,7 +277,7 @@
     #discrete
     #hotcode
     rect<T> scale(self, T sx, T sy) {
-        return rect<T>(self.x * sx, self.y * sy, self.w * sx, self.h * sy);
+        return Rect(self.x * sx, self.y * sy, self.w * sx, self.h * sy);
     }
 
     /**
@@ -315,7 +315,7 @@
             ny = self.y + self.h / (T) 2;
             nh = (T) 0;
         }
-        return rect<T>(nx, ny, nw, nh);
+        return Rect(nx, ny, nw, nh);
     }
 
     /**
@@ -332,13 +332,13 @@
     #discrete
     #hotcode
     rect<T> expand(self, T dx, T dy) {
-        return rect<T>(self.x - dx, self.y - dy, self.w + dx + dx, self.h + dy + dy);
+        return Rect(self.x - dx, self.y - dy, self.w + dx + dx, self.h + dy + dy);
     }
 
     /**
      * Returns the overlapping intersection of `self` and `other`.
      *
-     * Returns an empty rectangle `rect<T>(0, 0, 0, 0)` when the two rectangles
+     * Returns an empty rectangle `Rect(0, 0, 0, 0)` when the two rectangles
      * do not intersect.
      *
      * @param self  first rectangle
@@ -349,7 +349,7 @@
     #hotcode
     rect<T> intersect(self, rect<T> other) {
         if (!self.intersects(other)) {
-            return rect<T>((T) 0, (T) 0, (T) 0, (T) 0);
+            return Rect((T) 0, (T) 0, (T) 0, (T) 0);
         }
         T minX = self.x > other.x ? self.x : other.x;
         T minY = self.y > other.y ? self.y : other.y;

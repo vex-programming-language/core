@@ -83,7 +83,7 @@
  *
  * @field data owned backing contiguous element slice (`T[]`)
  * @see vex.primitive.Virtual
- * @see vex.primitive.Parallel
+ * @see vex.lang.Discrete
  * @see vex.structures.ArrayList
  * @see vex.structures.List
  * @see vex.structures.Sort

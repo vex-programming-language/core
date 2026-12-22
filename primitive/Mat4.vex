@@ -47,7 +47,7 @@
  * Example:
  * ```vex
  * mat4<f32> m = Mat4<f32>.translate(1.0f, 2.0f, 3.0f);
- * vec4<f32> p = m * vec4<f32>(0.0f, 0.0f, 0.0f, 1.0f);
+ * vec4<f32> p = m * Vec4(0.0f, 0.0f, 0.0f, 1.0f);
  * f32 tr = m.trace();
  * ```
  *
@@ -97,11 +97,11 @@
     #discrete
     #hotcode
     mat4<T> identity() {
-        return mat4<T>(
-            vec4<T>((T) 1, (T) 0, (T) 0, (T) 0),
-            vec4<T>((T) 0, (T) 1, (T) 0, (T) 0),
-            vec4<T>((T) 0, (T) 0, (T) 1, (T) 0),
-            vec4<T>((T) 0, (T) 0, (T) 0, (T) 1)
+        return Mat4(
+            Vec4((T) 1, (T) 0, (T) 0, (T) 0),
+            Vec4((T) 0, (T) 1, (T) 0, (T) 0),
+            Vec4((T) 0, (T) 0, (T) 1, (T) 0),
+            Vec4((T) 0, (T) 0, (T) 0, (T) 1)
         );
     }
 
@@ -118,11 +118,11 @@
     #discrete
     #hotcode
     mat4<T> translate(T tx, T ty, T tz) {
-        return mat4<T>(
-            vec4<T>((T) 1, (T) 0, (T) 0, (T) 0),
-            vec4<T>((T) 0, (T) 1, (T) 0, (T) 0),
-            vec4<T>((T) 0, (T) 0, (T) 1, (T) 0),
-            vec4<T>(tx, ty, tz, (T) 1)
+        return Mat4(
+            Vec4((T) 1, (T) 0, (T) 0, (T) 0),
+            Vec4((T) 0, (T) 1, (T) 0, (T) 0),
+            Vec4((T) 0, (T) 0, (T) 1, (T) 0),
+            Vec4(tx, ty, tz, (T) 1)
         );
     }
 
@@ -139,11 +139,11 @@
     #discrete
     #hotcode
     mat4<T> scaling(T sx, T sy, T sz) {
-        return mat4<T>(
-            vec4<T>(sx, (T) 0, (T) 0, (T) 0),
-            vec4<T>((T) 0, sy, (T) 0, (T) 0),
-            vec4<T>((T) 0, (T) 0, sz, (T) 0),
-            vec4<T>((T) 0, (T) 0, (T) 0, (T) 1)
+        return Mat4(
+            Vec4(sx, (T) 0, (T) 0, (T) 0),
+            Vec4((T) 0, sy, (T) 0, (T) 0),
+            Vec4((T) 0, (T) 0, sz, (T) 0),
+            Vec4((T) 0, (T) 0, (T) 0, (T) 1)
         );
     }
 
@@ -158,11 +158,11 @@
     #discrete
     #hotcode
     mat4<T> transpose(self) {
-        return mat4<T>(
-            vec4<T>(self.c0.x, self.c1.x, self.c2.x, self.c3.x),
-            vec4<T>(self.c0.y, self.c1.y, self.c2.y, self.c3.y),
-            vec4<T>(self.c0.z, self.c1.z, self.c2.z, self.c3.z),
-            vec4<T>(self.c0.w, self.c1.w, self.c2.w, self.c3.w)
+        return Mat4(
+            Vec4(self.c0.x, self.c1.x, self.c2.x, self.c3.x),
+            Vec4(self.c0.y, self.c1.y, self.c2.y, self.c3.y),
+            Vec4(self.c0.z, self.c1.z, self.c2.z, self.c3.z),
+            Vec4(self.c0.w, self.c1.w, self.c2.w, self.c3.w)
         );
     }
 
@@ -192,7 +192,7 @@
     #discrete
     #hotcode
     vec4<T> mulVec(self, vec4<T> v) {
-        return vec4<T>(
+        return Vec4(
             self.c0.x * v.x + self.c1.x * v.y + self.c2.x * v.z + self.c3.x * v.w,
             self.c0.y * v.x + self.c1.y * v.y + self.c2.y * v.z + self.c3.y * v.w,
             self.c0.z * v.x + self.c1.z * v.y + self.c2.z * v.z + self.c3.z * v.w,
@@ -212,7 +212,7 @@
     #discrete
     #hotcode
     mat4<T> mul(self, mat4<T> other) {
-        return mat4<T>(
+        return Mat4(
             self.mulVec(other.c0),
             self.mulVec(other.c1),
             self.mulVec(other.c2),
@@ -232,7 +232,7 @@
     #discrete
     #hotcode
     mat4<T> add(self, mat4<T> other) {
-        return mat4<T>(
+        return Mat4(
             self.c0 + other.c0,
             self.c1 + other.c1,
             self.c2 + other.c2,
@@ -252,7 +252,7 @@
     #discrete
     #hotcode
     mat4<T> sub(self, mat4<T> other) {
-        return mat4<T>(
+        return Mat4(
             self.c0 - other.c0,
             self.c1 - other.c1,
             self.c2 - other.c2,
@@ -272,7 +272,7 @@
     #discrete
     #hotcode
     mat4<T> scale(self, T factor) {
-        return mat4<T>(
+        return Mat4(
             self.c0 * factor,
             self.c1 * factor,
             self.c2 * factor,
