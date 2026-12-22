@@ -237,7 +237,7 @@ class ObjC {
     fn sendSetF64(u64 target, u64 sel, f64 v);
 
     /**
-     * Sends a 0-argument Objective-C message returning `CGRect` as `vec4<f64>(x, y, w, h)`.
+     * Sends a 0-argument Objective-C message returning `CGRect` as `Vec4(x, y, w, h)`.
      *
      * @param target receiver object handle
      * @param sel selector handle
@@ -288,4 +288,92 @@ class ObjC {
      */
     #intrinsic
     fn sendClearColor(u64 target, u64 sel, f64 r, f64 g, f64 b, f64 a);
+
+    /**
+     * Sends a 0-argument Objective-C message returning `const char *` (such as
+     * `NSString.UTF8String`) and copies the bytes into the active Vex arena so
+     * the returned `string` outlives any surrounding `poolPop`.
+     *
+     * @param target receiver object handle (for example an `NSString*`)
+     * @param sel selector handle (for example `ObjC.sel("UTF8String")`)
+     * @return arena-backed UTF-8 Vex string, or `""` if `target`, `sel`, or result is null
+     */
+    #intrinsic
+    string sendCString(u64 target, u64 sel);
+
+    /**
+     * Sends `MTLTexture.replaceRegion:mipmapLevel:withBytes:bytesPerRow:` using
+     * the native 48-byte `MTLRegion` value ABI on arm64/x86_64.
+     *
+     * @param target `id<MTLTexture>` handle
+     * @param sel selector handle (`replaceRegion:mipmapLevel:withBytes:bytesPerRow:`)
+     * @param w region width in pixels
+     * @param h region height in pixels
+     * @param mip mipmap level (`0u` for base level)
+     * @param srcPtr raw readable CPU byte pointer
+     * @param bytesPerRow row stride in bytes
+     */
+    #intrinsic
+    fn sendReplaceRegion(u64 target, u64 sel, u64 w, u64 h, u64 mip, u64 srcPtr, u64 bytesPerRow);
+
+    /**
+     * Sends `MTLTexture.getBytes:bytesPerRow:fromRegion:mipmapLevel:` using the
+     * native 48-byte `MTLRegion` value ABI on arm64/x86_64.
+     *
+     * @param target `id<MTLTexture>` handle
+     * @param sel selector handle (`getBytes:bytesPerRow:fromRegion:mipmapLevel:`)
+     * @param dstPtr raw writable CPU byte pointer
+     * @param bytesPerRow row stride in bytes
+     * @param w region width in pixels
+     * @param h region height in pixels
+     * @param mip mipmap level (`0u` for base level)
+     */
+    #intrinsic
+    fn sendGetBytes(u64 target, u64 sel, u64 dstPtr, u64 bytesPerRow, u64 w, u64 h, u64 mip);
+
+    /**
+     * Sends `MTLComputeCommandEncoder.dispatchThreads:threadsPerThreadgroup:`
+     * using two native 24-byte `MTLSize` structs on arm64/x86_64.
+     *
+     * @param target `id<MTLComputeCommandEncoder>` handle
+     * @param sel selector handle (`dispatchThreads:threadsPerThreadgroup:`)
+     * @param gridW grid width in threads
+     * @param gridH grid height in threads
+     * @param gridD grid depth in threads
+     * @param groupW threadgroup width in threads
+     * @param groupH threadgroup height in threads
+     * @param groupD threadgroup depth in threads
+     */
+    #intrinsic
+    fn sendDispatchThreads(u64 target, u64 sel, u64 gridW, u64 gridH, u64 gridD, u64 groupW, u64 groupH, u64 groupD);
+
+    /**
+     * Compiles a Metal Shading Language (MSL) source `NSString` via
+     * `MTLDevice.newLibraryWithSource:options:error:` with a stack `NSError**`
+     * out-parameter.
+     *
+     * Caller owns the returned +1 `id<MTLLibrary>` handle and must release it
+     * with `ObjC.release(...)`.
+     *
+     * @param device `id<MTLDevice>` handle
+     * @param mslNsString `NSString*` containing MSL source
+     * @return opaque `id<MTLLibrary>` handle, or `0u` on compile error
+     */
+    #intrinsic
+    u64 sendNewLibrary(u64 device, u64 mslNsString);
+
+    /**
+     * Creates a compute pipeline state via
+     * `MTLDevice.newComputePipelineStateWithFunction:error:` with a stack
+     * `NSError**` out-parameter.
+     *
+     * Caller owns the returned +1 `id<MTLComputePipelineState>` handle and must
+     * release it with `ObjC.release(...)`.
+     *
+     * @param device `id<MTLDevice>` handle
+     * @param mtlFn `id<MTLFunction>` handle
+     * @return opaque `id<MTLComputePipelineState>` handle, or `0u` on failure
+     */
+    #intrinsic
+    u64 sendNewComputePipeline(u64 device, u64 mtlFn);
 }

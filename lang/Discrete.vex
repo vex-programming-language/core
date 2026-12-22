@@ -1,0 +1,133 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.lang
+
+
+/**
+ * Synchronous data-parallel kernel dispatcher for `#discrete` functions.
+ *
+ * Use `Discrete` to run a `#discrete`-annotated function across `count` independent
+ * work lanes (`0 .. count - 1`) in parallel and optionally collect per-lane return
+ * values into a flat typed slice. Use `vex.concurrent.Thread` or `vex.concurrent.Future`
+ * for asynchronous task concurrency, and `vex.graphics.GraphicsCompute` for explicit GPU
+ * shader pipeline objects.
+ *
+ * How it works:
+ * All methods are `#intrinsic` hooks lowered directly by `vexc` into a hoisted C23
+ * chunk thunk and a synchronous `vex_parallel_dispatch` call across the runtime CPU
+ * worker pool (with automatic `virtual<T>` and `virtual<array<T>>` readback/unwrap
+ * before dispatch). When the `#discrete` kernel returns a value of type `T`,
+ * `Discrete.run(...)` allocates a flat `T[count]` slice in the active arena and
+ * writes each lane's result at index `gid`. When the kernel returns `fn` (void),
+ * `Discrete.run(...)` allocates zero memory and lets each lane mutate output slices
+ * or `virtual<array<T>>` buffers in place. When the kernel takes at least one
+ * parameter, lane index `u32 gid` is passed as the first argument; zero-parameter
+ * kernels are invoked `count` times with no arguments.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * Stateless utility class (no `struct {}`, never constructed). Value-returning
+ * `Discrete.run(...)` allocates one `T[count]` output slice in the active arena;
+ * the caller owns that slice and must `deconstruct(...)` it when done (not
+ * `#hotcode`-safe). Void-returning `Discrete.run(...)` performs zero arena
+ * allocations. `Discrete.setCPULanes` and `Discrete.cpuLanes` are O(1) runtime
+ * configuration calls with zero allocations.
+ *
+ * Scope and Limitations:
+ * - Every kernel passed to `Discrete.run` (directly as a method, `Class::method`,
+ *   `Class.method`, or via a function-typed variable `fn(...) f = kernel`) must be
+ *   annotated with `#discrete`; non-`#discrete` targets fail at compile time with
+ *   a `[DISCRETE]` diagnostic.
+ * - Passing a null function variable traps at runtime before dispatch.
+ * - Dispatch is strictly synchronous: all worker lanes finish and join before
+ *   `Discrete.run` returns, so borrowed slices and `virtual<T>` values remain live
+ *   for the full dispatch without escaping.
+ * - Calling `Discrete` inside another `#discrete` kernel is rejected at compile time
+ *   (host-only dispatcher).
+ * - Passing `count == 0` performs zero kernel invocations and returns an empty slice
+ *   (for value-returning kernels) or returns immediately (for void kernels).
+ *
+ * Example:
+ * ```vex
+ * #discrete
+ * f32 scaleLane(u32 gid, f32[] src, f32 gain) {
+ *     return src[gid] * gain;
+ * }
+ *
+ * f32[] scaled = Discrete.run(scaleLane, 1024, input, 2.0);
+ * deconstruct(scaled);
+ * ```
+ *
+ * @see vex.primitive.Virtual
+ * @see vex.graphics.GraphicsCompute
+ */
+class Discrete {
+    /**
+     * Dispatches a `#discrete` kernel synchronously across `count` parallel lanes.
+     *
+     * Supports direct `#discrete` method references (`kernel`, `Class::kernel`,
+     * `Class.kernel`) as well as function-typed variables (`fn(...) f = kernel`).
+     * If the kernel accepts at least one parameter, `u32 gid` (`0 .. count - 1`)
+     * is supplied as its first argument followed by any trailing arguments passed
+     * after `count`. If the kernel takes zero parameters, it is called `count`
+     * times with no arguments.
+     *
+     * Return type is inferred at compile time from the kernel signature:
+     * - Kernel returns `T` (non-`fn`): allocates `T[count]` in the active arena,
+     *   stores each lane's return value at `out[gid]`, and returns `T[]`.
+     * - Kernel returns `fn` (void): performs zero arena allocations and returns
+     *   nothing (`fn`).
+     *
+     * `virtual<T>` and `virtual<array<T>>` trailing arguments are automatically
+     * synchronized and unwrapped to their host view before worker lanes begin.
+     *
+     * Scope and Limitations:
+     * - Kernel must be annotated `#discrete` (compile-time `[DISCRETE]` check).
+     * - Function variables are checked for non-null at runtime before dispatch.
+     * - Host-only: cannot be called from inside a `#discrete` function.
+     *
+     * @param ... kernel reference or function variable, `u32 count`, and optional kernel arguments
+     * @see Discrete.setCPULanes
+     * @see Discrete.cpuLanes
+     */
+    #intrinsic
+    fn run(...);
+
+    /**
+     * Overrides the number of CPU worker lanes used by `Discrete.run`.
+     *
+     * Passing `0` restores the runtime default (hardware concurrency). Runs in
+     * O(1) time with zero allocations.
+     *
+     * @param lanes desired CPU worker lane count, or 0 for automatic detection
+     * @see Discrete.cpuLanes
+     */
+    #intrinsic
+    fn setCPULanes(u32 lanes);
+
+    /**
+     * Returns the active number of CPU worker lanes used by `Discrete.run`.
+     *
+     * Runs in O(1) time with zero allocations.
+     *
+     * @return active CPU worker lane count
+     * @see Discrete.setCPULanes
+     */
+    #intrinsic
+    u32 cpuLanes();
+}

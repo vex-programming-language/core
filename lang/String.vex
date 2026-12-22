@@ -641,4 +641,100 @@ class String {
      */
     #intrinsic
     string parse(any value);
+
+    /**
+     * Allocates an empty heap-owned growable `string` buffer with at least
+     * `initialCap` bytes of capacity (rounded up to a power of two >= 16).
+     *
+     * Pass the returned `string` handle to `deconstruct(...)` when finished.
+     *
+     * @param initialCap requested initial capacity in bytes
+     * @return empty heap-owned growable `string` handle
+     */
+    #intrinsic
+    string buffer(bytes initialCap);
+
+    /**
+     * Returns the allocated buffer capacity in bytes for a heap-owned `string`,
+     * or `text.len` for compile-time literals and borrowed slices.
+     *
+     * @param text string handle to query
+     * @return buffer capacity in bytes (or `text.len` when borrowed)
+     */
+    #intrinsic
+    bytes size(string text);
+
+    /**
+     * Appends all UTF-8 bytes of `text` to `target` using copy-on-write for
+     * literals and 2x amortized buffer growth for heap-owned handles.
+     *
+     * Updates `target` in place when called on a local or field variable and
+     * returns the updated `string` handle.
+     *
+     * @param target destination `string` handle
+     * @param text   string to append
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string append(string target, string text);
+
+    /**
+     * Appends a single UTF-8 byte `ch` to `target`.
+     *
+     * @param target destination `string` handle
+     * @param ch     UTF-8 byte to append
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string appendChar(string target, utf8 ch);
+
+    /**
+     * Appends all bytes from the `utf8[]` slice `chars` to `target`.
+     *
+     * @param target destination `string` handle
+     * @param chars  UTF-8 byte slice to append
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string appendChars(string target, utf8[] chars);
+
+    /**
+     * Formats signed 64-bit integer `value` in base 10 and appends it to `target`.
+     *
+     * @param target destination `string` handle
+     * @param value  signed 64-bit integer
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string appendI64(string target, i64 value);
+
+    /**
+     * Formats unsigned 64-bit integer `value` in base 10 and appends it to `target`.
+     *
+     * @param target destination `string` handle
+     * @param value  unsigned 64-bit integer
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string appendU64(string target, u64 value);
+
+    /**
+     * Resets `target.len` to 0 while preserving its allocated heap buffer capacity.
+     *
+     * @param target destination `string` handle
+     * @return cleared `string` handle
+     */
+    #intrinsic
+    string clear(string target);
+
+    /**
+     * Ensures `target` is a heap-owned `string` buffer with capacity at least
+     * `minCap` bytes, preserving existing contents.
+     *
+     * @param target destination `string` handle
+     * @param minCap minimum capacity in bytes
+     * @return updated `string` handle
+     */
+    #intrinsic
+    string reserve(string target, bytes minCap);
 }

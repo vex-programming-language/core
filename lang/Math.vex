@@ -2062,7 +2062,7 @@ class Math {
     #discrete
     vec2<f32> rebase(vec2<fix64> pos, vec2<fix64> origin) {
         vec2<fix64> d = pos - origin;
-        return vec2<f32>((f32) d.x, (f32) d.y);
+        return Vec2((f32) d.x, (f32) d.y);
     }
 
     /**
@@ -2081,7 +2081,7 @@ class Math {
     #overload
     vec3<f32> rebase(vec3<fix64> pos, vec3<fix64> origin) {
         vec3<fix64> d = pos - origin;
-        return vec3<f32>((f32) d.x, (f32) d.y, (f32) d.z);
+        return Vec3((f32) d.x, (f32) d.y, (f32) d.z);
     }
 
     /**
@@ -2100,6 +2100,6 @@ class Math {
     #overload
     vec4<f32> rebase(vec4<fix64> pos, vec4<fix64> origin) {
         vec4<fix64> d = pos - origin;
-        return vec4<f32>((f32) d.x, (f32) d.y, (f32) d.z, (f32) d.w);
+        return Vec4((f32) d.x, (f32) d.y, (f32) d.z, (f32) d.w);
     }
 }
