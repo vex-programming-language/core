@@ -406,10 +406,11 @@ class File {
         bytes total = (bytes) sz;
         array<u8> out = Array(total);
         bytes off = 0;
-        array<u8> chunk = Array(65536);
+        bytes chunkCap = total < (bytes) 65536 ? total : (bytes) 65536;
+        array<u8> chunk = Array(chunkCap);
         while (off < total) {
             bytes rem = total - off;
-            bytes want = rem < 65536 ? rem : (bytes) 65536;
+            bytes want = rem < chunkCap ? rem : chunkCap;
             i64 got = System.readFdMax(rawFd, chunk.view(), want);
             if (got <= 0) {
                 break;
@@ -464,20 +465,38 @@ class File {
      * @return file contents as a string, or `""` when empty or unreadable
      */
     string readAllText(string path) {
-        array<u8> raw = File.readAllBytes(path);
-        if (raw.len == 0) {
-            deconstruct(raw);
+        i64 sz = System.fileSize(path);
+        if (sz <= 0) {
             return "";
         }
-        array<utf8> chars = Array(raw.len);
-        bytes i = 0;
-        while (i < raw.len) {
-            chars[i] = (utf8) raw[i];
-            i = i + 1;
+        i64 rawFd = System.openFileMode(path, 0);
+        if (rawFd < 0) {
+            return "";
         }
+        bytes total = (bytes) sz;
+        array<utf8> chars = Array(total);
+        bytes off = 0;
+        bytes chunkCap = total < (bytes) 65536 ? total : (bytes) 65536;
+        array<u8> chunk = Array(chunkCap);
+        while (off < total) {
+            bytes rem = total - off;
+            bytes want = rem < chunkCap ? rem : chunkCap;
+            i64 got = System.readFdMax(rawFd, chunk.view(), want);
+            if (got <= 0) {
+                break;
+            }
+            bytes k = 0;
+            bytes n = (bytes) got;
+            while (k < n && k < chunk.len && (off + k) < chars.len) {
+                chars[off + k] = (utf8) chunk[k];
+                k = k + 1;
+            }
+            off = off + n;
+        }
+        deconstruct(chunk);
+        System.closeFd(rawFd);
         string s = UTF8.toString(chars.view());
         deconstruct(chars);
-        deconstruct(raw);
         return s;
     }
 

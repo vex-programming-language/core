@@ -210,8 +210,9 @@ class FileWatchProps {
 
     /**
      * Adds standard developer-workspace ignore patterns (`.git`, `node_modules`,
-     * `build`, `.vexbuild`, `cmake-build-debug`, `target`, `__pycache__`, `.DS_Store`,
-     * `*.swp`, `*.tmp`, `*~`).
+     * `build`, `.vexbuild`, `cmake-build-debug`, `cmake-build-release`, `dist`,
+     * `DerivedData`, `target`, `__pycache__`, `.DS_Store`, `*.swp`, `*.tmp`, `*~`,
+     * `*.o`, `*.a`, `*.dylib`, `*.so`).
      *
      * @param self props instance
      */
@@ -221,12 +222,19 @@ class FileWatchProps {
         (fn) self.addIgnorePattern("build");
         (fn) self.addIgnorePattern(".vexbuild");
         (fn) self.addIgnorePattern("cmake-build-debug");
+        (fn) self.addIgnorePattern("cmake-build-release");
+        (fn) self.addIgnorePattern("dist");
+        (fn) self.addIgnorePattern("DerivedData");
         (fn) self.addIgnorePattern("target");
         (fn) self.addIgnorePattern("__pycache__");
         (fn) self.addIgnorePattern(".DS_Store");
         (fn) self.addIgnorePattern("*.swp");
         (fn) self.addIgnorePattern("*.tmp");
         (fn) self.addIgnorePattern("*~");
+        (fn) self.addIgnorePattern("*.o");
+        (fn) self.addIgnorePattern("*.a");
+        (fn) self.addIgnorePattern("*.dylib");
+        (fn) self.addIgnorePattern("*.so");
     }
 
     /**
