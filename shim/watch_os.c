@@ -32,6 +32,7 @@
 #define VEX_WATCH_KIND_METADATA 5
 #define VEX_WATCH_KIND_OVERFLOW 6
 
+#define VEX_WATCH_RING_INIT_CAP 16u
 #define VEX_WATCH_RING_CAP 4096u
 #define VEX_WATCH_PATH_MAX 1024u
 
@@ -68,7 +69,8 @@ typedef struct VexWatchImpl {
     bool running;
     u64 droppedCount;
 
-    VexWatchSlot ring[VEX_WATCH_RING_CAP];
+    VexWatchSlot *ring;
+    u32 ringCap;
     u32 head;
     u32 tail;
     u32 count;
@@ -118,10 +120,37 @@ static string vex_watch_dup_arena(const char *src)
     return vex_string_copy_cstr(vex_ctx_arena(), src, (bytes) strlen(src));
 }
 
+static bool vex_watch_ring_ensure_locked(VexWatchImpl *w)
+{
+    if (w->ring && w->count < w->ringCap) {
+        return true;
+    }
+    if (w->ringCap >= VEX_WATCH_RING_CAP) {
+        return false;
+    }
+    u32 nextCap = w->ringCap == 0u ? VEX_WATCH_RING_INIT_CAP : w->ringCap * 2u;
+    if (nextCap > VEX_WATCH_RING_CAP) {
+        nextCap = VEX_WATCH_RING_CAP;
+    }
+    VexWatchSlot *nextRing = (VexWatchSlot *) calloc((size_t) nextCap, sizeof(VexWatchSlot));
+    if (!nextRing) {
+        return false;
+    }
+    for (u32 i = 0u; i < w->count; i++) {
+        nextRing[i] = w->ring[(w->head + i) % w->ringCap];
+    }
+    free(w->ring);
+    w->ring = nextRing;
+    w->ringCap = nextCap;
+    w->head = 0u;
+    w->tail = w->count % nextCap;
+    return true;
+}
+
 static void vex_watch_push_locked(VexWatchImpl *w, i32 kind, bool isDir,
                                   i64 tsMs, u64 inode, const char *path)
 {
-    if (w->count >= VEX_WATCH_RING_CAP) {
+    if (!vex_watch_ring_ensure_locked(w)) {
         w->droppedCount = w->droppedCount + 1u;
         return;
     }
@@ -140,7 +169,7 @@ static void vex_watch_push_locked(VexWatchImpl *w, i32 kind, bool isDir,
     } else {
         slot->path[0] = '\0';
     }
-    w->tail = (w->tail + 1u) % VEX_WATCH_RING_CAP;
+    w->tail = (w->tail + 1u) % w->ringCap;
     w->count = w->count + 1u;
 }
 
@@ -596,6 +625,7 @@ fn vex_watch_destroy(u64 handle)
     vex_kq_snap_free(&w->snap);
     pthread_mutex_destroy(&w->lock);
 #endif
+    free(w->ring);
     free(w);
 }
 
@@ -651,7 +681,7 @@ bool vex_watch_poll(u64 handle)
         return false;
     }
     w->current = w->ring[w->head];
-    w->head = (w->head + 1u) % VEX_WATCH_RING_CAP;
+    w->head = (w->head + 1u) % w->ringCap;
     w->count = w->count - 1u;
     w->hasCurrent = true;
     pthread_mutex_unlock(&w->lock);
