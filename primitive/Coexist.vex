@@ -50,7 +50,7 @@
  *
  * Example:
  * ```vex
- * coexist<u32, IoError> res = (u32) 42;
+ * coexist<u32, IoError> res = 42;
  * switch (res) {
  *     case u32 n: {
  *         Console.print(n);

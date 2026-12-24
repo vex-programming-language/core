@@ -47,9 +47,9 @@
  *
  * Example:
  * ```vex
- * maybe<u32> found = (u32) 42;
+ * maybe<u32> found = 42;
  * if (Maybe.isPresent(found)) {
- *     u32 v = Maybe.orElse(found, (u32) 0);
+ *     u32 v = Maybe.orElse(found, 0);
  * }
  * ```
  *

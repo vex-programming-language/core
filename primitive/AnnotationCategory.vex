@@ -1,0 +1,78 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+/**
+ * Semantic category constants grouping built-in and custom `Annotation`
+ * declarations by the kind of contract or metadata they express.
+ *
+ * Use these constants as the fifth argument to
+ * `Annotation(targets, retention, repeatable, inherited, category)` when
+ * declaring built-in or user-defined annotations.
+ *
+ * How it works: exposes seven `#final u8` compile-time constants (`0` through
+ * `6`) checked by `vexc` and reflected into documentation and Doctor tooling:
+ * - `DOCUMENTATION` (0): embedded docs and recorded design intent
+ *   (`#document`, `#intention`).
+ * - `VALUE` (1): value semantics, immutability, and type/generic filters
+ *   (`#intrinsic`, `#primitive`, `#scalar`, `#handle`, `#final`).
+ * - `FUNCTION` (2): callable behavior, dispatch, and allocation discipline
+ *   (`#discrete`, `#getter`, `#setter`, `#hotcode`, `#coldcode`, `#override`,
+ *   `#overload`).
+ * - `PLATFORM` (3): target OS and CPU architecture gating (`#platform_*`).
+ * - `METAPROGRAMMING` (4): compile-time reflection and trait-like adoption
+ *   (`#reflect`, `#implements`).
+ * - `CHECK` (5): static Doctor bounds, nullability, numeric, and resource proofs
+ *   (`#nonzero`, `#bounded`, `#notnull`, `#absolute`, `#closeable`).
+ * - `PACKAGE` (6): package namespace, import/export, and native C ABI boundary
+ *   (`#package`, `#import`, `#export`, `#extern`).
+ *
+ * Memory, Ownership & `#hotcode`: stateless constant namespace -- zero runtime
+ * storage and zero allocations (`#hotcode`-safe). Never instantiated or deconstructed.
+ *
+ * Scope and Limitations:
+ * - Only values `0` through `6` are recognized by `vexc`; arbitrary `u8` values
+ *   outside this range are rejected at compile time.
+ * - Omitting `category` via the 4-argument `Annotation(...)` constructor defaults
+ *   to `AnnotationCategory.DOCUMENTATION`.
+ *
+ * Example:
+ * ```vex
+ * Annotation #myCheck() = Annotation(
+ *     AnnotationTarget.PARAM,
+ *     AnnotationRetention.SOURCE,
+ *     false,
+ *     false,
+ *     AnnotationCategory.CHECK
+ * );
+ * ```
+ *
+ * @see vex.primitive.Annotation
+ * @see vex.primitive.AnnotationTarget
+ * @see vex.primitive.AnnotationRetention
+ */
+class AnnotationCategory {
+    #final u8 DOCUMENTATION = 0;
+    #final u8 VALUE = 1;
+    #final u8 FUNCTION = 2;
+    #final u8 PLATFORM = 3;
+    #final u8 METAPROGRAMMING = 4;
+    #final u8 CHECK = 5;
+    #final u8 PACKAGE = 6;
+}

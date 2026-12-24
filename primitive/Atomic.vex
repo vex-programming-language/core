@@ -50,8 +50,8 @@
  *
  * Example:
  * ```vex
- * atomic<u32> counter = (u32) 3;
- * counter += (u32) 1;
+ * atomic<u32> counter = 3;
+ * counter += 1;
  * u32 v = counter;
  * ```
  *

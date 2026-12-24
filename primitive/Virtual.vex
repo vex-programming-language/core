@@ -56,7 +56,7 @@
  *
  * Example:
  * ```vex
- * virtual<u32> counter = (u32) 32;
+ * virtual<u32> counter = 32;
  * u32 hostVal = counter;
  * deconstruct(counter);
  * ```
@@ -97,7 +97,7 @@
      */
     #hotcode
     bool isGpuResident(self) {
-        return self.gpuBuf != (u64) 0;
+        return self.gpuBuf != 0;
     }
 
     /**

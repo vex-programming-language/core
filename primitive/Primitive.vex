@@ -64,7 +64,6 @@
  *
  * @see vex.primitive.Annotation
  * @see vex.primitive.Atomic
- * @see vex.primitive.Final
  * @see vex.primitive.Maybe
  * @see vex.primitive.Reactive
  */
@@ -378,7 +377,7 @@ class Primitive {
      *
      * Example:
      * ```vex
-     * u64 bits = F64.toBits((f64) 1.0);
+     * u64 bits = F64.toBits(1.0);
      * f64 back = F64.fromBits(bits);
      * ```
      *

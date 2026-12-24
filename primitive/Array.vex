@@ -94,16 +94,24 @@
         T[] data
     }
 
+    struct {
+        u64 len;
+    }
+
     /**
-     * Allocates an owned zero-initialized contiguous buffer of `indices` elements.
+     * Allocates an owned zero-initialized contiguous buffer across one or more
+     * nested `array<...>` dimensions (`Array(n)`, `Array(rows, cols)`,
+     * `Array(d0, d1, d2, ...)`).
      *
-     * Allocates `indices * sizeof(T)` bytes in the active arena (not `#hotcode`-safe).
-     * Caller owns the returned `array<T>` and must release it once with
+     * The number of dimension arguments must match the nesting depth of the
+     * target `array<...>` type (`[ARRAY-DIM]` compile-time error otherwise).
+     * Allocates in the active arena (not `#hotcode`-safe); caller owns the
+     * returned `array<T>` and releases all nested layers once with
      * `deconstruct(arr)`.
      *
-     * @param indices number of elements to allocate
+     * @param dimensions one or more element counts from outermost to innermost layer
      */
-    #intrinsic construct(u64 indices);
+    #intrinsic construct(u64... dimensions);
 
     /**
      * Returns the fixed element count of this array (`self.data.len`).
@@ -132,7 +140,7 @@
         return self.data;
     }
 
-    private fn swapI32(i32[] data, bytes i, bytes j) {
+    private fn swap(i32[] data, bytes i, bytes j) {
         if (i == j || i >= data.len || j >= data.len) {
             return;
         }
@@ -141,7 +149,7 @@
         data[j] = tmp;
     }
 
-    private bytes partitionI32(i32[] data, bytes low, bytes high) {
+    private bytes partition(i32[] data, bytes low, bytes high) {
         if (low >= data.len || high >= data.len) {
             return low;
         }
@@ -149,28 +157,29 @@
         bytes i = low;
         for (bytes j = low; j < high; j++) {
             if (data[j] <= pivot) {
-                swapI32(data, i, j);
+                swap(data, i, j);
                 i++;
             }
         }
-        swapI32(data, i, high);
+        swap(data, i, high);
         return i;
     }
 
-    private fn quicksortI32(i32[] data, bytes low, bytes high) {
+    private fn quicksort(i32[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
         }
-        bytes pi = partitionI32(data, low, high);
+        bytes pi = partition(data, low, high);
         if (pi > low) {
-            quicksortI32(data, low, pi - 1);
+            quicksort(data, low, pi - 1);
         }
         if (pi < high) {
-            quicksortI32(data, pi + 1, high);
+            quicksort(data, pi + 1, high);
         }
     }
 
-    private fn swapI64(i64[] data, bytes i, bytes j) {
+    #overload
+    private fn swap(i64[] data, bytes i, bytes j) {
         if (i == j || i >= data.len || j >= data.len) {
             return;
         }
@@ -179,7 +188,8 @@
         data[j] = tmp;
     }
 
-    private bytes partitionI64(i64[] data, bytes low, bytes high) {
+    #overload
+    private bytes partition(i64[] data, bytes low, bytes high) {
         if (low >= data.len || high >= data.len) {
             return low;
         }
@@ -187,28 +197,30 @@
         bytes i = low;
         for (bytes j = low; j < high; j++) {
             if (data[j] <= pivot) {
-                swapI64(data, i, j);
+                swap(data, i, j);
                 i++;
             }
         }
-        swapI64(data, i, high);
+        swap(data, i, high);
         return i;
     }
 
-    private fn quicksortI64(i64[] data, bytes low, bytes high) {
+    #overload
+    private fn quicksort(i64[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
         }
-        bytes pi = partitionI64(data, low, high);
+        bytes pi = partition(data, low, high);
         if (pi > low) {
-            quicksortI64(data, low, pi - 1);
+            quicksort(data, low, pi - 1);
         }
         if (pi < high) {
-            quicksortI64(data, pi + 1, high);
+            quicksort(data, pi + 1, high);
         }
     }
 
-    private fn swapF64(f64[] data, bytes i, bytes j) {
+    #overload
+    private fn swap(f64[] data, bytes i, bytes j) {
         if (i == j || i >= data.len || j >= data.len) {
             return;
         }
@@ -217,7 +229,8 @@
         data[j] = tmp;
     }
 
-    private bytes partitionF64(f64[] data, bytes low, bytes high) {
+    #overload
+    private bytes partition(f64[] data, bytes low, bytes high) {
         if (low >= data.len || high >= data.len) {
             return low;
         }
@@ -225,24 +238,25 @@
         bytes i = low;
         for (bytes j = low; j < high; j++) {
             if (data[j] <= pivot) {
-                swapF64(data, i, j);
+                swap(data, i, j);
                 i++;
             }
         }
-        swapF64(data, i, high);
+        swap(data, i, high);
         return i;
     }
 
-    private fn quicksortF64(f64[] data, bytes low, bytes high) {
+    #overload
+    private fn quicksort(f64[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
         }
-        bytes pi = partitionF64(data, low, high);
+        bytes pi = partition(data, low, high);
         if (pi > low) {
-            quicksortF64(data, low, pi - 1);
+            quicksort(data, low, pi - 1);
         }
         if (pi < high) {
-            quicksortF64(data, pi + 1, high);
+            quicksort(data, pi + 1, high);
         }
     }
 
@@ -259,7 +273,7 @@
         if (data.len <= 1) {
             return;
         }
-        quicksortI32(data, 0, data.len - 1);
+        quicksort(data, 0, data.len - 1);
     }
 
     /**
@@ -276,7 +290,7 @@
         if (data.len <= 1) {
             return;
         }
-        quicksortI64(data, 0, data.len - 1);
+        quicksort(data, 0, data.len - 1);
     }
 
     /**
@@ -293,7 +307,7 @@
         if (data.len <= 1) {
             return;
         }
-        quicksortF64(data, 0, data.len - 1);
+        quicksort(data, 0, data.len - 1);
     }
 
     /**
@@ -440,7 +454,7 @@
         bytes lo = 0;
         bytes hi = data.len - 1;
         while (lo < hi) {
-            swapI32(data, lo, hi);
+            swap(data, lo, hi);
             lo++;
             hi--;
         }
@@ -461,7 +475,7 @@
         bytes lo = 0;
         bytes hi = data.len - 1;
         while (lo < hi) {
-            swapI64(data, lo, hi);
+            swap(data, lo, hi);
             lo++;
             hi--;
         }

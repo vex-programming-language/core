@@ -53,7 +53,7 @@
  *
  * Example:
  * ```vex
- * transient<u64> token = (u64) 0xDEADBEEF;
+ * transient<u64> token = 0xDEADBEEF;
  * u64 active = token;
  * Transient.burn(token);
  * deconstruct(token);

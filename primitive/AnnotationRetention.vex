@@ -49,7 +49,7 @@
  * @see vex.primitive.AnnotationTarget
  */
 class AnnotationRetention {
-    #final u8 SOURCE = (u8) 0;
-    #final u8 VEXC = (u8) 1;
-    #final u8 RUNTIME = (u8) 2;
+    #final u8 SOURCE = 0;
+    #final u8 VEXC = 1;
+    #final u8 RUNTIME = 2;
 }

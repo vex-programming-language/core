@@ -50,7 +50,7 @@
  *
  * Example:
  * ```vex
- * lazy<u32> x = { return (u32) 32; };
+ * lazy<u32> x = { return 32; };
  * u32 y = x;
  * u32 z = x;
  * Lazy.revalidate(x);

@@ -51,9 +51,9 @@
  *
  * Example:
  * ```vex
- * probable<u32> loot = (u32) 23;
- * Probable.setSeed(loot, (u64) 42);
- * Probable.setWeights(loot, (u32) 1, (u32) 2);
+ * probable<u32> loot = 23;
+ * Probable.setSeed(loot, 42);
+ * Probable.setWeights(loot, 1, 2);
  * u32 rolled = loot;
  * ```
  *

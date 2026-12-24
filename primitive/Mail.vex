@@ -58,8 +58,8 @@
  *
  * Example:
  * ```vex
- * mail<u32> frame = (u32) 0;
- * frame = (u32) 42;
+ * mail<u32> frame = 0;
+ * frame = 42;
  * if (Mail.hasUpdate(frame)) {
  *     u32 latest = frame;
  * }
@@ -97,7 +97,7 @@
      */
     #hotcode
     bool isOpen(self) {
-        return self.box != (u64) 0;
+        return self.box != 0;
     }
 
     /**

@@ -57,7 +57,7 @@
  *
  * Example:
  * ```vex
- * secure<u64> originKey = (u64) 0xCAFEBABE;
+ * secure<u64> originKey = 0xCAFEBABE;
  * u64 val = originKey;
  * Secure.wipe(originKey);
  * deconstruct(originKey);
@@ -93,7 +93,7 @@
      */
     #hotcode
     bool isOpen(self) {
-        return self.box != (u64) 0;
+        return self.box != 0;
     }
 
     /**

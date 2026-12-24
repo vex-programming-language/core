@@ -53,9 +53,9 @@
  *
  * Example:
  * ```vex
- * reactive<u32> count = (u32) 0;
+ * reactive<u32> count = 0;
  * count.onChange = onCount;
- * count = (u32) 32;
+ * count = 32;
  * ```
  *
  * @field value    atomic observable scalar payload

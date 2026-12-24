@@ -48,17 +48,17 @@
  * @see vex.primitive.AnnotationRetention
  */
 class AnnotationTarget {
-    #final u32 NONE = (u32) 0;
-    #final u32 CLASS = (u32) 1;
-    #final u32 STRUCT = (u32) 2;
-    #final u32 FIELD = (u32) 4;
-    #final u32 FN_FIELD = (u32) 8;
-    #final u32 METHOD = (u32) 16;
-    #final u32 CTOR = (u32) 32;
-    #final u32 PARAM = (u32) 64;
-    #final u32 VAR = (u32) 128;
-    #final u32 TYPE = (u32) 256;
-    #final u32 STMT = (u32) 512;
-    #final u32 FILE = (u32) 1024;
-    #final u32 ANY = (u32) 2047;
+    #final u32 NONE = 0;
+    #final u32 CLASS = 1;
+    #final u32 STRUCT = 2;
+    #final u32 FIELD = 4;
+    #final u32 FN_FIELD = 8;
+    #final u32 METHOD = 16;
+    #final u32 CTOR = 32;
+    #final u32 PARAM = 64;
+    #final u32 VAR = 128;
+    #final u32 TYPE = 256;
+    #final u32 STMT = 512;
+    #final u32 FILE = 1024;
+    #final u32 ANY = 2047;
 }

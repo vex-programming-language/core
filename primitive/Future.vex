@@ -51,9 +51,9 @@
  *
  * Example:
  * ```vex
- * future<u32> pending = (u32) 0;
- * Future.resolve(pending, (u32) 42);
- * u32 code = Future.getOr(pending, (u32) 99);
+ * future<u32> pending = 0;
+ * Future.resolve(pending, 42);
+ * u32 code = Future.getOr(pending, 99);
  * ```
  *
  * @field value resolved payload (zero-initialized until `ready` becomes true)
