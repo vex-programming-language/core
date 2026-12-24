@@ -144,7 +144,7 @@ class SockAddr {
      * @return byte-swapped 16-bit value
      */
     #hotcode
-    u16 swapU16(u16 v) {
+    u16 swap(u16 v) {
         u16 lo = v & 255;
         u16 hi = (v >> 8) & 255;
         return (lo << 8) | hi;
@@ -156,8 +156,9 @@ class SockAddr {
      * @param v 32-bit unsigned integer
      * @return byte-swapped 32-bit value
      */
+    #overload
     #hotcode
-    u32 swapU32(u32 v) {
+    u32 swap(u32 v) {
         u32 b0 = v & 255;
         u32 b1 = (v >> 8) & 255;
         u32 b2 = (v >> 16) & 255;

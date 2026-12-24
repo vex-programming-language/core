@@ -1101,7 +1101,7 @@ class Windows {
         if (handle == 0 || handle == INVALID_HANDLE_VALUE || ovAddr == 0) {
             return false;
         }
-        return LockFileEx(handle, flags, (u32) 0, (u32) 0xFFFFFFFF, (u32) 0xFFFFFFFF, ovAddr) != 0;
+        return LockFileEx(handle, flags, 0, 0xFFFFFFFF, 0xFFFFFFFF, ovAddr) != 0;
     }
 
     /**
@@ -1115,7 +1115,7 @@ class Windows {
         if (handle == 0 || handle == INVALID_HANDLE_VALUE || ovAddr == 0) {
             return false;
         }
-        return UnlockFileEx(handle, (u32) 0, (u32) 0xFFFFFFFF, (u32) 0xFFFFFFFF, ovAddr) != 0;
+        return UnlockFileEx(handle, 0, 0xFFFFFFFF, 0xFFFFFFFF, ovAddr) != 0;
     }
 
     /**
