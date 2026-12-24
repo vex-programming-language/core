@@ -18,7 +18,7 @@
 
 #package vex.error
 
-#import vex.re.StringBuilder
+#import vex.lang.String
 
 /**
  * Shared abstract base class for value-returned domain errors used with
@@ -35,7 +35,7 @@
  * `#getter` `#hotcode` methods expose those fields directly, while `domain(self)`
  * and `name(self)` dispatch polymorphically through the compiler-emitted vtable.
  * `format(self)` and `toString(self)` assemble `[<domain>:<name>] <message>`
- * with optional ` (<context>)` and ` [os=<osCode>]` suffixes via `StringBuilder`.
+ * with optional ` (<context>)` and ` [os=<osCode>]` suffixes via a buffered `string`.
  *
  * ## Domain Navigation Table
  *
@@ -54,8 +54,8 @@
  * local `Error` handles automatically, while unpacked `coexist` arms should be
  * released with `deconstruct(err)` when discarded or when exiting a loop. All
  * getters (`message`, `code`, `osCode`, `context`, `hasOsCode`, `hasContext`)
- * are O(1) and `#hotcode`-safe; `format` and `toString` allocate a temporary
- * `StringBuilder` and return a newly allocated `string`. `#hotcode` routines
+ * are O(1) and `#hotcode`-safe; `format` and `toString` allocate a buffered
+ * `string` and return it. `#hotcode` routines
  * should keep returning plain enums or `maybe<T>` instead of constructing
  * `Error` subclasses.
  *
@@ -224,32 +224,29 @@ abstract class Error {
      * `" (<context>)"` when `context` is non-empty and `" [os=<osCode>]"` when
      * `osCode != 0`.
      *
-     * Allocates a temporary `StringBuilder` (released before returning) and a
-     * fresh result `string`; not `#hotcode`-safe.
+     * Allocates a buffered `string`; not `#hotcode`-safe.
      *
      * @param self error instance
      * @return formatted diagnostic string
      */
     string format(self) {
-        StringBuilder sb = StringBuilder(96);
-        StringBuilder.appendChar(sb, (utf8) '[');
-        StringBuilder.append(sb, self.domain());
-        StringBuilder.appendChar(sb, (utf8) ':');
-        StringBuilder.append(sb, self.name());
-        StringBuilder.append(sb, "] ");
-        StringBuilder.append(sb, self.message);
+        string out = String.buffer(96);
+        String.appendChar(out, (utf8) '[');
+        out += self.domain();
+        String.appendChar(out, (utf8) ':');
+        out += self.name();
+        out += "] ";
+        out += self.message;
         if (self.context.len > 0) {
-            StringBuilder.append(sb, " (");
-            StringBuilder.append(sb, self.context);
-            StringBuilder.appendChar(sb, (utf8) ')');
+            out += " (";
+            out += self.context;
+            String.appendChar(out, (utf8) ')');
         }
         if (self.osCode != 0) {
-            StringBuilder.append(sb, " [os=");
-            StringBuilder.appendI64(sb, (i64) self.osCode);
-            StringBuilder.appendChar(sb, (utf8) ']');
+            out += " [os=";
+            String.appendI64(out, (i64) self.osCode);
+            String.appendChar(out, (utf8) ']');
         }
-        string out = StringBuilder.toString(sb);
-        deconstruct(sb);
         return out;
     }
 

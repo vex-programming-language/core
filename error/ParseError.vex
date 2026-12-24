@@ -19,7 +19,7 @@
 #package vex.error
 
 #import vex.error.Error
-#import vex.re.StringBuilder
+#import vex.lang.String
 
 /**
  * Value-returned parsing and decoding failure carrying a typed kind code,
@@ -33,7 +33,7 @@
  * Extends `core.error.Error` with `#final i32` discriminant constants
  * (`UNEXPECTED_TOKEN` through `TYPE_MISMATCH`) plus `u32 line` and `u32 col`
  * fields (`0` when unspecified). `formatLocation(self)` formats
- * `[parse:<name>] <message> (<source>:<line>:<col>)` using `StringBuilder`.
+ * `[parse:<name>] <message> (<source>:<line>:<col>)` using a buffered `string`.
  *
  * Memory, Ownership & `#hotcode`:
  * Arena-allocated on the cold failure path only; happy paths allocate zero
@@ -273,37 +273,34 @@ class ParseError : Error {
      * `"[parse:<name>] <message> (<source>:<line>:<col>)"` (omitting empty
      * source or zero location coordinates cleanly).
      *
-     * Allocates a temporary `StringBuilder` (released before returning) and a
-     * fresh result `string`; not `#hotcode`-safe.
+     * Allocates a buffered `string`; not `#hotcode`-safe.
      *
      * @param self parse error instance
      * @return formatted diagnostic string with location when available
      */
     string formatLocation(self) {
-        StringBuilder sb = StringBuilder(96);
-        StringBuilder.append(sb, "[parse:");
-        StringBuilder.append(sb, self.name());
-        StringBuilder.append(sb, "] ");
-        StringBuilder.append(sb, self.message);
+        string out = String.buffer(96);
+        out += "[parse:";
+        out += self.name();
+        out += "] ";
+        out += self.message;
         bool hasSrc = self.context.len > 0;
         bool hasLoc = self.line > 0 || self.col > 0;
         if (hasSrc || hasLoc) {
-            StringBuilder.append(sb, " (");
+            out += " (";
             if (hasSrc) {
-                StringBuilder.append(sb, self.context);
+                out += self.context;
                 if (hasLoc) {
-                    StringBuilder.appendChar(sb, (utf8) ':');
+                    String.appendChar(out, (utf8) ':');
                 }
             }
             if (hasLoc) {
-                StringBuilder.appendU64(sb, (u64) self.line);
-                StringBuilder.appendChar(sb, (utf8) ':');
-                StringBuilder.appendU64(sb, (u64) self.col);
+                String.appendU64(out, (u64) self.line);
+                String.appendChar(out, (utf8) ':');
+                String.appendU64(out, (u64) self.col);
             }
-            StringBuilder.appendChar(sb, (utf8) ')');
+            String.appendChar(out, (utf8) ')');
         }
-        string out = StringBuilder.toString(sb);
-        deconstruct(sb);
         return out;
     }
 
