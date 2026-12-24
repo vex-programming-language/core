@@ -45,19 +45,58 @@ typedef struct VexWatchSlot {
 } VexWatchSlot;
 
 #if defined(__APPLE__)
+#define VEX_KQ_HASH_EMPTY 0u
+
+/**
+ * Compact metadata entry for a single tracked path in the kqueue fallback snapshot.
+ *
+ * u32 pathOff  - byte offset into VexKqSnap.strBuf
+ * u32 pathLen  - byte length of the relative path (excluding NUL)
+ * u64 pathHash - 64-bit FNV-1a hash of the relative path
+ * u64 inode    - OS inode identifier
+ * i64 mtimeNs  - last modification timestamp in nanoseconds
+ * i64 size     - file byte size
+ * u8  isDir    - non-zero when entry is a directory
+ * u8  seen     - sweep mark set during the active directory walk
+ * u8  dead     - non-zero when entry has been deleted and awaits compaction
+ * u8  pad      - alignment padding
+ */
 typedef struct VexKqEntry {
-    char path[VEX_WATCH_PATH_MAX];
+    u32 pathOff;
+    u32 pathLen;
+    u64 pathHash;
     u64 inode;
     i64 mtimeNs;
     i64 size;
-    bool isDir;
-    bool seen;
+    u8 isDir;
+    u8 seen;
+    u8 dead;
+    u8 pad;
 } VexKqEntry;
 
+/**
+ * Single-buffer hash-indexed snapshot for the macOS kqueue fallback watcher.
+ *
+ * VexKqEntry *items - dense array of tracked entries
+ * u32 count         - active plus tombstoned entry count
+ * u32 cap           - allocated entry capacity
+ * u32 deadCount     - tombstoned entry count awaiting compaction
+ * char *strBuf      - flat pool of NUL-terminated relative paths
+ * u32 strLen        - used bytes in strBuf
+ * u32 strCap        - allocated bytes in strBuf
+ * u32 *buckets      - open-addressing hash table storing (index + 1)
+ * u32 bucketCap     - power-of-two bucket count
+ */
 typedef struct VexKqSnap {
     VexKqEntry *items;
     u32 count;
     u32 cap;
+    u32 deadCount;
+    char *strBuf;
+    u32 strLen;
+    u32 strCap;
+    u32 *buckets;
+    u32 bucketCap;
 } VexKqSnap;
 #endif
 
@@ -174,44 +213,258 @@ static void vex_watch_push_locked(VexWatchImpl *w, i32 kind, bool isDir,
 }
 
 #if defined(__APPLE__)
-static void vex_kq_snap_free(VexKqSnap *s)
+/**
+ * Computes a 64-bit FNV-1a hash for a relative path slice.
+ * @param ptr path byte pointer
+ * @param len path byte length
+ * @return 64-bit hash value
+ */
+static u64 vex_kq_hash_bytes(const char *ptr, u32 len)
 {
-    if (s->items) {
-        free(s->items);
-        s->items = nullptr;
+    u64 h = 14695981039346656037ULL;
+    for (u32 i = 0u; i < len; i++) {
+        h ^= (u64) (unsigned char) ptr[i];
+        h *= 1099511628211ULL;
     }
-    s->count = 0u;
-    s->cap = 0u;
+    return h;
 }
 
-static void vex_kq_snap_push(VexKqSnap *s, const char *path, u64 inode,
-                             i64 mtimeNs, i64 size, bool isDir)
+/**
+ * Releases all heap buffers owned by a kqueue snapshot.
+ * @param s snapshot to release
+ */
+static void vex_kq_snap_free(VexKqSnap *s)
 {
-    if (s->count >= s->cap) {
-        u32 nextCap = (s->cap == 0u) ? 64u : (s->cap * 2u);
-        VexKqEntry *next = (VexKqEntry *) realloc(s->items, (size_t) nextCap * sizeof(VexKqEntry));
+    if ((*s).items) {
+        free((*s).items);
+        (*s).items = nullptr;
+    }
+    if ((*s).strBuf) {
+        free((*s).strBuf);
+        (*s).strBuf = nullptr;
+    }
+    if ((*s).buckets) {
+        free((*s).buckets);
+        (*s).buckets = nullptr;
+    }
+    (*s).count = 0u;
+    (*s).cap = 0u;
+    (*s).deadCount = 0u;
+    (*s).strLen = 0u;
+    (*s).strCap = 0u;
+    (*s).bucketCap = 0u;
+}
+
+/**
+ * Rebuilds the open-addressing hash index for all live snapshot entries.
+ * @param s      snapshot to reindex
+ * @param minCap minimum bucket count (rounded up to a power of two)
+ * @return true on success, false on allocation failure
+ */
+static bool vex_kq_snap_rehash(VexKqSnap *s, u32 minCap)
+{
+    u32 cap = 128u;
+    while (cap < minCap) {
+        cap = cap * 2u;
+    }
+    u32 *next = (u32 *) calloc((size_t) cap, sizeof(u32));
+    if (!next) {
+        return false;
+    }
+    u32 mask = cap - 1u;
+    for (u32 i = 0u; i < (*s).count; i++) {
+        if ((*s).items[i].dead) {
+            continue;
+        }
+        u32 slot = (u32) ((*s).items[i].pathHash & (u64) mask);
+        while (next[slot] != VEX_KQ_HASH_EMPTY) {
+            slot = (slot + 1u) & mask;
+        }
+        next[slot] = i + 1u;
+    }
+    free((*s).buckets);
+    (*s).buckets = next;
+    (*s).bucketCap = cap;
+    return true;
+}
+
+/**
+ * Finds a live entry by relative path in O(1) average time.
+ * @param s       snapshot to search
+ * @param relPath relative path bytes
+ * @param relLen  relative path byte length
+ * @param hash    precomputed FNV-1a hash of relPath
+ * @return entry index, or -1 if absent
+ */
+static i32 vex_kq_find_path(const VexKqSnap *s, const char *relPath, u32 relLen, u64 hash)
+{
+    if ((*s).bucketCap == 0u || !(*s).buckets) {
+        return -1;
+    }
+    u32 mask = (*s).bucketCap - 1u;
+    u32 slot = (u32) (hash & (u64) mask);
+    while (true) {
+        u32 val = (*s).buckets[slot];
+        if (val == VEX_KQ_HASH_EMPTY) {
+            return -1;
+        }
+        u32 idx = val - 1u;
+        const VexKqEntry *e = &(*s).items[idx];
+        if (!(*e).dead && (*e).pathHash == hash && (*e).pathLen == relLen) {
+            if (memcmp((*s).strBuf + (*e).pathOff, relPath, (size_t) relLen) == 0) {
+                return (i32) idx;
+            }
+        }
+        slot = (slot + 1u) & mask;
+    }
+}
+
+/**
+ * Checks whether any live entry in the snapshot owns the given inode.
+ * @param s     snapshot to search
+ * @param inode OS inode number
+ * @return true when a live entry matches inode
+ */
+static bool vex_kq_has_inode(const VexKqSnap *s, u64 inode)
+{
+    if (inode == 0u) {
+        return false;
+    }
+    for (u32 i = 0u; i < (*s).count; i++) {
+        if (!(*s).items[i].dead && (*s).items[i].inode == inode) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Appends a new live entry into the snapshot and inserts it into the hash table.
+ * @param s       snapshot to update
+ * @param relPath relative path bytes
+ * @param relLen  relative path byte length
+ * @param hash    precomputed FNV-1a hash of relPath
+ * @param inode   OS inode number
+ * @param mtimeNs modification timestamp in nanoseconds
+ * @param size    file byte size
+ * @param isDir   true when entry is a directory
+ * @param seen    initial seen mark
+ */
+static void vex_kq_snap_insert(VexKqSnap *s, const char *relPath, u32 relLen, u64 hash,
+                               u64 inode, i64 mtimeNs, i64 size, bool isDir, u8 seen)
+{
+    if ((*s).count >= (*s).cap) {
+        u32 nextCap = ((*s).cap == 0u) ? 64u : ((*s).cap * 2u);
+        VexKqEntry *next = (VexKqEntry *) realloc((*s).items, (size_t) nextCap * sizeof(VexKqEntry));
         if (!next) {
             return;
         }
-        s->items = next;
-        s->cap = nextCap;
+        (*s).items = next;
+        (*s).cap = nextCap;
     }
-    VexKqEntry *e = &s->items[s->count];
-    bytes n = (bytes) strlen(path);
-    if (n >= VEX_WATCH_PATH_MAX) {
-        n = VEX_WATCH_PATH_MAX - 1u;
+    u32 needStr = (*s).strLen + relLen + 1u;
+    if (needStr > (*s).strCap) {
+        u32 nextStrCap = ((*s).strCap == 0u) ? 4096u : (*s).strCap;
+        while (nextStrCap < needStr) {
+            nextStrCap = nextStrCap * 2u;
+        }
+        char *nextStr = (char *) realloc((*s).strBuf, (size_t) nextStrCap);
+        if (!nextStr) {
+            return;
+        }
+        (*s).strBuf = nextStr;
+        (*s).strCap = nextStrCap;
     }
-    memcpy(e->path, path, n);
-    e->path[n] = '\0';
-    e->inode = inode;
-    e->mtimeNs = mtimeNs;
-    e->size = size;
-    e->isDir = isDir;
-    e->seen = false;
-    s->count = s->count + 1u;
+    if ((*s).bucketCap == 0u || ((*s).count + 1u) * 2u >= (*s).bucketCap) {
+        if (!vex_kq_snap_rehash(s, ((*s).count + 1u) * 2u)) {
+            return;
+        }
+    }
+
+    u32 off = (*s).strLen;
+    memcpy((*s).strBuf + off, relPath, (size_t) relLen);
+    (*s).strBuf[off + relLen] = '\0';
+    (*s).strLen = off + relLen + 1u;
+
+    u32 idx = (*s).count;
+    VexKqEntry *e = &(*s).items[idx];
+    (*e).pathOff = off;
+    (*e).pathLen = relLen;
+    (*e).pathHash = hash;
+    (*e).inode = inode;
+    (*e).mtimeNs = mtimeNs;
+    (*e).size = size;
+    (*e).isDir = isDir ? 1u : 0u;
+    (*e).seen = seen;
+    (*e).dead = 0u;
+    (*e).pad = 0u;
+    (*s).count = idx + 1u;
+
+    u32 mask = (*s).bucketCap - 1u;
+    u32 slot = (u32) (hash & (u64) mask);
+    while ((*s).buckets[slot] != VEX_KQ_HASH_EMPTY) {
+        slot = (slot + 1u) & mask;
+    }
+    (*s).buckets[slot] = idx + 1u;
 }
 
-static void vex_kq_walk(const char *dirPath, bool recursive, VexKqSnap *out, u32 depth)
+/**
+ * Compacts tombstoned entries and reclaims dead string-pool space in place.
+ * @param s snapshot to compact
+ */
+static void vex_kq_snap_compact(VexKqSnap *s)
+{
+    if ((*s).deadCount == 0u) {
+        return;
+    }
+    u32 liveCount = (*s).count - (*s).deadCount;
+    if (liveCount == 0u) {
+        (*s).count = 0u;
+        (*s).deadCount = 0u;
+        (*s).strLen = 0u;
+        if ((*s).buckets && (*s).bucketCap > 0u) {
+            memset((*s).buckets, 0, (size_t) (*s).bucketCap * sizeof(u32));
+        }
+        return;
+    }
+    u32 newStrCap = (*s).strLen > 4096u ? (*s).strLen : 4096u;
+    char *newStr = (char *) malloc((size_t) newStrCap);
+    if (!newStr) {
+        return;
+    }
+    u32 writeIdx = 0u;
+    u32 writeStr = 0u;
+    for (u32 i = 0u; i < (*s).count; i++) {
+        VexKqEntry e = (*s).items[i];
+        if (e.dead) {
+            continue;
+        }
+        memcpy(newStr + writeStr, (*s).strBuf + e.pathOff, (size_t) e.pathLen + 1u);
+        e.pathOff = writeStr;
+        writeStr = writeStr + e.pathLen + 1u;
+        (*s).items[writeIdx] = e;
+        writeIdx = writeIdx + 1u;
+    }
+    free((*s).strBuf);
+    (*s).strBuf = newStr;
+    (*s).strLen = writeStr;
+    (*s).strCap = newStrCap;
+    (*s).count = writeIdx;
+    (*s).deadCount = 0u;
+    vex_kq_snap_rehash(s, writeIdx * 2u);
+}
+
+/**
+ * Recursively walks dirPath and updates w->snap in place without allocating a second snapshot.
+ * @param w          watcher state
+ * @param dirPath    absolute directory path to traverse
+ * @param rootLen    byte length of w->rootPath
+ * @param emitEvents true to push create/modify/rename events into the ring
+ * @param nowMs      event timestamp in milliseconds
+ * @param depth      current recursion depth
+ */
+static void vex_kq_walk_in_place(VexWatchImpl *w, const char *dirPath, u32 rootLen,
+                                 bool emitEvents, i64 nowMs, u32 depth)
 {
     if (depth > 32u) {
         return;
@@ -222,11 +475,11 @@ static void vex_kq_walk(const char *dirPath, bool recursive, VexKqSnap *out, u32
     }
     struct dirent *ent = nullptr;
     while ((ent = readdir(d)) != nullptr) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+        if (strcmp((*ent).d_name, ".") == 0 || strcmp((*ent).d_name, "..") == 0) {
             continue;
         }
         char full[VEX_WATCH_PATH_MAX];
-        int written = snprintf(full, sizeof(full), "%s/%s", dirPath, ent->d_name);
+        int written = snprintf(full, sizeof(full), "%s/%s", dirPath, (*ent).d_name);
         if (written <= 0 || (size_t) written >= sizeof(full)) {
             continue;
         }
@@ -236,75 +489,79 @@ static void vex_kq_walk(const char *dirPath, bool recursive, VexKqSnap *out, u32
         }
         bool isDir = S_ISDIR(st.st_mode);
         i64 mtimeNs = (i64) st.st_mtimespec.tv_sec * 1000000000LL + (i64) st.st_mtimespec.tv_nsec;
-        vex_kq_snap_push(out, full, (u64) st.st_ino, mtimeNs, (i64) st.st_size, isDir);
-        if (isDir && recursive) {
-            vex_kq_walk(full, recursive, out, depth + 1u);
+        u64 inode = (u64) st.st_ino;
+        i64 fsize = (i64) st.st_size;
+
+        const char *relPath = full;
+        u32 relLen = (u32) written;
+        if ((u32) written > rootLen && full[rootLen] == '/') {
+            relPath = full + rootLen + 1u;
+            relLen = (u32) written - rootLen - 1u;
+        }
+        u64 hash = vex_kq_hash_bytes(relPath, relLen);
+        i32 oldIdx = vex_kq_find_path(&(*w).snap, relPath, relLen, hash);
+
+        if (oldIdx < 0) {
+            if (emitEvents) {
+                i32 kind = vex_kq_has_inode(&(*w).snap, inode)
+                    ? VEX_WATCH_KIND_RENAMED
+                    : VEX_WATCH_KIND_CREATED;
+                pthread_mutex_lock(&(*w).lock);
+                vex_watch_push_locked(w, kind, isDir, nowMs, inode, full);
+                pthread_mutex_unlock(&(*w).lock);
+            }
+            vex_kq_snap_insert(&(*w).snap, relPath, relLen, hash, inode, mtimeNs, fsize, isDir, 1u);
+        } else {
+            VexKqEntry *old = &(*w).snap.items[oldIdx];
+            (*old).seen = 1u;
+            if (emitEvents && !isDir &&
+                ((*old).mtimeNs != mtimeNs || (*old).size != fsize || (*old).inode != inode)) {
+                (*old).mtimeNs = mtimeNs;
+                (*old).size = fsize;
+                (*old).inode = inode;
+                pthread_mutex_lock(&(*w).lock);
+                vex_watch_push_locked(w, VEX_WATCH_KIND_MODIFIED, false, nowMs, inode, full);
+                pthread_mutex_unlock(&(*w).lock);
+            }
+        }
+
+        if (isDir && (*w).recursive) {
+            vex_kq_walk_in_place(w, full, rootLen, emitEvents, nowMs, depth + 1u);
         }
     }
     closedir(d);
 }
 
-static i32 vex_kq_find_path(const VexKqSnap *s, const char *path)
-{
-    for (u32 i = 0u; i < s->count; i++) {
-        if (strcmp(s->items[i].path, path) == 0) {
-            return (i32) i;
-        }
-    }
-    return -1;
-}
-
-static bool vex_kq_has_inode(const VexKqSnap *s, u64 inode)
-{
-    if (inode == 0u) {
-        return false;
-    }
-    for (u32 i = 0u; i < s->count; i++) {
-        if (s->items[i].inode == inode) {
-            return true;
-        }
-    }
-    return false;
-}
-
+/**
+ * Diffs the filesystem against w->snap in place and emits any create/modify/delete events.
+ * @param w watcher state
+ */
 static void vex_kq_diff_and_swap(VexWatchImpl *w)
 {
-    VexKqSnap next;
-    memset(&next, 0, sizeof(next));
-    vex_kq_walk(w->rootPath, w->recursive, &next, 0u);
-
-    for (u32 i = 0u; i < w->snap.count; i++) {
-        w->snap.items[i].seen = false;
+    for (u32 i = 0u; i < (*w).snap.count; i++) {
+        (*w).snap.items[i].seen = 0u;
     }
 
     i64 nowMs = vex_watch_now_ms();
-    pthread_mutex_lock(&w->lock);
-    for (u32 i = 0u; i < next.count; i++) {
-        VexKqEntry *cur = &next.items[i];
-        i32 oldIdx = vex_kq_find_path(&w->snap, cur->path);
-        if (oldIdx < 0) {
-            i32 kind = vex_kq_has_inode(&w->snap, cur->inode)
-                ? VEX_WATCH_KIND_RENAMED
-                : VEX_WATCH_KIND_CREATED;
-            vex_watch_push_locked(w, kind, cur->isDir, nowMs, cur->inode, cur->path);
-        } else {
-            VexKqEntry *old = &w->snap.items[oldIdx];
-            old->seen = true;
-            if (!cur->isDir && (old->mtimeNs != cur->mtimeNs || old->size != cur->size || old->inode != cur->inode)) {
-                vex_watch_push_locked(w, VEX_WATCH_KIND_MODIFIED, false, nowMs, cur->inode, cur->path);
-            }
-        }
-    }
-    for (u32 i = 0u; i < w->snap.count; i++) {
-        VexKqEntry *old = &w->snap.items[i];
-        if (!old->seen) {
-            vex_watch_push_locked(w, VEX_WATCH_KIND_DELETED, old->isDir, nowMs, old->inode, old->path);
-        }
-    }
-    pthread_mutex_unlock(&w->lock);
+    u32 rootLen = (u32) strlen((*w).rootPath);
+    vex_kq_walk_in_place(w, (*w).rootPath, rootLen, true, nowMs, 0u);
 
-    vex_kq_snap_free(&w->snap);
-    w->snap = next;
+    for (u32 i = 0u; i < (*w).snap.count; i++) {
+        VexKqEntry *old = &(*w).snap.items[i];
+        if (!(*old).dead && !(*old).seen) {
+            char full[VEX_WATCH_PATH_MAX];
+            snprintf(full, sizeof(full), "%s/%s", (*w).rootPath, (*w).snap.strBuf + (*old).pathOff);
+            pthread_mutex_lock(&(*w).lock);
+            vex_watch_push_locked(w, VEX_WATCH_KIND_DELETED, (*old).isDir != 0u, nowMs, (*old).inode, full);
+            pthread_mutex_unlock(&(*w).lock);
+            (*old).dead = 1u;
+            (*w).snap.deadCount = (*w).snap.deadCount + 1u;
+        }
+    }
+
+    if ((*w).snap.deadCount > 64u && (*w).snap.deadCount * 4u >= (*w).snap.count) {
+        vex_kq_snap_compact(&(*w).snap);
+    }
 }
 
 static void *vex_kq_thread_main(void *arg)
@@ -312,13 +569,13 @@ static void *vex_kq_thread_main(void *arg)
     VexWatchImpl *w = (VexWatchImpl *) arg;
     struct kevent ev;
     struct timespec ts;
-    u32 waitMs = (w->latencyMs < 15u) ? 15u : ((w->latencyMs > 100u) ? 100u : w->latencyMs);
+    u32 waitMs = ((*w).latencyMs < 15u) ? 15u : (((*w).latencyMs > 100u) ? 100u : (*w).latencyMs);
     ts.tv_sec = (time_t) (waitMs / 1000u);
     ts.tv_nsec = (long) ((waitMs % 1000u) * 1000000u);
 
-    while (!w->stopRequested) {
-        int n = kevent(w->kqFd, nullptr, 0, &ev, 1, &ts);
-        if (w->stopRequested) {
+    while (!(*w).stopRequested) {
+        int n = kevent((*w).kqFd, nullptr, 0, &ev, 1, &ts);
+        if ((*w).stopRequested) {
             break;
         }
         if (n >= 0) {
@@ -332,13 +589,13 @@ static bool vex_watch_start_kqueue(VexWatchImpl *w)
 {
     int kq = kqueue();
     if (kq < 0) {
-        snprintf(w->lastError, sizeof(w->lastError), "kqueue() failed");
+        snprintf((*w).lastError, sizeof((*w).lastError), "kqueue() failed");
         return false;
     }
-    int dfd = open(w->rootPath, O_EVTONLY);
+    int dfd = open((*w).rootPath, O_EVTONLY);
     if (dfd < 0) {
         close(kq);
-        snprintf(w->lastError, sizeof(w->lastError), "open(O_EVTONLY) failed");
+        snprintf((*w).lastError, sizeof((*w).lastError), "open(O_EVTONLY) failed");
         return false;
     }
     struct kevent chg;
@@ -347,30 +604,31 @@ static bool vex_watch_start_kqueue(VexWatchImpl *w)
     if (kevent(kq, &chg, 1, nullptr, 0, nullptr) < 0) {
         close(dfd);
         close(kq);
-        snprintf(w->lastError, sizeof(w->lastError), "kevent(EV_ADD) failed");
+        snprintf((*w).lastError, sizeof((*w).lastError), "kevent(EV_ADD) failed");
         return false;
     }
 
-    vex_kq_snap_free(&w->snap);
-    vex_kq_walk(w->rootPath, w->recursive, &w->snap, 0u);
-    w->kqFd = kq;
-    w->dirFd = dfd;
-    w->stopRequested = false;
-    w->useKqueue = true;
+    vex_kq_snap_free(&(*w).snap);
+    u32 rootLen = (u32) strlen((*w).rootPath);
+    vex_kq_walk_in_place(w, (*w).rootPath, rootLen, false, 0, 0u);
+    (*w).kqFd = kq;
+    (*w).dirFd = dfd;
+    (*w).stopRequested = false;
+    (*w).useKqueue = true;
 
-    if (pthread_create(&w->kqThread, nullptr, vex_kq_thread_main, w) != 0) {
-        vex_kq_snap_free(&w->snap);
+    if (pthread_create(&(*w).kqThread, nullptr, vex_kq_thread_main, w) != 0) {
+        vex_kq_snap_free(&(*w).snap);
         close(dfd);
         close(kq);
-        w->kqFd = -1;
-        w->dirFd = -1;
-        w->useKqueue = false;
-        snprintf(w->lastError, sizeof(w->lastError), "pthread_create failed");
+        (*w).kqFd = -1;
+        (*w).dirFd = -1;
+        (*w).useKqueue = false;
+        snprintf((*w).lastError, sizeof((*w).lastError), "pthread_create failed");
         return false;
     }
 
-    w->running = true;
-    w->lastError[0] = '\0';
+    (*w).running = true;
+    (*w).lastError[0] = '\0';
     return true;
 }
 
