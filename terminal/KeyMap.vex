@@ -343,7 +343,7 @@ class KeyMap {
      * @return assembled 64-bit combo ID
      */
     i64 buildComboForHold(self, i32 key, u64 longPressThresholdNanos) {
-        u64 hold = self.keys ? Key.currentHoldDurationNanos(self.keys, key) : (u64) 0;
+        u64 hold = self.keys ? Key.currentHoldDurationNanos(self.keys, key) : 0;
         i64 gesture = KeyMap.gestureFromHoldDuration(hold, longPressThresholdNanos);
         return gesture | (i64) key | KeyMap.modifierState(self);
     }

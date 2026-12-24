@@ -19,7 +19,7 @@
 #package vex.terminal
 
 #import vex.lang.Math
-#import vex.re.StringBuilder
+#import vex.lang.String
 
 /**
  * MIDI keyboard / piano note state and 12-TET equal-temperament pitch/frequency utilities.
@@ -152,7 +152,7 @@ class PianoKey {
      * @return frequency in Hz
      */
     f32 frequency(u8 note) {
-        u8 n = (note >= 128) ? (u8) 127 : note;
+        u8 n = (note >= 128) ? 127 : note;
         f32 semitoneOffset = (f32) ((i32) n - PianoKey.A4_NOTE);
         return PianoKey.A4_FREQ * Math.pow(2.0f, semitoneOffset / 12.0f);
     }
@@ -194,42 +194,33 @@ class PianoKey {
     }
 
     /**
-     * Formats a MIDI note name (e.g. "C4", "A#4") into dest.
+     * Formats a MIDI note name (e.g. "C4", "A#4") as a string.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a buffered `string`; not `#hotcode`-safe.
      *
      * @param note MIDI note number
-     * @param dest StringBuilder receiving the formatted name
+     * @return formatted note name
      */
-    fn noteName(u8 note, StringBuilder dest) {
+    string noteName(u8 note) {
         i32 pc = PianoKey.pitchClass(note);
         i32 oct = PianoKey.octave(note);
-        if (pc == 0) {
-            StringBuilder.append(dest, "C");
-        } else if (pc == 1) {
-            StringBuilder.append(dest, "C#");
-        } else if (pc == 2) {
-            StringBuilder.append(dest, "D");
-        } else if (pc == 3) {
-            StringBuilder.append(dest, "D#");
-        } else if (pc == 4) {
-            StringBuilder.append(dest, "E");
-        } else if (pc == 5) {
-            StringBuilder.append(dest, "F");
-        } else if (pc == 6) {
-            StringBuilder.append(dest, "F#");
-        } else if (pc == 7) {
-            StringBuilder.append(dest, "G");
-        } else if (pc == 8) {
-            StringBuilder.append(dest, "G#");
-        } else if (pc == 9) {
-            StringBuilder.append(dest, "A");
-        } else if (pc == 10) {
-            StringBuilder.append(dest, "A#");
-        } else {
-            StringBuilder.append(dest, "B");
+        string out = String.buffer(8);
+        switch (pc) {
+            case 0: out += "C";
+            case 1: out += "C#";
+            case 2: out += "D";
+            case 3: out += "D#";
+            case 4: out += "E";
+            case 5: out += "F";
+            case 6: out += "F#";
+            case 7: out += "G";
+            case 8: out += "G#";
+            case 9: out += "A";
+            case 10: out += "A#";
+            else: out += "B";
         }
-        StringBuilder.appendI64(dest, (i64) oct);
+        String.appendI64(out, (i64) oct);
+        return out;
     }
 
     /**

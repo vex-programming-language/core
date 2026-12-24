@@ -1085,7 +1085,7 @@ class Key {
 
         u32 pressCount = lPressCounts[kc];
         u64 pressTimeNs = lPressTimes[kc];
-        u64 releaseTimeNs = down ? (u64) 0 : hwNs;
+        u64 releaseTimeNs = down ? 0 : hwNs;
 
         i32[] lWatchKeys = self.liveWatchKeys.view();
         Key[] lWatchSlots = self.liveWatchSlots.view();
