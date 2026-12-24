@@ -53,7 +53,7 @@
  * coexist<File, IoError> res = File.create("/tmp/hello.txt");
  * switch (res) {
  *     case File f: {
- *         File.writeString(f, "hello vex");
+ *         File.write(f, "hello vex");
  *         File.sync(f);
  *         File.close(f);
  *         deconstruct(f);
@@ -248,7 +248,7 @@ class File {
      * @param data string payload to write
      * @return bytes written (`>= 0`), or negative on error
      */
-    i64 writeString(self, string data) {
+    i64 write(self, string data) {
         if (self.fd < 0 || data.len == 0) {
             return 0;
         }
@@ -292,7 +292,8 @@ class File {
      * @param data binary byte slice to write
      * @return bytes written (`>= 0`), or negative on error
      */
-    i64 writeBytes(self, u8[] data) {
+    #overload
+    i64 write(self, u8[] data) {
         return System.writeFdMax((i64) self.fd, data, data.len);
     }
 
@@ -406,7 +407,7 @@ class File {
         bytes total = (bytes) sz;
         array<u8> out = Array(total);
         bytes off = 0;
-        bytes chunkCap = total < (bytes) 65536 ? total : (bytes) 65536;
+        bytes chunkCap = total < 65536 ? total : 65536;
         array<u8> chunk = Array(chunkCap);
         while (off < total) {
             bytes rem = total - off;
@@ -440,7 +441,7 @@ class File {
             return false;
         }
         array<u8> probe = Array(4096);
-        i64 got = System.readFdMax(rawFd, probe.view(), (bytes) 4096);
+        i64 got = System.readFdMax(rawFd, probe.view(), 4096);
         System.closeFd(rawFd);
         bool found = false;
         if (got > 0) {
@@ -476,7 +477,7 @@ class File {
         bytes total = (bytes) sz;
         array<utf8> chars = Array(total);
         bytes off = 0;
-        bytes chunkCap = total < (bytes) 65536 ? total : (bytes) 65536;
+        bytes chunkCap = total < 65536 ? total : 65536;
         array<u8> chunk = Array(chunkCap);
         while (off < total) {
             bytes rem = total - off;
@@ -584,14 +585,14 @@ class File {
         }
         array<u8> buf = Array(65536);
         bool ok = true;
-        i64 got = System.readFdMax(srcFd, buf.view(), (bytes) 65536);
+        i64 got = System.readFdMax(srcFd, buf.view(), 65536);
         while (got > 0) {
             i64 put = System.writeFdMax(dstFd, buf.view(), (bytes) got);
             if (put != got) {
                 ok = false;
                 break;
             }
-            got = System.readFdMax(srcFd, buf.view(), (bytes) 65536);
+            got = System.readFdMax(srcFd, buf.view(), 65536);
         }
         if (got < 0) {
             ok = false;

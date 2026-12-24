@@ -162,7 +162,7 @@ class Json {
         bytes pos = 0;
         f64 mag = v;
         if (mag < 0.0) {
-            outBuf[0] = (utf8) 45;
+            outBuf[0] (utf8) = 45;
             pos = 1;
             mag = -mag;
         }
@@ -170,12 +170,12 @@ class Json {
             if (pos + 2 > outBuf.len) {
                 return -1;
             }
-            outBuf[pos] = (utf8) 48;
+            outBuf[pos] (utf8) = 48;
             pos = pos + 1;
             if (pos >= outBuf.len) {
                 return -1;
             }
-            outBuf[pos] = (utf8) 0;
+            outBuf[pos] (utf8) = 0;
             return (i64) pos;
         }
         if (mag <= 9007199254740992.0) {
@@ -205,7 +205,7 @@ class Json {
                 if (pos >= outBuf.len) {
                     return -1;
                 }
-                outBuf[pos] = (utf8) 0;
+                outBuf[pos] (utf8) = 0;
                 return (i64) pos;
             }
         }
@@ -226,7 +226,7 @@ class Json {
         array<utf8> wdigs = Array(24);
         bytes wn = 0;
         if (whole == 0) {
-            wdigs[0] = (utf8) 48;
+            wdigs[0] (utf8) = 48;
             wn = 1;
         } else {
             u64 wt = whole;
@@ -274,7 +274,7 @@ class Json {
                         fdigs[carryIdx] = (utf8) ((u32) fdigs[carryIdx] + 1);
                         carry = false;
                     } else {
-                        fdigs[carryIdx] = (utf8) 48;
+                        fdigs[carryIdx] (utf8) = 48;
                     }
                 }
             }
@@ -293,7 +293,7 @@ class Json {
                 return -1;
             }
             if (pos < outBuf.len) {
-                outBuf[pos] = (utf8) 46;
+                outBuf[pos] (utf8) = 46;
                 pos = pos + 1;
             }
             for (bytes i = 0; i < fnLen; i++) {
@@ -309,19 +309,19 @@ class Json {
                 return -1;
             }
             if (pos < outBuf.len) {
-                outBuf[pos] = (utf8) 101;
+                outBuf[pos] (utf8) = 101;
                 pos = pos + 1;
             }
             i32 ev = exp10;
             if (ev < 0) {
                 if (pos < outBuf.len) {
-                    outBuf[pos] = (utf8) 45;
+                    outBuf[pos] (utf8) = 45;
                     pos = pos + 1;
                 }
                 ev = -ev;
             } else {
                 if (pos < outBuf.len) {
-                    outBuf[pos] = (utf8) 43;
+                    outBuf[pos] (utf8) = 43;
                     pos = pos + 1;
                 }
             }
@@ -349,7 +349,7 @@ class Json {
         if (pos >= outBuf.len) {
             return -1;
         }
-        outBuf[pos] = (utf8) 0;
+        outBuf[pos] (utf8) = 0;
         return (i64) pos;
     }
 
@@ -731,7 +731,7 @@ class Json {
         lenOut[0] = outIdx - dstStart;
         scratchFlagOut[0] = true;
         if (outIdx < cap && (bytes) outIdx < lScr.len) {
-            lScr[outIdx] = (utf8) 0;
+            lScr[outIdx] (utf8) = 0;
             self.scratchUsed = outIdx + 1;
         } else {
             self.scratchUsed = outIdx;
@@ -1411,7 +1411,7 @@ class Json {
                 out[i] = lSrc[sIdx];
             }
         }
-        out[len] = (utf8) 0;
+        out[len] (utf8) = 0;
         return (i64) len;
     }
 
@@ -1462,7 +1462,7 @@ class Json {
                 out[i] = lSrc[sIdx];
             }
         }
-        out[len] = (utf8) 0;
+        out[len] (utf8) = 0;
         return (i64) len;
     }
 
@@ -1649,7 +1649,7 @@ class Json {
      * @param s   input string
      * @return bytes written excluding NUL, or -1 if out is too small
      */
-    i64 writeString(utf8[] out, bytes cap, string s) {
+    i64 write(utf8[] out, bytes cap, string s) {
         if (s == null || cap < 2 || out.len < cap || out.len < 2) {
             return -1;
         }
@@ -1710,7 +1710,7 @@ class Json {
         if (used >= out.len) {
             return -1;
         }
-        out[used] = (utf8) 0;
+        out[used] (utf8) = 0;
         return (i64) used;
     }
 
@@ -1725,7 +1725,8 @@ class Json {
      * @param v   boolean value
      * @return bytes written excluding NUL, or -1 if out is too small
      */
-    i64 writeBool(utf8[] out, bytes cap, bool v) {
+    #overload
+    i64 write(utf8[] out, bytes cap, bool v) {
         string lit = v ? "true" : "false";
         bytes n = lit.len;
         if (cap <= n || out.len < cap || n >= out.len) {
@@ -1737,7 +1738,7 @@ class Json {
             }
             out[i] = lit[i];
         }
-        out[n] = (utf8) 0;
+        out[n] (utf8) = 0;
         return (i64) n;
     }
 
@@ -1765,7 +1766,7 @@ class Json {
             lNeed[i] = false;
         }
         if (self.wOk && out.len >= 1) {
-            out[0] = (utf8) 0;
+            out[0] (utf8) = 0;
         }
         return self.wOk;
     }
@@ -1841,7 +1842,7 @@ class Json {
         }
         lOut[cur] = c;
         self.wUsed = next;
-        lOut[next] = (utf8) 0;
+        lOut[next] (utf8) = 0;
         return true;
     }
 
@@ -1875,7 +1876,7 @@ class Json {
         if (self.wUsed >= lOut.len) {
             return Json.writerFail(self);
         }
-        lOut[self.wUsed] = (utf8) 0;
+        lOut[self.wUsed] (utf8) = 0;
         return true;
     }
 
@@ -2178,7 +2179,7 @@ class Json {
                     if (okApp) {
                         self.wUsed = self.wUsed + (bytes) n;
                         if (self.wUsed < lOut.len) {
-                            lOut[self.wUsed] = (utf8) 0;
+                            lOut[self.wUsed] (utf8) = 0;
                         }
                     }
                 }

@@ -84,8 +84,8 @@ class FileWatchProps {
      * `recursive=true`, `emitDirectories=false`, `ignoreHidden=true`, empty ignore list).
      */
     construct() {
-        self.latencyMs = (u32) 80;
-        self.debounceMs = (u32) 60;
+        self.latencyMs = 80;
+        self.debounceMs = 60;
         self.recursive = true;
         self.emitDirectories = false;
         self.ignoreHidden = true;
@@ -110,7 +110,7 @@ class FileWatchProps {
      * @param ms   latency in milliseconds
      */
     fn setLatencyMs(self, u32 ms) {
-        self.latencyMs = (ms < (u32) 1) ? (u32) 1 : ms;
+        self.latencyMs = (ms < 1) ? 1 : ms;
     }
 
     /**

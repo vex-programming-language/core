@@ -18,7 +18,7 @@
 
 #package vex.io
 
-#import vex.re.StringBuilder
+#import vex.lang.String
 #import vex.io.CharClass
 #import vex.io.NodeList
 #import vex.io.RegexParser
@@ -77,10 +77,10 @@
  * @see vex.io.RegexVm
  */
 class Regex {
-    #final u32 DEFAULT = (u32) 0;
-    #final u32 CASE_INSENSITIVE = (u32) 1;
-    #final u32 DOTALL = (u32) 2;
-    #final u32 MULTILINE = (u32) 4;
+    #final u32 DEFAULT = 0;
+    #final u32 CASE_INSENSITIVE = 1;
+    #final u32 DOTALL = 2;
+    #final u32 MULTILINE = 4;
 
     struct {
         string pattern,
@@ -104,10 +104,10 @@ class Regex {
     construct(string pattern) {
         self.pattern = pattern;
         self.flags = Regex.DEFAULT;
-        self.groupCount = (u32) 0;
+        self.groupCount = 0;
         self.program = RegexProgram();
         self.classes = Array(0);
-        self.classCount = (u32) 0;
+        self.classCount = 0;
         self.valid = false;
         self.error = "";
         Regex.compile(self, pattern, Regex.DEFAULT);
@@ -125,10 +125,10 @@ class Regex {
     construct(string pattern, u32 flags) {
         self.pattern = pattern;
         self.flags = flags;
-        self.groupCount = (u32) 0;
+        self.groupCount = 0;
         self.program = RegexProgram();
         self.classes = Array(0);
-        self.classCount = (u32) 0;
+        self.classCount = 0;
         self.valid = false;
         self.error = "";
         Regex.compile(self, pattern, flags);
@@ -156,7 +156,7 @@ class Regex {
             deconstruct(self.classes);
             self.classes = Array(0);
         }
-        self.classCount = (u32) 0;
+        self.classCount = 0;
         self.valid = false;
     }
 
@@ -168,7 +168,7 @@ class Regex {
      * @param flags   compile flags
      */
     private fn compile(self, string pattern, u32 flags) {
-        bool ignoreCase = (flags & Regex.CASE_INSENSITIVE) != (u32) 0;
+        bool ignoreCase = (flags & Regex.CASE_INSENSITIVE) != 0;
         RegexParser parser = RegexParser(pattern, pattern.len, ignoreCase);
         u32 root = RegexParser.parse(parser);
         bool ok = root != NodeList.NODE_NONE && RegexParser.ok(parser);
@@ -296,9 +296,9 @@ class Regex {
             return false;
         }
         RegexVm vm = RegexVm(self.program, self.groupCount);
-        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
-        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
-        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != 0;
+        bool dotall = (self.flags & Regex.DOTALL) != 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != 0;
         bool hit = RegexVm.run(vm, self.classes.view(), subject, subject.len, false, ignoreCase, dotall, multiline);
         RegexVm.close(vm);
         return hit;
@@ -319,13 +319,13 @@ class Regex {
             return false;
         }
         RegexVm vm = RegexVm(self.program, self.groupCount);
-        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
-        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
-        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != 0;
+        bool dotall = (self.flags & Regex.DOTALL) != 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != 0;
         bool hit = RegexVm.runFull(vm, self.classes.view(), subject, subject.len, ignoreCase, dotall, multiline);
         bool fullOk = false;
         if (hit) {
-            Span whole = RegexVm.span(vm, (u32) 0);
+            Span whole = RegexVm.span(vm, 0);
             fullOk = whole.start == 0 && whole.end == subject.len;
         }
         RegexVm.close(vm);
@@ -348,11 +348,11 @@ class Regex {
         }
         bytes clamped = (length <= subject.len) ? length : subject.len;
         RegexVm vm = RegexVm(self.program, self.groupCount);
-        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
-        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
-        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != 0;
+        bool dotall = (self.flags & Regex.DOTALL) != 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != 0;
         bool hit = RegexVm.run(vm, self.classes.view(), subject, clamped, false, ignoreCase, dotall, multiline);
-        Span out = hit ? RegexVm.span(vm, (u32) 0) : Span.none();
+        Span out = hit ? RegexVm.span(vm, 0) : Span.none();
         RegexVm.close(vm);
         return out;
     }
@@ -371,19 +371,19 @@ class Regex {
      */
     u32 findGroups(self, string subject, bytes length, Span[] outSpans) {
         if (!self.valid) {
-            return (u32) 0;
+            return 0;
         }
         bytes clamped = (length <= subject.len) ? length : subject.len;
         RegexVm vm = RegexVm(self.program, self.groupCount);
-        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != (u32) 0;
-        bool dotall = (self.flags & Regex.DOTALL) != (u32) 0;
-        bool multiline = (self.flags & Regex.MULTILINE) != (u32) 0;
+        bool ignoreCase = (self.flags & Regex.CASE_INSENSITIVE) != 0;
+        bool dotall = (self.flags & Regex.DOTALL) != 0;
+        bool multiline = (self.flags & Regex.MULTILINE) != 0;
         bool hit = RegexVm.run(vm, self.classes.view(), subject, clamped, false, ignoreCase, dotall, multiline);
         if (!hit) {
             RegexVm.close(vm);
-            return (u32) 0;
+            return 0;
         }
-        u32 groups = self.groupCount + (u32) 1;
+        u32 groups = self.groupCount + 1;
         bytes fill = (bytes) groups;
         if (fill > outSpans.len) {
             fill = outSpans.len;
@@ -396,58 +396,58 @@ class Regex {
     }
 
     /**
-     * Writes a "/pattern/flags (groups=G, insts=I)" summary into dest.
+     * Returns a "/pattern/flags (groups=G, insts=I)" summary string.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a buffered `string`; release with `deconstruct(...)` when done.
      *
      * @param self Regex instance
-     * @param dest StringBuilder destination
-     * @return true
+     * @return formatted summary string
      */
-    bool toString(self, StringBuilder dest) {
-        StringBuilder.append(dest, "/");
-        StringBuilder.append(dest, self.pattern);
-        StringBuilder.append(dest, "/");
-        if ((self.flags & Regex.CASE_INSENSITIVE) != (u32) 0) {
-            StringBuilder.append(dest, "i");
+    string toString(self) {
+        string out = String.buffer(64);
+        out += "/";
+        out += self.pattern;
+        out += "/";
+        if ((self.flags & Regex.CASE_INSENSITIVE) != 0) {
+            out += "i";
         }
-        if ((self.flags & Regex.DOTALL) != (u32) 0) {
-            StringBuilder.append(dest, "s");
+        if ((self.flags & Regex.DOTALL) != 0) {
+            out += "s";
         }
-        if ((self.flags & Regex.MULTILINE) != (u32) 0) {
-            StringBuilder.append(dest, "m");
+        if ((self.flags & Regex.MULTILINE) != 0) {
+            out += "m";
         }
-        StringBuilder.append(dest, " (groups=");
-        StringBuilder.appendU64(dest, (u64) self.groupCount);
-        StringBuilder.append(dest, ", insts=");
-        StringBuilder.appendU64(dest, (u64) RegexProgram.count(self.program));
-        StringBuilder.append(dest, ")");
-        return true;
+        out += " (groups=";
+        String.appendU64(out, (u64) self.groupCount);
+        out += ", insts=";
+        String.appendU64(out, (u64) RegexProgram.count(self.program));
+        out += ")";
+        return out;
     }
 
     /**
-     * Writes a by-name field summary of this Regex into dest.
+     * Returns a by-name field summary of this Regex.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * Allocates a buffered `string`; release with `deconstruct(...)` when done.
      *
      * @param self Regex instance
-     * @param dest StringBuilder destination
-     * @return true
+     * @return formatted struct summary string
      */
-    bool toStringStruct(self, StringBuilder dest) {
-        StringBuilder.append(dest, "Regex { pattern=\"");
-        StringBuilder.append(dest, self.pattern);
-        StringBuilder.append(dest, "\", flags=");
-        StringBuilder.appendU64(dest, (u64) self.flags);
-        StringBuilder.append(dest, ", groupCount=");
-        StringBuilder.appendU64(dest, (u64) self.groupCount);
-        StringBuilder.append(dest, ", instCount=");
-        StringBuilder.appendU64(dest, (u64) RegexProgram.count(self.program));
-        StringBuilder.append(dest, ", classCount=");
-        StringBuilder.appendU64(dest, (u64) self.classCount);
-        StringBuilder.append(dest, ", valid=");
-        StringBuilder.append(dest, self.valid ? "true" : "false");
-        StringBuilder.append(dest, " }");
-        return true;
+    string toStringStruct(self) {
+        string out = String.buffer(96);
+        out += "Regex { pattern=\"";
+        out += self.pattern;
+        out += "\", flags=";
+        String.appendU64(out, (u64) self.flags);
+        out += ", groupCount=";
+        String.appendU64(out, (u64) self.groupCount);
+        out += ", instCount=";
+        String.appendU64(out, (u64) RegexProgram.count(self.program));
+        out += ", classCount=";
+        String.appendU64(out, (u64) self.classCount);
+        out += ", valid=";
+        out += self.valid ? "true" : "false";
+        out += " }";
+        return out;
     }
 }

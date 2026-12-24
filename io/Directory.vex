@@ -150,7 +150,7 @@ class Directory {
         if (System.dirExists(path)) {
             return true;
         }
-        System.createDir(path, (u32) 493);
+        System.createDir(path, 493);
         return System.dirExists(path);
     }
 

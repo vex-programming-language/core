@@ -63,23 +63,23 @@
  * @see vex.io.RegexProgram
  */
 class NodeList {
-    #final u32 NODE_NONE = (u32) 0xFFFFFFFF;
-    #final u32 REP_INF = (u32) 0xFFFFFFFF;
-    #final u32 SEED_CAPACITY = (u32) 64;
+    #final u32 NODE_NONE = 0xFFFFFFFF;
+    #final u32 REP_INF = 0xFFFFFFFF;
+    #final u32 SEED_CAPACITY = 64;
 
-    #final u8 KIND_EMPTY = (u8) 0;
-    #final u8 KIND_CHAR = (u8) 1;
-    #final u8 KIND_ANY = (u8) 2;
-    #final u8 KIND_CLASS = (u8) 3;
-    #final u8 KIND_BOL = (u8) 4;
-    #final u8 KIND_EOL = (u8) 5;
-    #final u8 KIND_CONCAT = (u8) 6;
-    #final u8 KIND_ALT = (u8) 7;
-    #final u8 KIND_STAR = (u8) 8;
-    #final u8 KIND_PLUS = (u8) 9;
-    #final u8 KIND_QUEST = (u8) 10;
-    #final u8 KIND_REPEAT = (u8) 11;
-    #final u8 KIND_GROUP = (u8) 12;
+    #final u8 KIND_EMPTY = 0;
+    #final u8 KIND_CHAR = 1;
+    #final u8 KIND_ANY = 2;
+    #final u8 KIND_CLASS = 3;
+    #final u8 KIND_BOL = 4;
+    #final u8 KIND_EOL = 5;
+    #final u8 KIND_CONCAT = 6;
+    #final u8 KIND_ALT = 7;
+    #final u8 KIND_STAR = 8;
+    #final u8 KIND_PLUS = 9;
+    #final u8 KIND_QUEST = 10;
+    #final u8 KIND_REPEAT = 11;
+    #final u8 KIND_GROUP = 12;
 
     struct {
         array<u8> kinds,
@@ -109,8 +109,8 @@ class NodeList {
         self.repMax = Array(0);
         self.group = Array(0);
         self.clsIndex = Array(0);
-        self.count = (u32) 0;
-        self.capacity = (u32) 0;
+        self.count = 0;
+        self.capacity = 0;
     }
 
     /**
@@ -154,8 +154,8 @@ class NodeList {
             deconstruct(self.clsIndex);
             self.clsIndex = Array(0);
         }
-        self.count = (u32) 0;
-        self.capacity = (u32) 0;
+        self.count = 0;
+        self.capacity = 0;
     }
 
     /**
@@ -176,9 +176,9 @@ class NodeList {
         if (self.count < self.capacity && (bytes) self.count < okinds.len && (bytes) self.count < olit.len && (bytes) self.count < oa.len && (bytes) self.count < ob.len && (bytes) self.count < omin.len && (bytes) self.count < omax.len && (bytes) self.count < ogrp.len && (bytes) self.count < ocls.len) {
             return true;
         }
-        u32 next = (self.capacity > (u32) 0) ? (self.capacity * (u32) 2) : NodeList.SEED_CAPACITY;
+        u32 next = (self.capacity > 0) ? (self.capacity * 2) : NodeList.SEED_CAPACITY;
         if (next <= self.count) {
-            next = self.count + (u32) 1;
+            next = self.count + 1;
         }
         bytes ncap = (bytes) next;
         array<u8> nkinds = Array(ncap);
@@ -270,14 +270,14 @@ class NodeList {
             return NodeList.NODE_NONE;
         }
         kinds[bidx] = kind;
-        lits[bidx] = (u8) 0;
-        a[bidx] = (u32) 0;
-        b[bidx] = (u32) 0;
-        rmin[bidx] = (u32) 0;
-        rmax[bidx] = (u32) 0;
-        grp[bidx] = (u32) 0;
-        cls[bidx] = (u32) 0;
-        self.count = self.count + (u32) 1;
+        lits[bidx] = 0;
+        a[bidx] = 0;
+        b[bidx] = 0;
+        rmin[bidx] = 0;
+        rmax[bidx] = 0;
+        grp[bidx] = 0;
+        cls[bidx] = 0;
+        self.count = self.count + 1;
         return idx;
     }
 
@@ -305,7 +305,7 @@ class NodeList {
     u8 kindAt(self, u32 index) {
         u8[] arr = self.kinds.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u8) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -322,7 +322,7 @@ class NodeList {
     u8 byteAt(self, u32 index) {
         u8[] arr = self.litBytes.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u8) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -339,7 +339,7 @@ class NodeList {
     u32 aAt(self, u32 index) {
         u32[] arr = self.a.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -356,7 +356,7 @@ class NodeList {
     u32 bAt(self, u32 index) {
         u32[] arr = self.b.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -373,7 +373,7 @@ class NodeList {
     u32 repMinAt(self, u32 index) {
         u32[] arr = self.repMin.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -390,7 +390,7 @@ class NodeList {
     u32 repMaxAt(self, u32 index) {
         u32[] arr = self.repMax.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -407,7 +407,7 @@ class NodeList {
     u32 groupAt(self, u32 index) {
         u32[] arr = self.group.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }
@@ -424,7 +424,7 @@ class NodeList {
     u32 clsIndexAt(self, u32 index) {
         u32[] arr = self.clsIndex.view();
         if (index >= self.count || (bytes) index >= arr.len) {
-            return (u32) 0;
+            return 0;
         }
         return arr[(bytes) index];
     }

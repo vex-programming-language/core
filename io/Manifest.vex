@@ -118,7 +118,7 @@ class Manifest {
         }
         for (bytes i = 0; i < seg.len; i++) {
             utf8 c = seg[i];
-            if (c == (utf8) '/' || c == (utf8) '\\' || c == (utf8) 0) {
+            if (c == (utf8) '/' || c == (utf8) '\\' || c == 0) {
                 return false;
             }
         }
@@ -209,7 +209,7 @@ class Manifest {
         coexist<File, IoError> opened = File.create(catalogPath);
         switch (opened) {
             case File f: {
-                i64 wrote = File.writeString(f, body);
+                i64 wrote = File.write(f, body);
                 File.sync(f);
                 File.close(f);
                 deconstruct(f);
@@ -655,7 +655,7 @@ class Manifest {
         coexist<File, IoError> opened = File.create(self.generationPath(lib));
         switch (opened) {
             case File gf: {
-                i64 wrote = File.writeString(gf, stamp);
+                i64 wrote = File.write(gf, stamp);
                 File.sync(gf);
                 File.close(gf);
                 deconstruct(gf);
@@ -698,7 +698,7 @@ class Manifest {
         coexist<File, IoError> opened = File.create(self.generationPath(lib));
         switch (opened) {
             case File gf: {
-                i64 wrote = File.writeString(gf, stamp);
+                i64 wrote = File.write(gf, stamp);
                 File.sync(gf);
                 File.close(gf);
                 deconstruct(gf);

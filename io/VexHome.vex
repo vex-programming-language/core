@@ -21,7 +21,7 @@
 #import vex.io.Directory
 #import vex.io.File
 #import vex.error.IoError
-#import vex.re.StringBuilder
+#import vex.lang.String
 #import vex.lang.System
 
 /**
@@ -36,10 +36,10 @@
  * `wallClockMillis`) with precedence `VEX_HOME` -> OS app-data
  * (`~/Library/Application Support/vexgraph` on macOS, `%LOCALAPPDATA%\vexgraph` or
  * `%USERPROFILE%\vexgraph` on Windows, `$XDG_DATA_HOME/vexgraph` or
- * `~/.local/share/vexgraph` on Linux), and builds paths with `StringBuilder`.
+ * `~/.local/share/vexgraph` on Linux), and builds paths with buffered `string`s.
  *
- * Memory, Ownership & `#hotcode`: every method allocates arena strings via
- * `StringBuilder` and/or performs synchronous OS filesystem/env syscalls; none are
+ * Memory, Ownership & `#hotcode`: every method allocates buffered arena strings
+ * and/or performs synchronous OS filesystem/env syscalls; none are
  * `#hotcode`-safe. Release instances with `deconstruct(vh)`.
  *
  * Scope and Limitations:
@@ -80,22 +80,22 @@ class VexHome {
      * @return resolved Windows base directory path
      */
     private string resolveWindowsBase(string home) {
-        StringBuilder sb = StringBuilder(128);
+        string out = String.buffer(128);
         string localAppData = System.getEnv("LOCALAPPDATA");
         if (localAppData != null && localAppData.len > 0) {
-            StringBuilder.append(sb, localAppData);
-            StringBuilder.append(sb, "\\vexgraph");
-            return StringBuilder.toString(sb);
+            out += localAppData;
+            out += "\\vexgraph";
+            return out;
         }
         string userProfile = System.getEnv("USERPROFILE");
         if (userProfile != null && userProfile.len > 0) {
-            StringBuilder.append(sb, userProfile);
-            StringBuilder.append(sb, "\\vexgraph");
-            return StringBuilder.toString(sb);
+            out += userProfile;
+            out += "\\vexgraph";
+            return out;
         }
-        StringBuilder.append(sb, home);
-        StringBuilder.append(sb, "/vex");
-        return StringBuilder.toString(sb);
+        out += home;
+        out += "/vex";
+        return out;
     }
 
     /**
@@ -114,25 +114,25 @@ class VexHome {
             home = ".";
         }
 
-        StringBuilder sb = StringBuilder(128);
         string os = System.osName();
-        if (os == "macos") {
-            StringBuilder.append(sb, home);
-            StringBuilder.append(sb, "/Library/Application Support/vexgraph");
-            return StringBuilder.toString(sb);
-        }
         if (os == "windows") {
             return VexHome.resolveWindowsBase(home);
         }
+        string out = String.buffer(128);
+        if (os == "macos") {
+            out += home;
+            out += "/Library/Application Support/vexgraph";
+            return out;
+        }
         string xdgDataHome = System.getEnv("XDG_DATA_HOME");
         if (xdgDataHome != null && xdgDataHome.len > 0) {
-            StringBuilder.append(sb, xdgDataHome);
-            StringBuilder.append(sb, "/vexgraph");
-            return StringBuilder.toString(sb);
+            out += xdgDataHome;
+            out += "/vexgraph";
+            return out;
         }
-        StringBuilder.append(sb, home);
-        StringBuilder.append(sb, "/.local/share/vexgraph");
-        return StringBuilder.toString(sb);
+        out += home;
+        out += "/.local/share/vexgraph";
+        return out;
     }
 
     /**
@@ -146,11 +146,11 @@ class VexHome {
         if (sub == null || sub.len == 0) {
             return base;
         }
-        StringBuilder sb = StringBuilder(base.len + sub.len + 2);
-        StringBuilder.append(sb, base);
-        StringBuilder.appendChar(sb, (utf8) '/');
-        StringBuilder.append(sb, sub);
-        return StringBuilder.toString(sb);
+        string out = String.buffer(base.len + sub.len + 2);
+        out += base;
+        String.appendChar(out, (utf8) '/');
+        out += sub;
+        return out;
     }
 
     /**
@@ -161,14 +161,14 @@ class VexHome {
      */
     private string buildCachePath(string subsystem) {
         string base = VexHome.resolveBase();
-        StringBuilder sb = StringBuilder(base.len + 32);
-        StringBuilder.append(sb, base);
-        StringBuilder.append(sb, "/cache");
+        string out = String.buffer(base.len + 32);
+        out += base;
+        out += "/cache";
         if (subsystem != null && subsystem.len > 0) {
-            StringBuilder.appendChar(sb, (utf8) '/');
-            StringBuilder.append(sb, subsystem);
+            String.appendChar(out, (utf8) '/');
+            out += subsystem;
         }
-        return StringBuilder.toString(sb);
+        return out;
     }
 
     /**
@@ -184,22 +184,22 @@ class VexHome {
         if (File.exists(path)) {
             return true;
         }
-        StringBuilder sb = StringBuilder(path.len + 1);
+        string cur = String.buffer(path.len + 1);
         for (bytes i = 0; i < path.len; i++) {
             utf8 ch = path[i];
             if (i > 0 && (ch == (utf8) '/' || ch == (utf8) '\\')) {
-                string prefix = StringBuilder.toString(sb);
-                if (!File.exists(prefix)) {
-                    System.createDir(prefix, 493);
+                if (!File.exists(cur)) {
+                    System.createDir(cur, 493);
                 }
             }
-            StringBuilder.appendChar(sb, ch);
+            String.appendChar(cur, ch);
         }
-        string full = StringBuilder.toString(sb);
-        if (!File.exists(full)) {
-            System.createDir(full, 493);
+        if (!File.exists(cur)) {
+            System.createDir(cur, 493);
         }
-        return File.exists(full);
+        bool ok = File.exists(cur);
+        deconstruct(cur);
+        return ok;
     }
 
     /**
@@ -222,19 +222,19 @@ class VexHome {
             y = y + 1;
         }
 
-        StringBuilder sb = StringBuilder(12);
-        StringBuilder.appendI64(sb, y);
-        StringBuilder.appendChar(sb, (utf8) '-');
+        string out = String.buffer(16);
+        String.appendI64(out, y);
+        String.appendChar(out, (utf8) '-');
         if (m < 10) {
-            StringBuilder.appendChar(sb, (utf8) '0');
+            String.appendChar(out, (utf8) '0');
         }
-        StringBuilder.appendU64(sb, m);
-        StringBuilder.appendChar(sb, (utf8) '-');
+        String.appendU64(out, m);
+        String.appendChar(out, (utf8) '-');
         if (d < 10) {
-            StringBuilder.appendChar(sb, (utf8) '0');
+            String.appendChar(out, (utf8) '0');
         }
-        StringBuilder.appendU64(sb, d);
-        return StringBuilder.toString(sb);
+        String.appendU64(out, d);
+        return out;
     }
 
     /**
@@ -314,10 +314,10 @@ class VexHome {
      */
     string cacheIndex(string subsystem) {
         string dirPath = VexHome.cacheDir(subsystem);
-        StringBuilder sb = StringBuilder(dirPath.len + 16);
-        StringBuilder.append(sb, dirPath);
-        StringBuilder.append(sb, "/dictionary.ini");
-        return StringBuilder.toString(sb);
+        string out = String.buffer(dirPath.len + 16);
+        out += dirPath;
+        out += "/dictionary.ini";
+        return out;
     }
 
     /**
@@ -344,20 +344,20 @@ class VexHome {
             case File f: {
                 string sub = (subsystem != null) ? subsystem : "";
                 string dateStr = VexHome.currentDate();
-                StringBuilder sb = StringBuilder(160);
-                StringBuilder.append(sb, "# vexgraph cache index, created by VexHome.cacheEnsure\n");
-                StringBuilder.append(sb, "[cache]\n");
-                StringBuilder.append(sb, "subsystem = ");
-                StringBuilder.append(sb, sub);
-                StringBuilder.appendChar(sb, (utf8) '\n');
-                StringBuilder.append(sb, "created = ");
-                StringBuilder.append(sb, dateStr);
-                StringBuilder.appendChar(sb, (utf8) '\n');
-                StringBuilder.append(sb, "version = 1\n");
+                string content = String.buffer(160);
+                content += "# vexgraph cache index, created by VexHome.cacheEnsure\n";
+                content += "[cache]\n";
+                content += "subsystem = ";
+                content += sub;
+                String.appendChar(content, (utf8) '\n');
+                content += "created = ";
+                content += dateStr;
+                String.appendChar(content, (utf8) '\n');
+                content += "version = 1\n";
 
-                string content = StringBuilder.toString(sb);
-                i64 written = File.writeString(f, content);
+                i64 written = File.write(f, content);
                 bool ok = (written == (i64) content.len);
+                deconstruct(content);
                 File.close(f);
                 deconstruct(f);
                 return ok;
@@ -415,9 +415,9 @@ class VexHome {
     string defaultLogPath(self) {
         VexHome.ensure(self);
         string logsDir = VexHome.logs();
-        StringBuilder sb = StringBuilder(logsDir.len + 16);
-        StringBuilder.append(sb, logsDir);
-        StringBuilder.append(sb, "/engine.bin");
-        return StringBuilder.toString(sb);
+        string out = String.buffer(logsDir.len + 16);
+        out += logsDir;
+        out += "/engine.bin";
+        return out;
     }
 }

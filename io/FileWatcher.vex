@@ -172,7 +172,7 @@ class FileWatcher {
      * @return true when valid and open
      */
     bool isValid(self) {
-        return self.handle != (u64) 0;
+        return self.handle != 0;
     }
 
     /**
@@ -182,7 +182,7 @@ class FileWatcher {
      * @return true if running, false if invalid or OS stream startup failed
      */
     bool start(self) {
-        if (self.handle == (u64) 0) {
+        if (self.handle == 0) {
             return false;
         }
         return vex_watch_start(self.handle);
@@ -194,7 +194,7 @@ class FileWatcher {
      * @param self watcher instance
      */
     fn stop(self) {
-        if (self.handle != (u64) 0) {
+        if (self.handle != 0) {
             vex_watch_stop(self.handle);
         }
     }
@@ -208,9 +208,9 @@ class FileWatcher {
      * @return true if restarted cleanly
      */
     bool restart(self) {
-        if (self.handle != (u64) 0) {
+        if (self.handle != 0) {
             vex_watch_destroy(self.handle);
-            self.handle = (u64) 0;
+            self.handle = 0;
         }
         StringMap.clear(self.lastEventMs);
         self.handle = vex_watch_create(
@@ -218,7 +218,7 @@ class FileWatcher {
             FileWatchProps.latencyMs(self.props),
             FileWatchProps.isRecursive(self.props)
         );
-        if (self.handle == (u64) 0) {
+        if (self.handle == 0) {
             return false;
         }
         return vex_watch_start(self.handle);
@@ -233,7 +233,7 @@ class FileWatcher {
      * @return true when actively watching
      */
     bool isRunning(self) {
-        if (self.handle == (u64) 0) {
+        if (self.handle == 0) {
             return false;
         }
         return vex_watch_is_running(self.handle);
@@ -327,7 +327,7 @@ class FileWatcher {
      * @return true when raw queue is non-empty
      */
     bool hasPending(self) {
-        return self.pendingCount() > (u64) 0;
+        return self.pendingCount() > 0;
     }
 
     /**
@@ -337,8 +337,8 @@ class FileWatcher {
      * @return queued raw event count
      */
     u64 pendingCount(self) {
-        if (self.handle == (u64) 0) {
-            return (u64) 0;
+        if (self.handle == 0) {
+            return 0;
         }
         return vex_watch_pending_count(self.handle);
     }
@@ -350,8 +350,8 @@ class FileWatcher {
      * @return dropped event count
      */
     u64 droppedCount(self) {
-        if (self.handle == (u64) 0) {
-            return (u64) 0;
+        if (self.handle == 0) {
+            return 0;
         }
         return vex_watch_dropped_count(self.handle);
     }
@@ -363,7 +363,7 @@ class FileWatcher {
      * @return error message string
      */
     string lastError(self) {
-        if (self.handle == (u64) 0) {
+        if (self.handle == 0) {
             return "";
         }
         return vex_watch_last_error(self.handle);
@@ -384,7 +384,7 @@ class FileWatcher {
      */
     FileWatchEvent poll(self) {
         FileWatchEvent empty;
-        if (self.handle == (u64) 0) {
+        if (self.handle == 0) {
             return empty;
         }
         u32 debounce = FileWatchProps.debounceMs(self.props);
@@ -399,7 +399,7 @@ class FileWatcher {
             u64 ino = vex_watch_event_inode(self.handle);
 
             if (kind == FileWatchKind.OVERFLOW) {
-                return FileWatchEvent(kind, absPath, "", true, tsMs, (u64) 0);
+                return FileWatchEvent(kind, absPath, "", true, tsMs, 0);
             }
             if (isDir && !emitDirs) {
                 continue;
@@ -411,9 +411,9 @@ class FileWatcher {
             if (FileWatchProps.matchesIgnore(self.props, relPath)) {
                 continue;
             }
-            if (debounce > (u32) 0 && kind != FileWatchKind.DELETED && kind != FileWatchKind.RENAMED) {
-                i64 prevMs = StringMap.getOr(self.lastEventMs, relPath, (i64) -1);
-                if (prevMs >= (i64) 0 && (tsMs - prevMs) < (i64) debounce) {
+            if (debounce > 0 && kind != FileWatchKind.DELETED && kind != FileWatchKind.RENAMED) {
+                i64 prevMs = StringMap.getOr(self.lastEventMs, relPath, -1);
+                if (prevMs >= 0 && (tsMs - prevMs) < (i64) debounce) {
                     continue;
                 }
             }
@@ -434,7 +434,7 @@ class FileWatcher {
      * @return number of events appended to `out`
      */
     bytes drain(self, ArrayList<FileWatchEvent> out, bytes maxEvents) {
-        if (Object.isNull(out) || self.handle == (u64) 0) {
+        if (Object.isNull(out) || self.handle == 0) {
             return 0;
         }
         bytes drained = 0;
@@ -457,9 +457,9 @@ class FileWatcher {
      * @param self watcher instance
      */
     fn close(self) {
-        if (self.handle != (u64) 0) {
+        if (self.handle != 0) {
             vex_watch_destroy(self.handle);
-            self.handle = (u64) 0;
+            self.handle = 0;
         }
         if (!Object.isNull(self.lastEventMs)) {
             StringMap.close(self.lastEventMs);
