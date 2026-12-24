@@ -216,7 +216,7 @@ class SphereArray {
      */
     i64 distanceSquaredGrid(self, i32 gx, i32 gy, i32 gz) {
         if (self.diameter <= 0) {
-            return (i64) (-1);
+            return -1;
         }
         i64 dx = (i64) gx - (i64) self.radius;
         i64 dy = (i64) gy - (i64) self.radius;

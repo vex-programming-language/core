@@ -93,7 +93,7 @@ class Find {
         }
         u8 b = (u8) c;
         if (b >= (u8) 'A' && b <= (u8) 'Z') {
-            return (utf8) (b + (u8) 32);
+            return (utf8) (b + 32);
         }
         return c;
     }
@@ -226,9 +226,9 @@ class Find {
         if (text == null || pattern == null) {
             return false;
         }
-        bool caseSensitive = (flags & Find.FIND_CASE_SENSITIVE) != (u32) 0;
-        bool exactWord = (flags & Find.FIND_EXACT_WORD) != (u32) 0;
-        bool isLike = (flags & Find.FIND_LIKE_WILDCARD) != (u32) 0;
+        bool caseSensitive = (flags & Find.FIND_CASE_SENSITIVE) != 0;
+        bool exactWord = (flags & Find.FIND_EXACT_WORD) != 0;
+        bool isLike = (flags & Find.FIND_LIKE_WILDCARD) != 0;
 
         if (isLike) {
             return Find.matchLike(text, pattern, caseSensitive);
@@ -255,8 +255,8 @@ class Find {
         if (text == null || pattern == null) {
             return -1;
         }
-        bool caseSensitive = (flags & Find.FIND_CASE_SENSITIVE) != (u32) 0;
-        bool exactWord = (flags & Find.FIND_EXACT_WORD) != (u32) 0;
+        bool caseSensitive = (flags & Find.FIND_CASE_SENSITIVE) != 0;
+        bool exactWord = (flags & Find.FIND_EXACT_WORD) != 0;
         return Find.findSubstring(text, pattern, caseSensitive, exactWord);
     }
 

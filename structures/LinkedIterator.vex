@@ -73,7 +73,7 @@
  *             return empty;
  *         }
  *         u32 v = self.current;
- *         self.current = self.current + (u32) 1;
+ *         self.current = self.current + 1;
  *         maybe<u32> out = v;
  *         return out;
  *     }

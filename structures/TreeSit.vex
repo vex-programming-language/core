@@ -53,7 +53,7 @@
  * Example:
  * ```vex
  * TreeSit ts = TreeSit(32);
- * i32 root = ts.addNode(-1, (u16) 1, "root", 0, 10, 0, 0, 0, 10);
+ * i32 root = ts.addNode(-1, 1, "root", 0, 10, 0, 0, 0, 10);
  * ts.close();
  * deconstruct(ts);
  * ```
@@ -370,7 +370,7 @@ class TreeSit {
         lNS[n] = -1;
         lPS[n] = -1;
         lCC[n] = 0;
-        lPay[n] = (u64) 0;
+        lPay[n] = 0;
 
         if (parentIdx < 0) {
             if (self.root < 0) {
@@ -609,6 +609,6 @@ class TreeSit {
         if (idx >= 0 && (u32) idx < self.nodeCount && (bytes) idx < lPay.len) {
             return lPay[(bytes) idx];
         }
-        return (u64) 0;
+        return 0;
     }
 }

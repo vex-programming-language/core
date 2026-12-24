@@ -99,7 +99,7 @@ class MinHeap {
         self.priorities = Array(slots);
         self.size = 0;
         self.capacity = capacity;
-        self.exhaustionCount = (u64) 0;
+        self.exhaustionCount = 0;
         self.exhaustionReported = false;
     }
 
@@ -246,13 +246,13 @@ class MinHeap {
         i32[] it = self.items.view();
         f32[] pr = self.priorities.view();
         if (self.size >= self.capacity) {
-            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionCount = self.exhaustionCount + 1;
             self.exhaustionReported = true;
             return 0;
         }
         bytes index = self.size + 1;
         if (index >= it.len || index >= pr.len) {
-            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionCount = self.exhaustionCount + 1;
             self.exhaustionReported = true;
             return 0;
         }

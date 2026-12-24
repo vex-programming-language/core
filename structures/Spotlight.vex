@@ -76,7 +76,7 @@ class Spotlight {
      */
     private u8 toLowerAscii(u8 c) {
         if (c >= (u8) 'A' && c <= (u8) 'Z') {
-            return c + (u8) 32;
+            return c + 32;
         }
         return c;
     }

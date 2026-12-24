@@ -134,7 +134,7 @@ class Octree {
      * @param maxZ root bounding box maximum Z
      */
     construct(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ) {
-        construct(minX, minY, minZ, maxX, maxY, maxZ, (u32) 8, (u32) 8);
+        construct(minX, minY, minZ, maxX, maxY, maxZ, 8, 8);
     }
 
     /**
@@ -153,8 +153,8 @@ class Octree {
      * @param maxItemsPerNode items per leaf before subdivision (0 defaults to 8)
      */
     construct(f32 minX, f32 minY, f32 minZ, f32 maxX, f32 maxY, f32 maxZ, u32 maxDepth, u32 maxItemsPerNode) {
-        u32 depthLimit = maxDepth == (u32) 0 ? (u32) 8 : maxDepth;
-        u32 nodeCapLimit = maxItemsPerNode == (u32) 0 ? (u32) 8 : maxItemsPerNode;
+        u32 depthLimit = maxDepth == 0 ? 8 : maxDepth;
+        u32 nodeCapLimit = maxItemsPerNode == 0 ? 8 : maxItemsPerNode;
 
         bytes initNodes = 16;
         bytes initItems = 32;
@@ -189,7 +189,7 @@ class Octree {
         self.maxDepth = depthLimit;
         self.maxItemsPerNode = nodeCapLimit;
         self.totalItems = 0;
-        self.exhaustionCount = (u64) 0;
+        self.exhaustionCount = 0;
 
         Octree.allocNode(self, minX, minY, minZ, maxX, maxY, maxZ);
     }
@@ -450,7 +450,7 @@ class Octree {
         lMaxZ[idx] = maxZ;
         lLeaf[idx] = true;
         lFirst[idx] = -1;
-        lCount[idx] = (u32) 0;
+        lCount[idx] = 0;
         bytes childBase = idx * 8;
         for (bytes c = 0; c < 8; c++) {
             bytes ci = childBase + c;
@@ -601,7 +601,7 @@ class Octree {
             if (lCount[n] < self.maxItemsPerNode || depth >= self.maxDepth) {
                 lItemNext[it] = lFirst[n];
                 lFirst[n] = itemIdx;
-                lCount[n] = lCount[n] + (u32) 1;
+                lCount[n] = lCount[n] + 1;
                 return true;
             }
 
@@ -614,7 +614,7 @@ class Octree {
             }
             i32 cur = lFirst[n];
             lFirst[n] = -1;
-            lCount[n] = (u32) 0;
+            lCount[n] = 0;
             while (cur != -1) {
                 if (cur < 0) {
                     break;
@@ -633,7 +633,7 @@ class Octree {
                         break;
                     }
                     i32 childIdx = lChildren[cSlot];
-                    if (Octree.insertItemIntoNode(self, childIdx, cur, depth + (u32) 1)) {
+                    if (Octree.insertItemIntoNode(self, childIdx, cur, depth + 1)) {
                         break;
                     }
                 }
@@ -650,7 +650,7 @@ class Octree {
                 break;
             }
             i32 childIdx = lChildren[cSlot];
-            if (childIdx != -1 && Octree.insertItemIntoNode(self, childIdx, itemIdx, depth + (u32) 1)) {
+            if (childIdx != -1 && Octree.insertItemIntoNode(self, childIdx, itemIdx, depth + 1)) {
                 return true;
             }
         }
@@ -694,7 +694,7 @@ class Octree {
         if (itemIdx < 0) {
             return false;
         }
-        bool ok = Octree.insertItemIntoNode(self, 0, itemIdx, (u32) 0);
+        bool ok = Octree.insertItemIntoNode(self, 0, itemIdx, 0);
         if (ok) {
             self.totalItems = self.totalItems + 1;
         }

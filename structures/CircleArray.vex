@@ -187,7 +187,7 @@ class CircleArray {
      */
     i64 distanceSquaredGrid(self, i32 gridX, i32 gridY) {
         if (self.diameter <= 0) {
-            return (i64) (-1);
+            return -1;
         }
         i64 dx = (i64) gridX - (i64) self.radius;
         i64 dy = (i64) gridY - (i64) self.radius;

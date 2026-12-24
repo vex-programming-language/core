@@ -59,7 +59,7 @@
  * ```vex
  * i32[] xs = i32[5];
  * xs[0] = 5; xs[1] = 1; xs[2] = 4; xs[3] = 2; xs[4] = 3;
- * Sort.pdqSortI32(xs);
+ * Sort.pdqSort(xs);
  * deconstruct(xs);
  * ```
  *
@@ -639,7 +639,7 @@ class Sort {
                 if (i >= source.len) {
                     break;
                 }
-                bytes bucket = (bytes) ((source[i] >> shift) & (u64) 0xFF);
+                bytes bucket = (bytes) ((source[i] >> shift) & 0xFF);
                 if (bucket < bucketCounts.len) {
                     bucketCounts[bucket]++;
                 }
@@ -657,7 +657,7 @@ class Sort {
                 if (shift >= 64) {
                     continue;
                 }
-                bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                bytes bucket = (bytes) ((key >> shift) & 0xFF);
                 if (bucket >= bucketOffsets.len) {
                     continue;
                 }
@@ -722,7 +722,7 @@ class Sort {
                 if (i >= sourceKeys.len) {
                     break;
                 }
-                bytes bucket = (bytes) ((sourceKeys[i] >> shift) & (u64) 0xFF);
+                bytes bucket = (bytes) ((sourceKeys[i] >> shift) & 0xFF);
                 if (bucket < bucketCounts.len) {
                     bucketCounts[bucket]++;
                 }
@@ -740,7 +740,7 @@ class Sort {
                 if (shift >= 64) {
                     continue;
                 }
-                bytes bucket = (bytes) ((key >> shift) & (u64) 0xFF);
+                bytes bucket = (bytes) ((key >> shift) & 0xFF);
                 if (bucket >= bucketOffsets.len) {
                     continue;
                 }
@@ -849,7 +849,7 @@ class Sort {
      * @param badAllowed  remaining unbalanced partitions before heapsort fallback
      * @param leftmost    true when no smaller element precedes begin
      */
-    private fn pdqLoopBytes(u8[] values, bytes begin, bytes end, bytes elementSize, i32(bytes, bytes) compare, bytes badAllowed, bool leftmost) {
+    private fn pdqLoop(u8[] values, bytes begin, bytes end, bytes elementSize, i32(bytes, bytes) compare, bytes badAllowed, bool leftmost) {
         while (true) {
             bytes size = end - begin;
             if (size <= 24) {
@@ -936,7 +936,7 @@ class Sort {
                 }
             }
 
-            Sort.pdqLoopBytes(values, begin, pivotPos, elementSize, compare, badAllowed, leftmost);
+            Sort.pdqLoop(values, begin, pivotPos, elementSize, compare, badAllowed, leftmost);
             begin = pivotPos + 1;
             leftmost = false;
         }
@@ -963,7 +963,7 @@ class Sort {
         if (count <= 1) {
             return true;
         }
-        Sort.pdqLoopBytes(values, 0, count, elementSize, compare, Sort.pdqLog2(count), true);
+        Sort.pdqLoop(values, 0, count, elementSize, compare, Sort.pdqLog2(count), true);
         return true;
     }
 
@@ -1001,7 +1001,8 @@ class Sort {
      * @param root  heap-relative root
      * @param count heap element count
      */
-    private fn siftDownI32(i32[] data, bytes begin, bytes root, bytes count) {
+    #overload
+    private fn siftDown(i32[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
             bytes childIdx = begin + child;
@@ -1039,7 +1040,7 @@ class Sort {
             return;
         }
         for (bytes p = count / 2; p > 0; p--) {
-            Sort.siftDownI32(data, begin, p - 1, count);
+            Sort.siftDown(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
             bytes lastIdx = begin + rem - 1;
@@ -1049,7 +1050,7 @@ class Sort {
             i32 tmp = data[begin];
             data[begin] = data[lastIdx];
             data[lastIdx] = tmp;
-            Sort.siftDownI32(data, begin, 0, rem - 1);
+            Sort.siftDown(data, begin, 0, rem - 1);
         }
     }
 
@@ -1060,7 +1061,7 @@ class Sort {
      * @param end   exclusive end index
      * @return true if finished within budget
      */
-    private bool partialInsertionI32(i32[] data, bytes begin, bytes end) {
+    private bool partialInsertion(i32[] data, bytes begin, bytes end) {
         if (end > data.len) {
             end = data.len;
         }
@@ -1097,7 +1098,7 @@ class Sort {
      * @param b    second index
      * @param c    third index
      */
-    private fn sort3I32(i32[] data, bytes a, bytes b, bytes c) {
+    private fn sort3(i32[] data, bytes a, bytes b, bytes c) {
         if (a >= data.len || b >= data.len || c >= data.len) {
             return;
         }
@@ -1116,7 +1117,8 @@ class Sort {
      * @param badAllowed remaining bad pivots before heapsort fallback
      * @param leftmost   true if no smaller pivot precedes begin
      */
-    private fn pdqLoopI32(i32[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+    #overload
+    private fn pdqLoop(i32[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
             if (begin >= end || end > data.len) {
                 return;
@@ -1132,13 +1134,13 @@ class Sort {
                 return;
             }
             if (size > 128) {
-                Sort.sort3I32(data, begin, midIdx, end - 1);
-                Sort.sort3I32(data, begin + 1, begin + (s2 - 1), end - 2);
-                Sort.sort3I32(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3I32(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                Sort.sort3(data, begin, midIdx, end - 1);
+                Sort.sort3(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
                 i32 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3I32(data, midIdx, begin, end - 1);
+                Sort.sort3(data, midIdx, begin, end - 1);
             }
             i32 pivot = data[begin];
             if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
@@ -1217,11 +1219,11 @@ class Sort {
                     }
                 }
             } else {
-                if (alreadyPartitioned && Sort.partialInsertionI32(data, begin, pivotPos) && Sort.partialInsertionI32(data, pivotPos + 1, end)) {
+                if (alreadyPartitioned && Sort.partialInsertion(data, begin, pivotPos) && Sort.partialInsertion(data, pivotPos + 1, end)) {
                     return;
                 }
             }
-            Sort.pdqLoopI32(data, begin, pivotPos, badAllowed, leftmost);
+            Sort.pdqLoop(data, begin, pivotPos, badAllowed, leftmost);
             begin = pivotPos + 1;
             leftmost = false;
         }
@@ -1236,11 +1238,12 @@ class Sort {
      * @param values i32 slice to sort in place
      */
     #hotcode
-    fn pdqSortI32(i32[] values) {
+    #overload
+    fn pdqSort(i32[] values) {
         if (values.len <= 1) {
             return;
         }
-        Sort.pdqLoopI32(values, 0, values.len, Sort.pdqLog2(values.len), true);
+        Sort.pdqLoop(values, 0, values.len, Sort.pdqLog2(values.len), true);
     }
 
     /**
@@ -1277,7 +1280,8 @@ class Sort {
      * @param root  heap-relative root
      * @param count heap element count
      */
-    private fn siftDownI64(i64[] data, bytes begin, bytes root, bytes count) {
+    #overload
+    private fn siftDown(i64[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
             bytes childIdx = begin + child;
@@ -1315,7 +1319,7 @@ class Sort {
             return;
         }
         for (bytes p = count / 2; p > 0; p--) {
-            Sort.siftDownI64(data, begin, p - 1, count);
+            Sort.siftDown(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
             bytes lastIdx = begin + rem - 1;
@@ -1325,7 +1329,7 @@ class Sort {
             i64 tmp = data[begin];
             data[begin] = data[lastIdx];
             data[lastIdx] = tmp;
-            Sort.siftDownI64(data, begin, 0, rem - 1);
+            Sort.siftDown(data, begin, 0, rem - 1);
         }
     }
 
@@ -1336,7 +1340,8 @@ class Sort {
      * @param end   exclusive end index
      * @return true if finished within budget
      */
-    private bool partialInsertionI64(i64[] data, bytes begin, bytes end) {
+    #overload
+    private bool partialInsertion(i64[] data, bytes begin, bytes end) {
         if (end > data.len) {
             end = data.len;
         }
@@ -1373,7 +1378,8 @@ class Sort {
      * @param b    second index
      * @param c    third index
      */
-    private fn sort3I64(i64[] data, bytes a, bytes b, bytes c) {
+    #overload
+    private fn sort3(i64[] data, bytes a, bytes b, bytes c) {
         if (a >= data.len || b >= data.len || c >= data.len) {
             return;
         }
@@ -1392,7 +1398,8 @@ class Sort {
      * @param badAllowed remaining bad pivots before heapsort fallback
      * @param leftmost   true if no smaller pivot precedes begin
      */
-    private fn pdqLoopI64(i64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+    #overload
+    private fn pdqLoop(i64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
             if (begin >= end || end > data.len) {
                 return;
@@ -1408,13 +1415,13 @@ class Sort {
                 return;
             }
             if (size > 128) {
-                Sort.sort3I64(data, begin, midIdx, end - 1);
-                Sort.sort3I64(data, begin + 1, begin + (s2 - 1), end - 2);
-                Sort.sort3I64(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3I64(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                Sort.sort3(data, begin, midIdx, end - 1);
+                Sort.sort3(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
                 i64 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3I64(data, midIdx, begin, end - 1);
+                Sort.sort3(data, midIdx, begin, end - 1);
             }
             i64 pivot = data[begin];
             if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
@@ -1493,11 +1500,11 @@ class Sort {
                     }
                 }
             } else {
-                if (alreadyPartitioned && Sort.partialInsertionI64(data, begin, pivotPos) && Sort.partialInsertionI64(data, pivotPos + 1, end)) {
+                if (alreadyPartitioned && Sort.partialInsertion(data, begin, pivotPos) && Sort.partialInsertion(data, pivotPos + 1, end)) {
                     return;
                 }
             }
-            Sort.pdqLoopI64(data, begin, pivotPos, badAllowed, leftmost);
+            Sort.pdqLoop(data, begin, pivotPos, badAllowed, leftmost);
             begin = pivotPos + 1;
             leftmost = false;
         }
@@ -1512,11 +1519,12 @@ class Sort {
      * @param values i64 slice to sort in place
      */
     #hotcode
-    fn pdqSortI64(i64[] values) {
+    #overload
+    fn pdqSort(i64[] values) {
         if (values.len <= 1) {
             return;
         }
-        Sort.pdqLoopI64(values, 0, values.len, Sort.pdqLog2(values.len), true);
+        Sort.pdqLoop(values, 0, values.len, Sort.pdqLog2(values.len), true);
     }
 
     /**
@@ -1553,7 +1561,8 @@ class Sort {
      * @param root  heap-relative root
      * @param count heap element count
      */
-    private fn siftDownF64(f64[] data, bytes begin, bytes root, bytes count) {
+    #overload
+    private fn siftDown(f64[] data, bytes begin, bytes root, bytes count) {
         while (root < count / 2) {
             bytes child = root * 2 + 1;
             bytes childIdx = begin + child;
@@ -1591,7 +1600,7 @@ class Sort {
             return;
         }
         for (bytes p = count / 2; p > 0; p--) {
-            Sort.siftDownF64(data, begin, p - 1, count);
+            Sort.siftDown(data, begin, p - 1, count);
         }
         for (bytes rem = count; rem > 1; rem--) {
             bytes lastIdx = begin + rem - 1;
@@ -1601,7 +1610,7 @@ class Sort {
             f64 tmp = data[begin];
             data[begin] = data[lastIdx];
             data[lastIdx] = tmp;
-            Sort.siftDownF64(data, begin, 0, rem - 1);
+            Sort.siftDown(data, begin, 0, rem - 1);
         }
     }
 
@@ -1612,7 +1621,8 @@ class Sort {
      * @param end   exclusive end index
      * @return true if finished within budget
      */
-    private bool partialInsertionF64(f64[] data, bytes begin, bytes end) {
+    #overload
+    private bool partialInsertion(f64[] data, bytes begin, bytes end) {
         if (end > data.len) {
             end = data.len;
         }
@@ -1649,7 +1659,8 @@ class Sort {
      * @param b    second index
      * @param c    third index
      */
-    private fn sort3F64(f64[] data, bytes a, bytes b, bytes c) {
+    #overload
+    private fn sort3(f64[] data, bytes a, bytes b, bytes c) {
         if (a >= data.len || b >= data.len || c >= data.len) {
             return;
         }
@@ -1668,7 +1679,8 @@ class Sort {
      * @param badAllowed remaining bad pivots before heapsort fallback
      * @param leftmost   true if no smaller pivot precedes begin
      */
-    private fn pdqLoopF64(f64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
+    #overload
+    private fn pdqLoop(f64[] data, bytes begin, bytes end, bytes badAllowed, bool leftmost) {
         while (true) {
             if (begin >= end || end > data.len) {
                 return;
@@ -1684,13 +1696,13 @@ class Sort {
                 return;
             }
             if (size > 128) {
-                Sort.sort3F64(data, begin, midIdx, end - 1);
-                Sort.sort3F64(data, begin + 1, begin + (s2 - 1), end - 2);
-                Sort.sort3F64(data, begin + 2, begin + (s2 + 1), end - 3);
-                Sort.sort3F64(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
+                Sort.sort3(data, begin, midIdx, end - 1);
+                Sort.sort3(data, begin + 1, begin + (s2 - 1), end - 2);
+                Sort.sort3(data, begin + 2, begin + (s2 + 1), end - 3);
+                Sort.sort3(data, begin + (s2 - 1), midIdx, begin + (s2 + 1));
                 f64 tmp = data[begin]; data[begin] = data[midIdx]; data[midIdx] = tmp;
             } else {
-                Sort.sort3F64(data, midIdx, begin, end - 1);
+                Sort.sort3(data, midIdx, begin, end - 1);
             }
             f64 pivot = data[begin];
             if (!leftmost && begin > 0 && begin - 1 < data.len && !(data[begin - 1] < pivot)) {
@@ -1769,11 +1781,11 @@ class Sort {
                     }
                 }
             } else {
-                if (alreadyPartitioned && Sort.partialInsertionF64(data, begin, pivotPos) && Sort.partialInsertionF64(data, pivotPos + 1, end)) {
+                if (alreadyPartitioned && Sort.partialInsertion(data, begin, pivotPos) && Sort.partialInsertion(data, pivotPos + 1, end)) {
                     return;
                 }
             }
-            Sort.pdqLoopF64(data, begin, pivotPos, badAllowed, leftmost);
+            Sort.pdqLoop(data, begin, pivotPos, badAllowed, leftmost);
             begin = pivotPos + 1;
             leftmost = false;
         }
@@ -1788,11 +1800,12 @@ class Sort {
      * @param values f64 slice to sort in place
      */
     #hotcode
-    fn pdqSortF64(f64[] values) {
+    #overload
+    fn pdqSort(f64[] values) {
         if (values.len <= 1) {
             return;
         }
-        Sort.pdqLoopF64(values, 0, values.len, Sort.pdqLog2(values.len), true);
+        Sort.pdqLoop(values, 0, values.len, Sort.pdqLog2(values.len), true);
     }
 
     /**
@@ -1803,7 +1816,7 @@ class Sort {
      * @param mid     start of right run
      * @param right   end of right run
      */
-    private fn driftMergeI32(i32[] data, i32[] scratch, bytes left, bytes mid, bytes right) {
+    private fn driftMerge(i32[] data, i32[] scratch, bytes left, bytes mid, bytes right) {
         if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
             return;
         }
@@ -1858,7 +1871,7 @@ class Sort {
      *
      * @param values i32 slice to sort stably in place
      */
-    fn driftSortI32(i32[] values) {
+    fn driftSort(i32[] values) {
         bytes n = values.len;
         if (n <= 1) {
             return;
@@ -1922,7 +1935,7 @@ class Sort {
                     }
                     outCount++;
                     if (r + 1 < runCount && r + 2 < runStarts.len) {
-                        Sort.driftMergeI32(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        Sort.driftMerge(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
@@ -1946,7 +1959,8 @@ class Sort {
      * @param mid     start of right run
      * @param right   end of right run
      */
-    private fn driftMergeI64(i64[] data, i64[] scratch, bytes left, bytes mid, bytes right) {
+    #overload
+    private fn driftMerge(i64[] data, i64[] scratch, bytes left, bytes mid, bytes right) {
         if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
             return;
         }
@@ -2001,7 +2015,8 @@ class Sort {
      *
      * @param values i64 slice to sort stably in place
      */
-    fn driftSortI64(i64[] values) {
+    #overload
+    fn driftSort(i64[] values) {
         bytes n = values.len;
         if (n <= 1) {
             return;
@@ -2065,7 +2080,7 @@ class Sort {
                     }
                     outCount++;
                     if (r + 1 < runCount && r + 2 < runStarts.len) {
-                        Sort.driftMergeI64(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        Sort.driftMerge(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
@@ -2089,7 +2104,8 @@ class Sort {
      * @param mid     start of right run
      * @param right   end of right run
      */
-    private fn driftMergeF64(f64[] data, f64[] scratch, bytes left, bytes mid, bytes right) {
+    #overload
+    private fn driftMerge(f64[] data, f64[] scratch, bytes left, bytes mid, bytes right) {
         if (mid == 0 || mid >= data.len || right > data.len || left > mid) {
             return;
         }
@@ -2144,7 +2160,8 @@ class Sort {
      *
      * @param values f64 slice to sort stably in place
      */
-    fn driftSortF64(f64[] values) {
+    #overload
+    fn driftSort(f64[] values) {
         bytes n = values.len;
         if (n <= 1) {
             return;
@@ -2208,7 +2225,7 @@ class Sort {
                     }
                     outCount++;
                     if (r + 1 < runCount && r + 2 < runStarts.len) {
-                        Sort.driftMergeF64(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
+                        Sort.driftMerge(values, scratch.view(), runStarts[r], runStarts[r + 1], runStarts[r + 2]);
                         r = r + 2;
                     } else {
                         r = r + 1;
@@ -2271,6 +2288,7 @@ class Sort {
      * @param scratch     caller-owned scratch byte slice of at least count * elementSize bytes
      * @return true on valid input, false otherwise
      */
+    #overload
     bool driftSort(u8[] values, bytes count, bytes elementSize, i32(bytes, bytes) compare, u8[] scratch) {
         if (!Sort.validComparisonRange(values, count, elementSize, compare)) {
             return false;

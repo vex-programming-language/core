@@ -121,7 +121,7 @@ class SparseSet {
         } else {
             self.data = Array(0);
         }
-        self.exhaustionCount = (u64) 0;
+        self.exhaustionCount = 0;
         self.exhaustionReported = false;
     }
 
@@ -225,7 +225,7 @@ class SparseSet {
         }
         bytes idx = self.count;
         if (idx >= self.capacity || idx >= dn.len) {
-            self.exhaustionCount = self.exhaustionCount + (u64) 1;
+            self.exhaustionCount = self.exhaustionCount + 1;
             self.exhaustionReported = true;
             return false;
         }
