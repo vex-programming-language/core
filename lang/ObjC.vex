@@ -363,6 +363,21 @@ class ObjC {
     u64 sendNewLibrary(u64 device, u64 mslNsString);
 
     /**
+     * Loads a precompiled Metal AIR `.metallib` binary payload directly via
+     * `dispatch_data_create` and `MTLDevice.newLibraryWithData:error:`.
+     *
+     * Caller owns the returned +1 `id<MTLLibrary>` handle and must release it
+     * with `ObjC.release(...)`.
+     *
+     * @param device       `id<MTLDevice>` handle
+     * @param sel          selector handle (`newLibraryWithData:error:`)
+     * @param metallibData raw binary `.metallib` bytes
+     * @return opaque `id<MTLLibrary>` handle, or `0u` on load error
+     */
+    #intrinsic
+    u64 sendNewLibraryData(u64 device, u64 sel, string metallibData);
+
+    /**
      * Creates a compute pipeline state via
      * `MTLDevice.newComputePipelineStateWithFunction:error:` with a stack
      * `NSError**` out-parameter.

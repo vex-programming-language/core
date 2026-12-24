@@ -179,7 +179,7 @@ class Timer {
         f64 clamped = Timer.clampRate(rateHz);
         self.rateHz = clamped;
         self.periodNanos = Timer.periodForRate(clamped);
-        self.tickCount = ((u64) 0);
+        self.tickCount = (0);
         self.lastDeltaSeconds = 0.0;
         self.running = false;
         self.stopFlag = false;
@@ -535,7 +535,7 @@ class Timer {
         }
         Timer.lockState(self);
         Clock.reset(self.clock);
-        self.tickCount = ((u64) 0);
+        self.tickCount = (0);
         self.lastDeltaSeconds = 0.0;
         SpinLock.unlock(self.stateLock);
     }

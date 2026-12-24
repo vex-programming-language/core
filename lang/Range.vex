@@ -112,7 +112,7 @@ class Range {
      */
     u64 length(self) {
         if (self.max <= self.min) {
-            return (u64) 0;
+            return 0;
         }
         return (u64) (self.max - self.min);
     }

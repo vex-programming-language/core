@@ -31,7 +31,7 @@
  * Join methods execute a two-pass nested-loop scan over `leftKeys` and `rightKeys`
  * (pass 1 counts exact matches, pass 2 populates a newly allocated `i64[]`). Pair
  * joins pack `(leftIdx, rightIdx)` sequentially in an `i64[2 * pairCount]` slice using
- * `(i64) -1` as the unmatched sentinel; `semiJoin` and `antiJoin` return a 1D `i64[]`
+ * `-1` as the unmatched sentinel; `semiJoin` and `antiJoin` return a 1D `i64[]`
  * of matching or unmatched left row indices.
  *
  * Memory, Ownership & `#hotcode`:
@@ -116,7 +116,7 @@ class Struct {
     /**
      * Performs a left outer join between `leftKeys` and `rightKeys`.
      *
-     * Unmatched left rows are emitted with right index `(i64) -1`.
+     * Unmatched left rows are emitted with right index `-1`.
      *
      * @param leftKeys  left-side key column
      * @param rightKeys right-side key column
@@ -159,7 +159,7 @@ class Struct {
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
             }
@@ -170,7 +170,7 @@ class Struct {
     /**
      * Performs a right outer join between `leftKeys` and `rightKeys`.
      *
-     * Unmatched right rows are emitted with left index `(i64) -1`.
+     * Unmatched right rows are emitted with left index `-1`.
      *
      * @param leftKeys  left-side key column
      * @param rightKeys right-side key column
@@ -209,7 +209,7 @@ class Struct {
             }
             if (!matched) {
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
@@ -224,8 +224,8 @@ class Struct {
     /**
      * Performs a full outer join between `leftKeys` and `rightKeys`.
      *
-     * Unmatched left rows use right index `(i64) -1`; unmatched right rows use
-     * left index `(i64) -1`.
+     * Unmatched left rows use right index `-1`; unmatched right rows use
+     * left index `-1`.
      *
      * @param leftKeys  left-side key column
      * @param rightKeys right-side key column
@@ -280,7 +280,7 @@ class Struct {
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
             }
@@ -295,7 +295,7 @@ class Struct {
             }
             if (!matched) {
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
@@ -434,7 +434,7 @@ class Struct {
     /**
      * Performs a left outer join between `string[]` key columns.
      *
-     * Unmatched left rows are emitted with right index `(i64) -1`.
+     * Unmatched left rows are emitted with right index `-1`.
      *
      * @param leftKeys  left-side string key column
      * @param rightKeys right-side string key column
@@ -478,7 +478,7 @@ class Struct {
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
             }
@@ -489,7 +489,7 @@ class Struct {
     /**
      * Performs a right outer join between `string[]` key columns.
      *
-     * Unmatched right rows are emitted with left index `(i64) -1`.
+     * Unmatched right rows are emitted with left index `-1`.
      *
      * @param leftKeys  left-side string key column
      * @param rightKeys right-side string key column
@@ -529,7 +529,7 @@ class Struct {
             }
             if (!matched) {
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
@@ -544,8 +544,8 @@ class Struct {
     /**
      * Performs a full outer join between `string[]` key columns.
      *
-     * Unmatched left rows use right index `(i64) -1`; unmatched right rows use
-     * left index `(i64) -1`.
+     * Unmatched left rows use right index `-1`; unmatched right rows use
+     * left index `-1`.
      *
      * @param leftKeys  left-side string key column
      * @param rightKeys right-side string key column
@@ -601,7 +601,7 @@ class Struct {
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
             }
@@ -616,7 +616,7 @@ class Struct {
             }
             if (!matched) {
                 if (pos < out.len) {
-                    out[pos] = (i64) -1;
+                    out[pos] = -1;
                 }
                 pos = pos + 1;
                 if (pos < out.len) {
@@ -714,37 +714,37 @@ class Struct {
      */
     #hotcode
     bytes pairCount(i64[] pairs) {
-        return pairs.len / (bytes) 2;
+        return pairs.len / 2;
     }
 
     /**
-     * Returns the left row index stored at `pairIndex`, or `(i64) -1` if out of range.
+     * Returns the left row index stored at `pairIndex`, or `-1` if out of range.
      *
      * @param pairs     packed join result slice
      * @param pairIndex 0-based pair index
-     * @return left row index, or `(i64) -1` when unmatched or out of bounds
+     * @return left row index, or `-1` when unmatched or out of bounds
      */
     #hotcode
     i64 leftAt(i64[] pairs, bytes pairIndex) {
-        bytes off = pairIndex * (bytes) 2;
+        bytes off = pairIndex * 2;
         if (off >= pairs.len) {
-            return (i64) -1;
+            return -1;
         }
         return pairs[off];
     }
 
     /**
-     * Returns the right row index stored at `pairIndex`, or `(i64) -1` if out of range.
+     * Returns the right row index stored at `pairIndex`, or `-1` if out of range.
      *
      * @param pairs     packed join result slice
      * @param pairIndex 0-based pair index
-     * @return right row index, or `(i64) -1` when unmatched or out of bounds
+     * @return right row index, or `-1` when unmatched or out of bounds
      */
     #hotcode
     i64 rightAt(i64[] pairs, bytes pairIndex) {
-        bytes off = pairIndex * (bytes) 2 + (bytes) 1;
+        bytes off = pairIndex * 2 + 1;
         if (off >= pairs.len) {
-            return (i64) -1;
+            return -1;
         }
         return pairs[off];
     }
@@ -758,7 +758,7 @@ class Struct {
      */
     #hotcode
     bool hasLeft(i64[] pairs, bytes pairIndex) {
-        return leftAt(pairs, pairIndex) >= (i64) 0;
+        return leftAt(pairs, pairIndex) >= 0;
     }
 
     /**
@@ -770,7 +770,7 @@ class Struct {
      */
     #hotcode
     bool hasRight(i64[] pairs, bytes pairIndex) {
-        return rightAt(pairs, pairIndex) >= (i64) 0;
+        return rightAt(pairs, pairIndex) >= 0;
     }
 
     /**

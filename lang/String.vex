@@ -27,9 +27,8 @@
  * `equalsIgnoreCase`, `are`, `none`, `areIgnoreCase`, `startsWith`/`startsWithAny`,
  * `endsWith`/`endsWithAny`, `indexOf`, `contains`/`containsAny`), slicing/trimming
  * (`sub`, `substring`, `trim`), splitting (`split`, `splitLine`), formatting (`parse`),
- * and building (`concatenate`, `join`, `repeat`, `toUpper`, `toLower`). Use
- * `core.lang.UTF8` for mutable `utf8[]` buffers and codepoint/UTF-8 decoding, and
- * `core.re.StringBuilder` for incremental loop building without intermediate allocations.
+ * and building (`concatenate`, `join`, `repeat`, `toUpper`, `toLower`, `buffer`, `append*`).
+ * Use `vex.lang.UTF8` for mutable `utf8[]` buffers and codepoint/UTF-8 decoding.
  *
  * How it works:
  * String literals (`"hello"`) have immutable type `string` and never implicitly convert
@@ -66,9 +65,12 @@
  * ```
  *
  * @see vex.lang.UTF8
- * @see vex.re.StringBuilder
  */
 class String {
+
+    string cat(string... parts) {
+        return concatenate(parts);
+    }
     /**
      * Concatenates zero or more strings into one arena-backed immutable string.
      *
@@ -249,7 +251,7 @@ class String {
      */
     #hotcode
     bool hasText(string text) {
-        return text != null && text.len > (bytes) 0;
+        return text != null && text.len > 0;
     }
 
     /**

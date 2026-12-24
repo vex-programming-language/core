@@ -26,7 +26,7 @@
  * `indexOf`), count UTF-8 code points (`codePointCount`, `isAscii`, `isLeadByte`), and
  * classify single ASCII code units (`are`, `none`, `between`, `isAlpha`, `isDigit`,
  * `isHex`, `isSpace`, `isIdentStart`, `isIdentPart`). Use `core.lang.String` for
- * immutable `string` operations and `core.re.StringBuilder` for incremental building.
+ * immutable and buffered `string` operations.
  *
  * How it works:
  * `toString` and `fromString` are compiler `#intrinsic` bridges between NUL-terminated
@@ -59,7 +59,6 @@
  * ```
  *
  * @see vex.lang.String
- * @see vex.re.StringBuilder
  */
 class UTF8 {
     /**

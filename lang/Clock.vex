@@ -91,7 +91,7 @@ class Clock {
      * active arena; not `#hotcode`-safe. Release with `deconstruct(...)`.
      */
     construct() {
-        self.seq = ((u64) 0);
+        self.seq = (0);
         self.writeLock = SpinLock();
         self.timeScale = 1.0;
         self.baseRealMillis = System.wallClockMillis();
@@ -181,7 +181,7 @@ class Clock {
      */
     u64 stepNanos(self) {
         u64 now = System.monotonicNanos();
-        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+        if (!SpinLock.tryLock(self.writeLock, 0)) {
             return 0;
         }
         self.seq++;
@@ -217,7 +217,7 @@ class Clock {
             return;
         }
         u64 now = System.monotonicNanos();
-        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+        if (!SpinLock.tryLock(self.writeLock, 0)) {
             return;
         }
         self.seq++;
@@ -261,7 +261,7 @@ class Clock {
      */
     fn setPaused(self, bool paused) {
         u64 now = System.monotonicNanos();
-        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+        if (!SpinLock.tryLock(self.writeLock, 0)) {
             return;
         }
         self.seq++;
@@ -405,7 +405,7 @@ class Clock {
     fn reset(self) {
         u64 wall = System.wallClockMillis();
         u64 mono = System.monotonicNanos();
-        if (!SpinLock.tryLock(self.writeLock, (u64) 0)) {
+        if (!SpinLock.tryLock(self.writeLock, 0)) {
             return;
         }
         self.seq++;

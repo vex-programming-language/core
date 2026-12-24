@@ -948,7 +948,7 @@ class System {
             flags = 1 | 512 | 8;
         }
         #platform_macos {
-            return (i64) MacOS.openFile(path, flags, (u32) 420);
+            return (i64) MacOS.openFile(path, flags, 420);
         }
         #platform_linux {
             i32 lflags = 0;
@@ -961,7 +961,7 @@ class System {
             } else {
                 lflags = 1 | 64 | 1024;
             }
-            return (i64) Linux.openFile(path, lflags, (u32) 420);
+            return (i64) Linux.openFile(path, lflags, 420);
         }
         #platform_windows {
             u32 access = Windows.GENERIC_READ;
@@ -1002,7 +1002,7 @@ class System {
         #platform_macos {
             u64 lib = MacOS.loadLibrary("libSystem.B.dylib", MacOS.RTLD_LAZY);
             u64 fnAddr = MacOS.errnoFunction(lib);
-            u64 ptr = RawAbi.callPtr(fnAddr, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            u64 ptr = RawAbi.callPtr(fnAddr, 0, 0, 0, 0, 0, 0);
             i32 e = RawAbi.readI32(ptr);
             if (e == 2) { return 0; }
             if (e == 1 || e == 13) { return 1; }
@@ -1014,7 +1014,7 @@ class System {
         #platform_linux {
             u64 lib = Linux.loadLibrary("libc.so.6", Linux.RTLD_LAZY);
             u64 fnAddr = Linux.errnoFunction(lib);
-            u64 ptr = RawAbi.callPtr(fnAddr, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0, (u64) 0);
+            u64 ptr = RawAbi.callPtr(fnAddr, 0, 0, 0, 0, 0, 0);
             i32 e = RawAbi.readI32(ptr);
             if (e == 2) { return 0; }
             if (e == 1 || e == 13) { return 1; }
@@ -1067,7 +1067,7 @@ class System {
             bool ok = Windows.readHandle((u64) fd, addr, (u32) cap, outAddr);
             i64 got = -1;
             if (ok) {
-                got = (i64) System.readU32Le(outN, (bytes) 0);
+                got = (i64) System.readU32Le(outN, 0);
             }
             deconstruct(outN);
             return got;
@@ -1151,7 +1151,7 @@ class System {
             bool ok = Windows.writeHandle((u64) fd, addr, (u32) n, outAddr);
             i64 put = -1;
             if (ok) {
-                put = (i64) System.readU32Le(outN, (bytes) 0);
+                put = (i64) System.readU32Le(outN, 0);
             }
             deconstruct(outN);
             return put;
@@ -1228,7 +1228,7 @@ class System {
             bool ok = Windows.seekHandle((u64) fd, offset, posAddr, (u32) whence);
             i64 res = -1;
             if (ok) {
-                res = (i64) System.readU64Le(posBuf, (bytes) 0);
+                res = (i64) System.readU64Le(posBuf, 0);
             }
             deconstruct(posBuf);
             return res;
@@ -1316,7 +1316,7 @@ class System {
         }
         #platform_windows {
             array<u8> ov = Array(32);
-            u32 flags = nonBlocking ? (u32) 3 : (u32) 2;
+            u32 flags = nonBlocking ? 3 : 2;
             bool ok = Windows.lockHandle((u64) fd, flags, RawAbi.bufferAddress(ov));
             deconstruct(ov);
             return ok;
@@ -1366,13 +1366,13 @@ class System {
      */
     u64 fdInode(i64 fd) {
         if (fd < 0) {
-            return (u64) 0;
+            return 0;
         }
         #platform_macos {
             array<u8> sb = Array(144);
             u64 ino = 0;
             if (MacOS.statFd((i32) fd, RawAbi.bufferAddress(sb)) == 0) {
-                ino = System.readU64Le(sb.view(), (bytes) 8);
+                ino = System.readU64Le(sb.view(), 8);
             }
             deconstruct(sb);
             return ino;
@@ -1381,12 +1381,12 @@ class System {
             array<u8> sb = Array(144);
             u64 ino = 0;
             if (Linux.statFd((i32) fd, RawAbi.bufferAddress(sb)) == 0) {
-                ino = System.readU64Le(sb, (bytes) 8);
+                ino = System.readU64Le(sb, 8);
             }
             deconstruct(sb);
             return ino;
         }
-        return (u64) 0;
+        return 0;
     }
 
     /**
@@ -1407,7 +1407,7 @@ class System {
             return Linux.accessPath(path, 0) == 0;
         }
         #platform_windows {
-            return Windows.fileAttributes(path) != (u32) 0xFFFFFFFF;
+            return Windows.fileAttributes(path) != 0xFFFFFFFF;
         }
         return false;
     }
@@ -1429,8 +1429,8 @@ class System {
             array<u8> sb = Array(144);
             bool isDir = false;
             if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                u32 mode = System.readU16Le(sb.view(), (bytes) 4);
-                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+                u32 mode = System.readU16Le(sb.view(), 4);
+                isDir = (mode & 0xF000) == 0x4000;
             }
             deconstruct(sb);
             return isDir;
@@ -1439,8 +1439,8 @@ class System {
             array<u8> sb = Array(144);
             bool isDir = false;
             if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                u32 mode = System.readU32Le(sb, (bytes) 24);
-                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+                u32 mode = System.readU32Le(sb, 24);
+                isDir = (mode & 0xF000) == 0x4000;
             }
             deconstruct(sb);
             return isDir;
@@ -1449,15 +1449,15 @@ class System {
             array<u8> sb = Array(144);
             bool isDir = false;
             if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                u32 mode = System.readU32Le(sb, (bytes) 16);
-                isDir = (mode & (u32) 0xF000) == (u32) 0x4000;
+                u32 mode = System.readU32Le(sb, 16);
+                isDir = (mode & 0xF000) == 0x4000;
             }
             deconstruct(sb);
             return isDir;
         }
         #platform_windows {
             u32 attrs = Windows.fileAttributes(path);
-            return attrs != (u32) 0xFFFFFFFF && (attrs & (u32) 16) != 0;
+            return attrs != 0xFFFFFFFF && (attrs & 16) != 0;
         }
         return false;
     }
@@ -1478,7 +1478,7 @@ class System {
             array<u8> sb = Array(144);
             i64 sz = -1;
             if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                sz = (i64) System.readU64Le(sb.view(), (bytes) 96);
+                sz = (i64) System.readU64Le(sb.view(), 96);
             }
             deconstruct(sb);
             return sz;
@@ -1487,7 +1487,7 @@ class System {
             array<u8> sb = Array(144);
             i64 sz = -1;
             if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                sz = (i64) System.readU64Le(sb, (bytes) 48);
+                sz = (i64) System.readU64Le(sb, 48);
             }
             deconstruct(sb);
             return sz;
@@ -1500,7 +1500,7 @@ class System {
             array<u8> szBuf = Array(8);
             i64 sz = -1;
             if (Windows.fileSizeHandle((u64) fd, RawAbi.bufferAddress(szBuf))) {
-                sz = (i64) System.readU64Le(szBuf, (bytes) 0);
+                sz = (i64) System.readU64Le(szBuf, 0);
             }
             deconstruct(szBuf);
             System.closeFd(fd);
@@ -1525,7 +1525,7 @@ class System {
             array<u8> sb = Array(144);
             u64 ino = 0;
             if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                ino = System.readU64Le(sb.view(), (bytes) 8);
+                ino = System.readU64Le(sb.view(), 8);
             }
             deconstruct(sb);
             return ino;
@@ -1534,12 +1534,12 @@ class System {
             array<u8> sb = Array(144);
             u64 ino = 0;
             if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                ino = System.readU64Le(sb, (bytes) 8);
+                ino = System.readU64Le(sb, 8);
             }
             deconstruct(sb);
             return ino;
         }
-        return (u64) 0;
+        return 0;
     }
 
     /**
@@ -1559,8 +1559,8 @@ class System {
             array<u8> sb = Array(144);
             i64 ms = -1;
             if (MacOS.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                i64 sec = (i64) System.readU64Le(sb.view(), (bytes) 48);
-                i64 nsec = (i64) System.readU64Le(sb.view(), (bytes) 56);
+                i64 sec = (i64) System.readU64Le(sb.view(), 48);
+                i64 nsec = (i64) System.readU64Le(sb.view(), 56);
                 ms = sec * 1000 + (nsec / 1000000);
             }
             deconstruct(sb);
@@ -1570,8 +1570,8 @@ class System {
             array<u8> sb = Array(144);
             i64 ms = -1;
             if (Linux.statPath(path, RawAbi.bufferAddress(sb)) == 0) {
-                i64 sec = (i64) System.readU64Le(sb, (bytes) 88);
-                i64 nsec = (i64) System.readU64Le(sb, (bytes) 96);
+                i64 sec = (i64) System.readU64Le(sb, 88);
+                i64 nsec = (i64) System.readU64Le(sb, 96);
                 ms = sec * 1000 + (nsec / 1000000);
             }
             deconstruct(sb);
@@ -1622,7 +1622,7 @@ class System {
             return Linux.renamePath(from, to) == 0;
         }
         #platform_windows {
-            return Windows.moveFile(from, to, (u32) 1);
+            return Windows.moveFile(from, to, 1);
         }
         return false;
     }
@@ -1676,12 +1676,12 @@ class System {
                 string sub = UTF8.toString(prefix.view());
                 deconstruct(prefix);
                 if (!System.dirExists(sub)) {
-                    System.createDir(sub, (u32) 493);
+                    System.createDir(sub, 493);
                 }
             }
             i = i + 1;
         }
-        System.createDir(path, (u32) 493);
+        System.createDir(path, 493);
         return System.dirExists(path);
     }
 
@@ -1708,8 +1708,8 @@ class System {
             bytes count = 0;
             u64 ent = MacOS.readDirEntry(d);
             while (ent != 0) {
-                MacOS.copyMemory(entDst, ent, (bytes) 280);
-                u32 nlen = System.readU16Le(entBuf.view(), (bytes) 18);
+                MacOS.copyMemory(entDst, ent, 280);
+                u32 nlen = System.readU16Le(entBuf.view(), 18);
                 bool skip = (nlen == 1 && entBuf[21] == 46) || (nlen == 2 && entBuf[21] == 46 && entBuf[22] == 46);
                 if (!skip && nlen > 0) {
                     count = count + 1;
@@ -1730,11 +1730,11 @@ class System {
             bytes idx = 0;
             ent = MacOS.readDirEntry(d);
             while (ent != 0 && idx < count) {
-                MacOS.copyMemory(entDst, ent, (bytes) 280);
-                u32 nlen = System.readU16Le(entBuf.view(), (bytes) 18);
+                MacOS.copyMemory(entDst, ent, 280);
+                u32 nlen = System.readU16Le(entBuf.view(), 18);
                 bool skip = (nlen == 1 && entBuf[21] == 46) || (nlen == 2 && entBuf[21] == 46 && entBuf[22] == 46);
                 if (!skip && nlen > 0) {
-                    items[idx] = System.cstrFromBytes(entBuf.view(), (bytes) 21, (bytes) nlen);
+                    items[idx] = System.cstrFromBytes(entBuf.view(), 21, (bytes) nlen);
                     idx = idx + 1;
                 }
                 ent = MacOS.readDirEntry(d);
@@ -1754,7 +1754,7 @@ class System {
             bytes count = 0;
             u64 ent = Linux.readDirEntry(d);
             while (ent != 0) {
-                Linux.copyMemory(entDst, ent, (bytes) 280);
+                Linux.copyMemory(entDst, ent, 280);
                 bool skip = (entBuf[19] == 46 && entBuf[20] == 0) || (entBuf[19] == 46 && entBuf[20] == 46 && entBuf[21] == 0);
                 if (!skip && entBuf[19] != 0) {
                     count = count + 1;
@@ -1775,10 +1775,10 @@ class System {
             bytes idx = 0;
             ent = Linux.readDirEntry(d);
             while (ent != 0 && idx < count) {
-                Linux.copyMemory(entDst, ent, (bytes) 280);
+                Linux.copyMemory(entDst, ent, 280);
                 bool skip = (entBuf[19] == 46 && entBuf[20] == 0) || (entBuf[19] == 46 && entBuf[20] == 46 && entBuf[21] == 0);
                 if (!skip && entBuf[19] != 0) {
-                    items[idx] = System.cstrFromBytes(entBuf, (bytes) 19, (bytes) 256);
+                    items[idx] = System.cstrFromBytes(entBuf, 19, 256);
                     idx = idx + 1;
                 }
                 ent = Linux.readDirEntry(d);
@@ -1805,19 +1805,19 @@ class System {
         u64 addr = RawAbi.bufferAddress(buf);
         string res = "";
         #platform_macos {
-            if (MacOS.currentDir(addr, (bytes) 4096) != 0) {
-                res = System.cstrFromBytes(buf.view(), (bytes) 0, (bytes) 4096);
+            if (MacOS.currentDir(addr, 4096) != 0) {
+                res = System.cstrFromBytes(buf.view(), 0, 4096);
             }
         }
         #platform_linux {
-            if (Linux.currentDir(addr, (bytes) 4096) != 0) {
-                res = System.cstrFromBytes(buf, (bytes) 0, (bytes) 4096);
+            if (Linux.currentDir(addr, 4096) != 0) {
+                res = System.cstrFromBytes(buf, 0, 4096);
             }
         }
         #platform_windows {
-            u32 got = Windows.currentDir((u32) 4096, addr);
+            u32 got = Windows.currentDir(4096, addr);
             if (got > 0) {
-                res = System.cstrFromBytes(buf, (bytes) 0, (bytes) got);
+                res = System.cstrFromBytes(buf, 0, (bytes) got);
             }
         }
         deconstruct(buf);
@@ -1841,11 +1841,11 @@ class System {
             u64 sec = System.wallClockMillis() / 1000;
             array<u8> tBuf = Array(8);
             array<u8> tmBuf = Array(56);
-            System.writeU64Le(tBuf.view(), (bytes) 0, sec);
+            System.writeU64Le(tBuf.view(), 0, sec);
             if (MacOS.localTime(RawAbi.bufferAddress(tBuf), RawAbi.bufferAddress(tmBuf)) != 0) {
-                ss = System.readU32Le(tmBuf.view(), (bytes) 0);
-                mm = System.readU32Le(tmBuf.view(), (bytes) 4);
-                hh = System.readU32Le(tmBuf.view(), (bytes) 8);
+                ss = System.readU32Le(tmBuf.view(), 0);
+                mm = System.readU32Le(tmBuf.view(), 4);
+                hh = System.readU32Le(tmBuf.view(), 8);
             }
             deconstruct(tBuf);
             deconstruct(tmBuf);
@@ -1854,11 +1854,11 @@ class System {
             u64 sec = System.wallClockMillis() / 1000;
             array<u8> tBuf = Array(8);
             array<u8> tmBuf = Array(56);
-            System.writeU64Le(tBuf, (bytes) 0, sec);
+            System.writeU64Le(tBuf, 0, sec);
             if (Linux.localTime(RawAbi.bufferAddress(tBuf), RawAbi.bufferAddress(tmBuf)) != 0) {
-                ss = System.readU32Le(tmBuf, (bytes) 0);
-                mm = System.readU32Le(tmBuf, (bytes) 4);
-                hh = System.readU32Le(tmBuf, (bytes) 8);
+                ss = System.readU32Le(tmBuf, 0);
+                mm = System.readU32Le(tmBuf, 4);
+                hh = System.readU32Le(tmBuf, 8);
             }
             deconstruct(tBuf);
             deconstruct(tmBuf);
@@ -1866,18 +1866,18 @@ class System {
         #platform_windows {
             array<u8> stBuf = Array(16);
             Windows.localTime(RawAbi.bufferAddress(stBuf));
-            hh = System.readU16Le(stBuf, (bytes) 8);
-            mm = System.readU16Le(stBuf, (bytes) 10);
-            ss = System.readU16Le(stBuf, (bytes) 12);
+            hh = System.readU16Le(stBuf, 8);
+            mm = System.readU16Le(stBuf, 10);
+            ss = System.readU16Le(stBuf, 12);
             deconstruct(stBuf);
         }
         array<utf8> out = Array(8);
         out[0] = (utf8) (48 + ((hh / 10) % 10));
         out[1] = (utf8) (48 + (hh % 10));
-        out[2] = (utf8) 58;
+        out[2] (utf8) = 58;
         out[3] = (utf8) (48 + ((mm / 10) % 10));
         out[4] = (utf8) (48 + (mm % 10));
-        out[5] = (utf8) 58;
+        out[5] (utf8) = 58;
         out[6] = (utf8) (48 + ((ss / 10) % 10));
         out[7] = (utf8) (48 + (ss % 10));
         string res = UTF8.toString(out.view());

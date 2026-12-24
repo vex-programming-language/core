@@ -79,10 +79,10 @@ class Rectangle {
      * with `deconstruct(...)`.
      */
     construct() {
-        self.x = (f32) 0.0;
-        self.y = (f32) 0.0;
-        self.width = (f32) 0.0;
-        self.height = (f32) 0.0;
+        self.x = 0.0;
+        self.y = 0.0;
+        self.width = 0.0;
+        self.height = 0.0;
     }
 
     /**
@@ -331,11 +331,11 @@ class Rectangle {
         dest.y = self.y + t;
         dest.width = self.width - l - r;
         dest.height = self.height - t - b;
-        if (dest.width < (f32) 0.0) {
-            dest.width = (f32) 0.0;
+        if (dest.width < 0.0) {
+            dest.width = 0.0;
         }
-        if (dest.height < (f32) 0.0) {
-            dest.height = (f32) 0.0;
+        if (dest.height < 0.0) {
+            dest.height = 0.0;
         }
     }
 
@@ -358,10 +358,10 @@ class Rectangle {
         f32 r = (rA < rB) ? rA : rB;
         f32 bot = (bA < bB) ? bA : bB;
         if (r <= l || bot <= t) {
-            dest.x = (f32) 0.0;
-            dest.y = (f32) 0.0;
-            dest.width = (f32) 0.0;
-            dest.height = (f32) 0.0;
+            dest.x = 0.0;
+            dest.y = 0.0;
+            dest.width = 0.0;
+            dest.height = 0.0;
             return;
         }
         dest.x = l;
@@ -403,7 +403,7 @@ class Rectangle {
      * @return true if empty
      */
     bool isEmpty(self) {
-        return self.width <= (f32) 0.0 || self.height <= (f32) 0.0;
+        return self.width <= 0.0 || self.height <= 0.0;
     }
 
     /**
