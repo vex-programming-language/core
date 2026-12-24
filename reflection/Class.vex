@@ -256,7 +256,7 @@ class Class {
 
     /**
      * Returns a static read-only slice of non-private method names declared
-     * on `cls` (excluding constructors, destructors, and `#interface`
+     * on `cls` (excluding constructors, destructors, and `#reflect`
      * definitions).
      *
      * Zero allocations (`#hotcode`-safe). Returns an empty slice when `cls`
@@ -270,7 +270,7 @@ class Class {
 
     /**
      * Returns a static read-only slice of `"Owner::method"` names for every
-     * `#interface` function adopted by `cls` via `#implements` (including
+     * `#reflect` function adopted by `cls` via `#implements` (including
      * entries inherited from parent classes).
      *
      * Zero allocations (`#hotcode`-safe). Returns an empty slice when `cls`
