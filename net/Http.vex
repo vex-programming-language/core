@@ -137,7 +137,7 @@ class Http {
         self.status = -1;
         array<utf8> ct = Array(128);
         if (ct.len >= 1) {
-            ct[0] = (utf8) 0;
+            ct[0] (utf8) = 0;
         }
         self.contentType = ct;
         self.respBodyLen = 0;
@@ -145,12 +145,12 @@ class Http {
         self.boundPort = 0;
         array<utf8> exM = Array(16);
         if (exM.len >= 1) {
-            exM[0] = (utf8) 0;
+            exM[0] (utf8) = 0;
         }
         self.exMethod = exM;
         array<utf8> exP = Array(1024);
         if (exP.len >= 1) {
-            exP[0] = (utf8) 0;
+            exP[0] (utf8) = 0;
         }
         self.exPath = exP;
         self.exBody = Array(Http.SERVER_BODY_CAP);
@@ -512,7 +512,7 @@ class Http {
                     n = n - 1;
                 }
                 if (n < out.len) {
-                    out[n] = (u8) 0;
+                    out[n] = 0;
                 }
                 lenOut[0] = n;
                 okLine = true;
@@ -670,7 +670,7 @@ class Http {
         self.ok = false;
         self.status = -1;
         if (self.contentType.len > 0) {
-            self.contentType[0] = (utf8) 0;
+            self.contentType[0] (utf8) = 0;
         }
         self.respBodyLen = 0;
 
@@ -797,7 +797,7 @@ class Http {
                             ct[i] = (utf8) line[lidx];
                         }
                         if (copyLen < ct.len) {
-                            ct[copyLen] = (utf8) 0;
+                            ct[copyLen] (utf8) = 0;
                         }
                     }
                 } else if (Http.lineStartsWithCI(line.view(), ll, "Transfer-Encoding:")) {
@@ -871,7 +871,7 @@ class Http {
 
             self.respBodyLen = total;
             if (total < bodyCap && total < bodyOut.len) {
-                bodyOut[total] = (u8) 0;
+                bodyOut[total] = 0;
             }
             self.ok = recvOk;
         }
@@ -979,10 +979,10 @@ class Http {
         utf8[] exM = self.exMethod.view();
         utf8[] exP = self.exPath.view();
         if (exM.len >= 1) {
-            exM[0] = (utf8) 0;
+            exM[0] (utf8) = 0;
         }
         if (exP.len >= 1) {
-            exP[0] = (utf8) 0;
+            exP[0] (utf8) = 0;
         }
         self.exBodyLen = 0;
 
@@ -1015,7 +1015,7 @@ class Http {
                 if (exM.len >= 1) {
                     bytes mEnd = (sp1 < exM.len) ? sp1 : (exM.len - 1);
                     if (mEnd < exM.len) {
-                        exM[mEnd] = (utf8) 0;
+                        exM[mEnd] (utf8) = 0;
                     }
                 }
 
@@ -1030,7 +1030,7 @@ class Http {
                 if (exP.len >= 1) {
                     bytes pEnd = (pLen < exP.len) ? pLen : (exP.len - 1);
                     if (pEnd < exP.len) {
-                        exP[pEnd] = (utf8) 0;
+                        exP[pEnd] (utf8) = 0;
                     }
                 }
                 haveHead = true;

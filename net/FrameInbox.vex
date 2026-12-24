@@ -91,7 +91,7 @@ class FrameInbox {
         self.state = InboxState.idle;
         self.rxBuf = Array(4096);
         self.rxLen = 0;
-        self.timeoutNs = (u64) 0;
+        self.timeoutNs = 0;
         self.cancelled = false;
     }
 
@@ -182,7 +182,7 @@ class FrameInbox {
         if (self.cancelled) {
             return false;
         }
-        if (self.rxLen == 0 && budget == (u64) 0) {
+        if (self.rxLen == 0 && budget == 0) {
             return false;
         }
         u64 start = NativeSocket.nowNs();

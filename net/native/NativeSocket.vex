@@ -137,7 +137,7 @@ internal class NativeSocket {
         bytes n = 0;
         i32 v = port;
         if (v <= 0) {
-            digits[0] = (utf8) 48;
+            digits[0] (utf8) = 48;
             n = 1;
         } else {
             while (v > 0 && n < 15) {

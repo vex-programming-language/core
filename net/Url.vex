@@ -67,10 +67,10 @@ class Url {
             u8 ca = (u8) a[i];
             u8 cb = (u8) b[i];
             if (ca >= (u8) 'A' && ca <= (u8) 'Z') {
-                ca = ca + (u8) 32;
+                ca = ca + 32;
             }
             if (cb >= (u8) 'A' && cb <= (u8) 'Z') {
-                cb = cb + (u8) 32;
+                cb = cb + 32;
             }
             if (ca != cb) {
                 return false;
@@ -104,7 +104,7 @@ class Url {
      * @param s   string to append
      * @return updated offset, or -1 if out of room
      */
-    private i64 appendStr(utf8[] out, bytes cap, i64 off, string s) {
+    private i64 append(utf8[] out, bytes cap, i64 off, string s) {
         if (off < 0) {
             return -1;
         }
@@ -132,7 +132,8 @@ class Url {
      * @param val positive integer value
      * @return updated offset, or -1 if out of room
      */
-    private i64 appendInt(utf8[] out, bytes cap, i64 off, i32 val) {
+    #overload
+    private i64 append(utf8[] out, bytes cap, i64 off, i32 val) {
         if (off < 0 || val <= 0) {
             return -1;
         }
@@ -188,22 +189,22 @@ class Url {
         string pIn = (path != null) ? path : "/";
 
         i64 off = 0;
-        off = Url.appendStr(out, cap, off, s);
-        off = Url.appendStr(out, cap, off, "://");
-        off = Url.appendStr(out, cap, off, h);
+        off = Url.append(out, cap, off, s);
+        off = Url.append(out, cap, off, "://");
+        off = Url.append(out, cap, off, h);
         i32 defPort = Url.defaultPort(s);
         if (port > 0 && port != defPort) {
-            off = Url.appendStr(out, cap, off, ":");
-            off = Url.appendInt(out, cap, off, port);
+            off = Url.append(out, cap, off, ":");
+            off = Url.append(out, cap, off, port);
         }
         if (pIn.len < 1 || pIn[0] != '/') {
-            off = Url.appendStr(out, cap, off, "/");
+            off = Url.append(out, cap, off, "/");
         }
-        off = Url.appendStr(out, cap, off, pIn);
+        off = Url.append(out, cap, off, pIn);
         if (off < 0 || (bytes) off >= cap || (bytes) off >= out.len) {
             return -1;
         }
-        out[(bytes) off] = (utf8) 0;
+        out[(bytes) off] (utf8) = 0;
         return off;
     }
 
@@ -267,7 +268,7 @@ class Url {
         if (o >= out.len) {
             return -1;
         }
-        out[o] = (utf8) 0;
+        out[o] (utf8) = 0;
         return (i64) o;
     }
 
@@ -322,7 +323,7 @@ class Url {
         deconstruct(creds);
         i64 res = -1;
         if (encLen >= 0) {
-            i64 off = Url.appendStr(out, cap, 0, "Basic ");
+            i64 off = Url.append(out, cap, 0, "Basic ");
             if (off >= 0 && (bytes) off + (bytes) encLen < cap && (bytes) off + (bytes) encLen < out.len) {
                 for (bytes i = 0; i < (bytes) encLen; i++) {
                     bytes oidx = (bytes) off + i;
@@ -333,7 +334,7 @@ class Url {
                 }
                 off = off + encLen;
                 if ((bytes) off < out.len) {
-                    out[(bytes) off] = (utf8) 0;
+                    out[(bytes) off] (utf8) = 0;
                     res = off;
                 }
             }
@@ -359,12 +360,12 @@ class Url {
         }
         string t = (token != null) ? token : "";
         i64 off = 0;
-        off = Url.appendStr(out, cap, off, "Bearer ");
-        off = Url.appendStr(out, cap, off, t);
+        off = Url.append(out, cap, off, "Bearer ");
+        off = Url.append(out, cap, off, t);
         if (off < 0 || (bytes) off >= cap || (bytes) off >= out.len) {
             return -1;
         }
-        out[(bytes) off] = (utf8) 0;
+        out[(bytes) off] (utf8) = 0;
         return off;
     }
 }

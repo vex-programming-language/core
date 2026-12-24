@@ -81,7 +81,7 @@ class VexWsSource {
         self.socket = WebSocket();
         self.url = Array(VexWsSource.URL_CAP);
         if (self.url.len > 0) {
-            self.url[0] = (utf8) 0;
+            self.url[0] (utf8) = 0;
         }
         self.urlLen = 0;
         self.timeoutMs = 5000;
@@ -137,7 +137,7 @@ class VexWsSource {
         for (bytes i = 0; i < ulen && i < url.len && i < self.url.len; i++) {
             self.url[i] = url[i];
         }
-        self.url[ulen] = (utf8) 0;
+        self.url[ulen] (utf8) = 0;
         self.urlLen = ulen;
         self.timeoutMs = timeoutMs;
         self.maxMessageBytes = maxMessageBytes;
