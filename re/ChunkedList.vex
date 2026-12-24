@@ -165,7 +165,7 @@ class ChunkedList : List {
     private bytes bucketStartOf(bytes bi, bytes shift) {
         bytes b = bi & 31;
         bytes s = shift & 31;
-        bytes prefix = (((bytes) 1) << b) - 1;
+        bytes prefix = ((1) << b) - 1;
         return prefix << s;
     }
 

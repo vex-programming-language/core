@@ -24,7 +24,7 @@
  * Growable binary byte buffer with little-endian integer encoding and slice views.
  *
  * Use `ByteBuffer` to assemble wire packets, file formats, or binary frames without
- * manual length tracking. Use `core.re.StringBuilder` instead for UTF-8 text assembly.
+ * manual length tracking. Use buffered `string` (`vex.lang.String`) instead for UTF-8 text assembly.
  *
  * How it works: stores bytes in a contiguous `u8[]` arena slice and tracks `count` and
  * `cap`. When a write exceeds `cap`, `ensureCap` doubles capacity until `needed` fits
@@ -57,7 +57,7 @@
  * @field buf   backing arena byte slice
  * @field count number of valid bytes written
  * @field cap   allocated capacity in bytes
- * @see vex.re.StringBuilder
+ * @see vex.lang.String
  * @see vex.primitive.Array
  */
 class ByteBuffer {
@@ -124,7 +124,7 @@ class ByteBuffer {
      * @param self buffer instance
      * @param v    byte value to append
      */
-    fn writeU8(self, u8 v) {
+    fn write(self, u8 v) {
         ByteBuffer.ensureCap(self, 1);
         bytes idx = self.count;
         if (idx < self.buf.len) {
@@ -203,7 +203,8 @@ class ByteBuffer {
      * @param self buffer instance
      * @param src  source byte slice to copy
      */
-    fn writeBytes(self, u8[] src) {
+    #overload
+    fn write(self, u8[] src) {
         bytes n = src.len;
         if (n == 0) {
             return;
