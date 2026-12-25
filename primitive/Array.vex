@@ -140,6 +140,7 @@
         return self.data;
     }
 
+    #overload
     private fn swap(i32[] data, bytes i, bytes j) {
         if (i == j || i >= data.len || j >= data.len) {
             return;
@@ -149,6 +150,7 @@
         data[j] = tmp;
     }
 
+    #overload
     private bytes partition(i32[] data, bytes low, bytes high) {
         if (low >= data.len || high >= data.len) {
             return low;
@@ -165,6 +167,7 @@
         return i;
     }
 
+    #overload
     private fn quicksort(i32[] data, bytes low, bytes high) {
         if (low >= high) {
             return;
@@ -269,6 +272,7 @@
      * @param data slice to sort in place
      * @see Array.binarySearch
      */
+    #overload
     fn sort(i32[] data) {
         if (data.len <= 1) {
             return;
@@ -327,6 +331,7 @@
      * @see Array.sort
      * @see Array.indexOf
      */
+    #overload
     i64 binarySearch(i32[] data, i32 key) {
         bytes low = 0;
         bytes high = data.len;
@@ -389,6 +394,7 @@
      * @param data  target u8[] slice
      * @param value fill byte
      */
+    #overload
     fn fill(u8[] data, u8 value) {
         for (bytes i = 0; i < data.len; i++) {
             data[i] = value;
@@ -447,6 +453,7 @@
      *
      * @param data i32[] slice to reverse in place
      */
+    #overload
     fn reverse(i32[] data) {
         if (data.len <= 1) {
             return;
@@ -492,6 +499,7 @@
      * @return first matching 0-based index, or -1 if absent
      * @see Array.binarySearch
      */
+    #overload
     i64 indexOf(i32[] data, i32 value) {
         for (bytes i = 0; i < data.len; i++) {
             if (data[i] == value) {
@@ -532,6 +540,7 @@
      * @param b second i32[] slice
      * @return true when lengths and all elements match
      */
+    #overload
     bool equals(i32[] a, i32[] b) {
         if (a.len != b.len) {
             return false;
@@ -578,6 +587,7 @@
      * @param dest  destination u8[] slice
      * @param count maximum number of bytes to copy
      */
+    #overload
     fn copy(u8[] src, u8[] dest, bytes count) {
         bytes limit = count;
         if (src.len < limit) {
@@ -720,6 +730,7 @@
      * @return true when `value` is present
      * @see Array.indexOf
      */
+    #overload
     #hotcode
     bool has(i32[] data, i32 value) {
         for (bytes i = 0; i < data.len; i++) {
