@@ -115,6 +115,7 @@ class GpuError : Error {
         self.message = message;
         self.context = "";
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -132,6 +133,7 @@ class GpuError : Error {
         self.message = message;
         self.context = context;
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -150,6 +152,7 @@ class GpuError : Error {
         self.message = message;
         self.context = context;
         self.osCode = osCode;
+        Error.captureTrace(self);
     }
 
     /**
