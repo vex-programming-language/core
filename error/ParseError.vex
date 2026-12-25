@@ -133,6 +133,7 @@ class ParseError : Error {
         self.osCode = 0;
         self.line = 0;
         self.col = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -153,6 +154,7 @@ class ParseError : Error {
         self.osCode = 0;
         self.line = line;
         self.col = col;
+        Error.captureTrace(self);
     }
 
     /**
@@ -174,6 +176,7 @@ class ParseError : Error {
         self.osCode = 0;
         self.line = line;
         self.col = col;
+        Error.captureTrace(self);
     }
 
     /**
