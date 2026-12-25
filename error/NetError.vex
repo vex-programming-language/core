@@ -142,6 +142,7 @@ class NetError : Error {
         self.message = message;
         self.context = "";
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -159,6 +160,7 @@ class NetError : Error {
         self.message = message;
         self.context = host;
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -177,6 +179,7 @@ class NetError : Error {
         self.message = message;
         self.context = host;
         self.osCode = osCode;
+        Error.captureTrace(self);
     }
 
     /**
