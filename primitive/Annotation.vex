@@ -279,6 +279,17 @@ class Annotation {
     Annotation #setter() = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false, AnnotationCategory.FUNCTION);
 
     /**
+     * [Function] Marks a static `i32 main()` method as an inline unit test case
+     * executed by `vexc test` and excluded from normal production builds.
+     *
+     * Multiple `#test` `i32 main()` methods may coexist in the same class
+     * alongside one normal `i32 main()` or `i32 main(string... args)` entry point.
+     *
+     * @param label optional human-readable test description string
+     */
+    Annotation #test(string...1 label) = Annotation(AnnotationTarget.METHOD, AnnotationRetention.SOURCE, false, false, AnnotationCategory.FUNCTION);
+
+    /**
      * [Function] Enforces zero heap or arena allocations inside the annotated
      * function and its entire call tree.
      *
