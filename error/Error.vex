@@ -19,6 +19,7 @@
 #package vex.error
 
 #import vex.lang.String
+#import vex.error.StackFrame
 
 /**
  * Shared abstract base class for value-returned domain errors used with
@@ -79,7 +80,8 @@
  * @field message human-readable failure description
  * @field code    domain-specific numeric error code or discriminant
  * @field osCode  raw OS `errno` / `GetLastError` value, or `0` when not OS-backed
- * @field context optional failing path, host, key, or symbol (`""` when unused)
+ * @field context    optional failing path, host, key, or symbol (`""` when unused)
+ * @field stackTrace optional captured call stack trace (`""` when unpopulated)
  * @see vex.error.IoError
  * @see vex.error.NetError
  * @see vex.error.ParseError
@@ -108,7 +110,17 @@ abstract class Error {
         /**
          * Optional failing path, host, key, source label, or symbol (`""` when unused).
          */
-        string context
+        string context,
+
+        /**
+         * Optional captured stack trace (`""` when unpopulated).
+         */
+        string stackTrace,
+
+        /**
+         * Structured call-stack frames captured at error construction.
+         */
+        array<StackFrame> frames
     }
 
     /**
@@ -189,6 +201,153 @@ abstract class Error {
     #hotcode
     string context(self) {
         return self.context;
+    }
+
+    /**
+     * Alias for `message(self)` so callers on narrowed `Error` handles match
+     * `try<T>.getMessage()` ergonomics.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return failure message string
+     */
+    #getter
+    #hotcode
+    string getMessage(self) {
+        return self.message;
+    }
+
+    /**
+     * Alias for `code(self)` matching `try<T>.getCode()`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return numeric error code
+     */
+    #getter
+    #hotcode
+    i32 getCode(self) {
+        return self.code;
+    }
+
+    /**
+     * Alias for `osCode(self)` matching `try<T>.getOsCode()`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return raw OS error code
+     */
+    #getter
+    #hotcode
+    i32 getOsCode(self) {
+        return self.osCode;
+    }
+
+    /**
+     * Alias for `context(self)` matching `try<T>.getContext()`.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return context string
+     */
+    #getter
+    #hotcode
+    string getContext(self) {
+        return self.context;
+    }
+
+    /**
+     * Returns the captured structured call-stack frames for this error.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return slice view of captured stack frames
+     */
+    #getter
+    #hotcode
+    StackFrame[] frames(self) {
+        return self.frames.view();
+    }
+
+    /**
+     * Returns the number of captured call-stack frames on this error.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return captured frame count
+     */
+    #getter
+    #hotcode
+    u64 frameCount(self) {
+        return self.frames.len;
+    }
+
+    /**
+     * Captures the active thread-local call stack into `self.frames` and
+     * formats `self.stackTrace`.
+     *
+     * Allocates on the cold failure path; not `#hotcode`-safe.
+     *
+     * @param self error instance
+     */
+    fn captureTrace(self) {
+        self.frames = StackFrame.capture();
+        if (self.frames.len == 0) {
+            self.stackTrace = "";
+            return;
+        }
+        string out = String.buffer(256);
+        for (u64 i : [0, self.frames.len]) {
+            if (i > 0) {
+                String.appendChar(out, (utf8) '\n');
+            }
+            out += StackFrame.format(self.frames[i]);
+        }
+        self.stackTrace = out;
+    }
+
+    /**
+     * Returns the raw captured stack trace string, or `""` when unpopulated.
+     *
+     * O(1) time, zero allocations (`#hotcode`-safe).
+     *
+     * @param self error instance
+     * @return stack trace string, or `""`
+     */
+    #getter
+    #hotcode
+    string stackTrace(self) {
+        return self.stackTrace;
+    }
+
+    /**
+     * Returns the captured stack trace if present, otherwise formats
+     * `self.frames` or falls back to `Error.format(self)`.
+     *
+     * @param self error instance
+     * @return stack trace or formatted diagnostic string
+     */
+    string getStackTrace(self) {
+        if (self.stackTrace.len > 0) {
+            return self.stackTrace;
+        }
+        if (self.frames.len > 0) {
+            string out = String.buffer(256);
+            for (u64 i : [0, self.frames.len]) {
+                if (i > 0) {
+                    String.appendChar(out, (utf8) '\n');
+                }
+                out += StackFrame.format(self.frames[i]);
+            }
+            return out;
+        }
+        return Error.format(self);
     }
 
     /**
