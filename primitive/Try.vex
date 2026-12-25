@@ -1,0 +1,202 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.primitive
+
+#import vex.error.Error
+
+/**
+ * Compiler-checked recoverable result wrapper holding either a success value
+ * `T` or an `Error` (any concrete `vex.error.Error` subclass such as
+ * `IoError`, `NetError`, `ParseError`, `SecurityError`, `GpuError`, or
+ * `StateError`).
+ *
+ * Use `try<T>` for operations that can fail without exceptions or unchecked
+ * error codes. Use `maybe<T>` when absence carries no error context, or
+ * `coexist<T...>` when returning among multiple unrelated non-error types.
+ *
+ * How it works: `vexc` lowers `try<T>` to a 24-byte result carrying a `bool ok`
+ * discriminant and either the `T` payload or an `Error` handle. Doctor enforces
+ * that callers check `if (res)` (which flow-narrows `res` to `T` in the `then`
+ * branch and `Error` in the `else` branch), check `res.isOk()`, or propagate
+ * the error with postfix `?` before reading `T` (`[TRY-UNCHECKED]`). Postfix
+ * `?` is only legal inside a function returning `try<...>` (`[TRY-PROP]`).
+ * Direct helper methods (`getMessage`, `getStackTrace`, `getCode`, `getOsCode`,
+ * `getContext`, `getDomain`, `getName`, `format`) delegate cleanly to the
+ * carried `Error` and return safe empty/zero defaults when `ok` is true.
+ *
+ * Memory, Ownership & `#hotcode`: Zero-import prelude primitive in
+ * `vex.primitive`. Returning a `T` or any `Error` subclass from a `try<T>`
+ * function wraps the value automatically. Postfix `?` runs scoped auto-drops
+ * before early returning on error.
+ *
+ * Scope and Limitations:
+ * - Strictly single-parameter (`try<T>`): the failure arm is always `Error`
+ *   (or any concrete `Error` subclass).
+ * - Unchecked `.value()`, `.get()`, `.unwrap()`, or `.read()` calls outside a
+ *   dominating `if (res)` or `if (res.isOk())` check are rejected with
+ *   `[TRY-UNCHECKED]`.
+ * - Postfix `?` outside a `try<T>`-returning method is rejected with
+ *   `[TRY-PROP]`.
+ * - Cannot wrap `sync<T>`, `mail<T>`, `atomic<T>`, `future<T>`, or another
+ *   `try<T>` (Tier 3 wrapper rule).
+ *
+ * Example:
+ * ```vex
+ * try<i32> divide(i32 a, i32 b) {
+ *     if (b == 0) {
+ *         return StateError(StateError.INVALID_ARGUMENT, "divide by zero", "math");
+ *     }
+ *     return a / b;
+ * }
+ *
+ * try<i32> run() {
+ *     i32 q = divide(10, 2)?;
+ *     return q;
+ * }
+ * ```
+ *
+ * @field ok true when the result holds a success value `T`, false when it holds an `Error`
+ * @see vex.error.Error
+ * @see vex.primitive.Maybe
+ * @see vex.primitive.Coexist
+ */
+#primitive class Try<T> {
+
+    #primitive try<T> {
+        bool ok
+    }
+
+    #primitive #intrinsic private T call(self);
+
+    /**
+     * Reports whether this result holds a success value `T`.
+     *
+     * @param self result value to inspect
+     * @return true when `ok` is true, or false when holding an `Error`
+     */
+    #intrinsic
+    bool isOk(self);
+
+    /**
+     * Reports whether this result holds an `Error`.
+     *
+     * @param self result value to inspect
+     * @return true when holding an `Error`, or false when `ok` is true
+     */
+    #intrinsic
+    bool isErr(self);
+
+    /**
+     * Extracts the success value `T` after a dominating `if (res)` or `if (res.isOk())` check.
+     *
+     * Doctor rejects unchecked calls with `[TRY-UNCHECKED]`.
+     *
+     * @param self result value proved to be ok
+     * @return contained success value
+     */
+    #intrinsic
+    any value(self);
+
+    /**
+     * Extracts the carried `Error` handle from a failed result.
+     *
+     * @param self result value holding an `Error`
+     * @return contained `Error` handle
+     */
+    #intrinsic
+    Error error(self);
+
+    /**
+     * Returns the carried error's human-readable message, or `""` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return error message string, or `""`
+     */
+    #intrinsic
+    string getMessage(self);
+
+    /**
+     * Returns the carried error's stack trace (falling back to `Error.format`),
+     * or `""` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return stack trace or formatted diagnostic string, or `""`
+     */
+    #intrinsic
+    string getStackTrace(self);
+
+    /**
+     * Returns the carried error's domain-specific numeric code, or `0` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return numeric error code, or `0`
+     */
+    #intrinsic
+    i32 getCode(self);
+
+    /**
+     * Returns the carried error's raw OS error code (`errno` / `GetLastError`),
+     * or `0` when `ok` is true or not OS-backed.
+     *
+     * @param self result value to inspect
+     * @return raw OS error code, or `0`
+     */
+    #intrinsic
+    i32 getOsCode(self);
+
+    /**
+     * Returns the carried error's optional context string (path, host, key, or symbol),
+     * or `""` when `ok` is true or unused.
+     *
+     * @param self result value to inspect
+     * @return context string, or `""`
+     */
+    #intrinsic
+    string getContext(self);
+
+    /**
+     * Returns the carried error's short lowercase domain name (for example `"io"` or `"state"`),
+     * or `""` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return lowercase domain name, or `""`
+     */
+    #intrinsic
+    string getDomain(self);
+
+    /**
+     * Returns the carried error's uppercase symbolic code name (for example `"NOT_FOUND"`),
+     * or `""` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return symbolic error name, or `""`
+     */
+    #intrinsic
+    string getName(self);
+
+    /**
+     * Returns the carried error's formatted diagnostic string via `Error.format()`,
+     * or `""` when `ok` is true.
+     *
+     * @param self result value to inspect
+     * @return formatted diagnostic string, or `""`
+     */
+    #intrinsic
+    string format(self);
+}
