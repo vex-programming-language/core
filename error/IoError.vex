@@ -168,6 +168,7 @@ class IoError : Error {
         self.message = message;
         self.context = "";
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -185,6 +186,7 @@ class IoError : Error {
         self.message = message;
         self.context = path;
         self.osCode = 0;
+        Error.captureTrace(self);
     }
 
     /**
@@ -203,6 +205,7 @@ class IoError : Error {
         self.message = message;
         self.context = path;
         self.osCode = osCode;
+        Error.captureTrace(self);
     }
 
     /**
