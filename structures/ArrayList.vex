@@ -144,8 +144,7 @@ class ArrayList : List {
             for (bytes i = 0; i < copyLen; ++i) {
                 grown[i] = oldData[i];
             }
-            deconstruct(self.data);
-            self.data = grown;
+            deconstruct(self.data ? grown);
             self.cap = nextCap;
         }
         T[] d = self.data;

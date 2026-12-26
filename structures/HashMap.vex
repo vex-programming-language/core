@@ -162,13 +162,7 @@ class HashMap : Map {
         array<V> newVals = Array(target);
         array<u8> newStates = Array(target);
         array<u64> newHashes = Array(target);
-        self.keys = newKeys;
-        self.vals = newVals;
-        self.states = newStates;
-        self.hashes = newHashes;
-        self.cap = target;
-        self.count = 0;
-        self.tombstones = 0;
+        bytes newCount = 0;
 
         bytes mask = target - 1;
         for (bytes i = 0; i < oldCap && i < oldStates.len && i < oldHashes.len && i < oldKeys.len && i < oldVals.len; i++) {
@@ -183,23 +177,18 @@ class HashMap : Map {
                     newVals[idx] = oldVals[i];
                     newStates[idx] = 1;
                     newHashes[idx] = h;
-                    self.count = self.count + 1;
+                    newCount = newCount + 1;
                 }
             }
         }
 
-        if (oldKeys.len > 0) {
-            deconstruct(oldKeys);
-        }
-        if (oldVals.len > 0) {
-            deconstruct(oldVals);
-        }
-        if (oldStates.len > 0) {
-            deconstruct(oldStates);
-        }
-        if (oldHashes.len > 0) {
-            deconstruct(oldHashes);
-        }
+        deconstruct(self.keys ? newKeys);
+        deconstruct(self.vals ? newVals);
+        deconstruct(self.states ? newStates);
+        deconstruct(self.hashes ? newHashes);
+        self.cap = target;
+        self.count = newCount;
+        self.tombstones = 0;
     }
 
     /**
@@ -738,19 +727,19 @@ class HashMap : Map {
     fn close(self) {
         if (self.keys.len > 0) {
             deconstruct(self.keys);
-            self.keys = Array(0);
+            self.keys = Array();
         }
         if (self.vals.len > 0) {
             deconstruct(self.vals);
-            self.vals = Array(0);
+            self.vals = Array();
         }
         if (self.states.len > 0) {
             deconstruct(self.states);
-            self.states = Array(0);
+            self.states = Array();
         }
         if (self.hashes.len > 0) {
             deconstruct(self.hashes);
-            self.hashes = Array(0);
+            self.hashes = Array();
         }
         self.cap = 0;
         self.count = 0;
