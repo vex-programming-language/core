@@ -19,29 +19,33 @@
 #package vex.primitive
 
 /**
- * Stack-allocated structural tagged union holding exactly one active value
- * from a compile-time-verified set of distinct types.
+ * Tagged union holding exactly one active value from a compile-time-verified
+ * set of distinct types.
  *
- * Use `coexist<T...>` for crash-free, exhaustive error and multi-type returns
- * (such as `coexist<File, IoError>`) without heap allocation or exception
- * unwinding. Use `core.primitive.Maybe` (`maybe<T>`) when you only need simple
- * presence/absence with no error payload.
+ * Use `coexist<T...>` for crash-free, exhaustive multi-type returns, locals,
+ * and parameters (such as `coexist<File, IoError>` or `coexist<u32, f64, string>`)
+ * without exception unwinding. Use `vex.primitive.Maybe` (`maybe<T>`) when you
+ * only need simple presence/absence with no alternate payload type.
  *
- * How it works: `vexc` lowers `coexist<T0, T1, ...>` to a stack struct holding
- * a `u8 tag` discriminant and a C union over the concrete arm types. Duplicate
- * arm types are rejected at compile time with `[COEXIST-DUP]`. Unpack values
- * exhaustively with `switch (val) { case T x: { ... } }` (with zero fallthrough)
- * or query the active arm via `Coexist.is(val, T)` / `Coexist.typeOf(val)`.
+ * How it works: `vexc` lowers `coexist<T0, T1, ...>` to a 24-byte tagged box
+ * (`_coexist_tag` `u64` FNV-1a type hash at offset 0 + 16-byte `_coexist_val`
+ * payload at offset 8, matching `try<T>`), so scalars, `string`, slices `T[]`,
+ * and class handles all pack uniformly across `--interp`, `--jit`, and native
+ * ARM64 (where non-escaping locals are stack-promoted by SROA). Unpack values
+ * exhaustively with any of three `switch` forms -- bare narrowing
+ * (`switch (x) { case u32: ... }`), inline bind (`switch (x = f()) { case u32: ... }`),
+ * or per-arm binding (`switch (f()) { case u32 n: ... }`) -- or test the active
+ * arm via `Coexist.is(val, T)`. Passing a `coexist<...>` to `Console.print`,
+ * `Console.println`, or `String.parse` dispatches on the active tag to format
+ * the inner value.
  *
- * Memory, Ownership & `#hotcode`: `#primitive` stack value -- zero heap or arena
- * allocation (`#hotcode`-safe). Size equals the largest arm plus the `u8 tag`
- * and alignment padding. Does not automatically call `deconstruct(...)` on an
+ * Memory & Ownership: 24-byte arena/slab box when escaping (stack-promoted by
+ * SROA when non-escaping). Does not automatically call `deconstruct(...)` on an
  * active owned handle arm.
  *
  * Scope and Limitations:
  * - Arm types must be pairwise distinct (`[COEXIST-DUP]` on duplicates, including
  *   aliases that canonicalize to the same primitive type).
- * - Maximum 255 arms (`u8 tag` discriminant).
  * - If an active arm holds an owned class handle (such as `File`), the caller
  *   must unpack it and call `close`/`deconstruct` -- dropping the `coexist`
  *   does not auto-free the inner handle.
@@ -50,18 +54,14 @@
  *
  * Example:
  * ```vex
- * coexist<u32, IoError> res = 42;
- * switch (res) {
- *     case u32 n: {
- *         Console.print(n);
- *     }
- *     case IoError err: {
- *         Console.print("err");
- *     }
+ * coexist<u32, f64> x = 42;
+ * switch (x) {
+ *     case u32: Console.println(x);
+ *     case f64: Console.println(x);
  * }
  * ```
  *
- * @field tag zero-based discriminant index of the currently active arm
+ * @field tag discriminant tag of the currently active arm
  * @see vex.lang.Type
  * @see vex.error.IoError
  * @see vex.primitive.Maybe
