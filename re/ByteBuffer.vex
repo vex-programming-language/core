@@ -124,6 +124,7 @@ class ByteBuffer {
      * @param self buffer instance
      * @param v    byte value to append
      */
+    #overload
     fn write(self, u8 v) {
         ByteBuffer.ensureCap(self, 1);
         bytes idx = self.count;
@@ -284,6 +285,150 @@ class ByteBuffer {
      */
     fn clear(self) {
         self.count = 0;
+    }
+
+    /**
+     * Overwrites an existing 32-bit little-endian unsigned integer at `offset`.
+     *
+     * Precondition: `offset + 4 <= len(self)`; otherwise aborts via
+     * `System.crash("ByteBuffer.patchU32LE: offset out of bounds")`. O(1) time, `#hotcode`-safe.
+     *
+     * @param self   buffer instance
+     * @param offset 0-based byte offset of the least-significant byte
+     * @param v      replacement 32-bit unsigned value
+     */
+    #hotcode
+    fn patchU32LE(self, bytes offset, u32 v) {
+        if (offset + 4 > self.count) {
+            System.crash("ByteBuffer.patchU32LE: offset out of bounds");
+        }
+        bytes i1 = offset + 1;
+        bytes i2 = offset + 2;
+        bytes i3 = offset + 3;
+        if (offset >= self.buf.len || i1 >= self.buf.len || i2 >= self.buf.len || i3 >= self.buf.len) {
+            System.crash("ByteBuffer.patchU32LE: offset out of bounds");
+        }
+        self.buf[offset] = (u8) (v & 0xFF);
+        self.buf[i1] = (u8) ((v >> 8) & 0xFF);
+        self.buf[i2] = (u8) ((v >> 16) & 0xFF);
+        self.buf[i3] = (u8) ((v >> 24) & 0xFF);
+    }
+
+    /**
+     * Overwrites an existing 64-bit little-endian unsigned integer at `offset`.
+     *
+     * Precondition: `offset + 8 <= len(self)`; otherwise aborts via
+     * `System.crash("ByteBuffer.patchU64LE: offset out of bounds")`. O(1) time, `#hotcode`-safe.
+     *
+     * @param self   buffer instance
+     * @param offset 0-based byte offset of the least-significant byte
+     * @param v      replacement 64-bit unsigned value
+     */
+    #hotcode
+    fn patchU64LE(self, bytes offset, u64 v) {
+        if (offset + 8 > self.count) {
+            System.crash("ByteBuffer.patchU64LE: offset out of bounds");
+        }
+        for (bytes i : [0, 8]) {
+            bytes dst = offset + i;
+            if (dst < self.buf.len) {
+                self.buf[dst] = (u8) ((v >> ((u64) i * 8)) & 0xFF);
+            }
+        }
+    }
+
+    /**
+     * Appends `n` zero bytes to the end of the buffer.
+     *
+     * No-op when `n == 0`. Complexity: O(n) amortized.
+     *
+     * @param self buffer instance
+     * @param n    number of zero bytes to append
+     */
+    fn writeZeroes(self, bytes n) {
+        if (n == 0) return;
+        ByteBuffer.ensureCap(self, n);
+        for (bytes i : [0, n]) {
+            bytes dst = self.count;
+            if (dst < self.buf.len) {
+                self.buf[dst] = 0;
+                self.count = dst + 1;
+            }
+        }
+    }
+
+    /**
+     * Pads the buffer with zero bytes until `len(self)` reaches `targetLen`.
+     *
+     * No-op when `len(self) >= targetLen`.
+     *
+     * @param self      buffer instance
+     * @param targetLen desired minimum written length in bytes
+     */
+    fn padTo(self, bytes targetLen) {
+        if (self.count >= targetLen) return;
+        ByteBuffer.writeZeroes(self, targetLen - self.count);
+    }
+
+    /**
+     * Pads the buffer with zero bytes until `len(self)` is a multiple of `align`.
+     *
+     * No-op when `align <= 1` or already aligned.
+     *
+     * @param self  buffer instance
+     * @param align byte alignment boundary (e.g. 4, 8, 16, 512, 4096)
+     */
+    fn alignTo(self, bytes align) {
+        if (align <= 1) return;
+        bytes rem = self.count % align;
+        if (rem == 0) return;
+        ByteBuffer.writeZeroes(self, align - rem);
+    }
+
+    /**
+     * Appends `s` bytes padded with trailing zeroes to exact width `fieldLen`.
+     *
+     * Truncates if `s.len > fieldLen`. Useful for fixed-width binary header fields
+     * such as Mach-O 16-byte segment/section names or PE 8-byte section names.
+     *
+     * @param self     buffer instance
+     * @param s        ASCII/UTF-8 string to write
+     * @param fieldLen exact fixed byte width to emit
+     */
+    fn writeFixedStr(self, string s, bytes fieldLen) {
+        if (fieldLen == 0) return;
+        ByteBuffer.ensureCap(self, fieldLen);
+        for (bytes i : [0, fieldLen]) {
+            u8 ch = 0;
+            if (i < s.len) {
+                ch = (u8) s[i];
+            }
+            bytes dst = self.count;
+            if (dst < self.buf.len) {
+                self.buf[dst] = ch;
+                self.count = dst + 1;
+            }
+        }
+    }
+
+    /**
+     * Appends `s` bytes followed by a single trailing NUL byte (`0x00`).
+     *
+     * Useful for binary string tables (ELF `.shstrtab`, PE import names, Mach-O paths).
+     *
+     * @param self buffer instance
+     * @param s    ASCII/UTF-8 string to write
+     */
+    fn writeCstr(self, string s) {
+        ByteBuffer.ensureCap(self, s.len + 1);
+        for (bytes i : [0, s.len]) {
+            bytes dst = self.count;
+            if (dst < self.buf.len && i < s.len) {
+                self.buf[dst] = (u8) s[i];
+                self.count = dst + 1;
+            }
+        }
+        ByteBuffer.write(self, 0);
     }
 
     /**
