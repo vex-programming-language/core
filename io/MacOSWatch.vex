@@ -1,0 +1,221 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+/**
+ * Pure-Vex macOS `CoreServices` (`FSEvents`) and `CoreFoundation` direct
+ * framework bindings used internally by `vex.io.OsWatch` with zero C shims.
+ *
+ * Use `vex.io.DirectoryWatcher` or `vex.io.FileWatcher` in application code;
+ * `MacOSWatch` is a platform-gated binding layer compiled only on macOS.
+ *
+ * How it works: declares class-private `#extern` blocks directly targeting
+ * `CoreFoundation.framework` and `CoreServices.framework` so `vexc` emits
+ * native ARM64 / x86-64 calls and framework links directly without `watch_os.c`.
+ *
+ * Memory, Ownership & `#hotcode`: stateless utility class (no `struct {}`).
+ * Every `CFStringRef` and `CFArrayRef` created via `cfStringUtf8` / `cfArraySingle`
+ * must be released via `cfRelease`; every `FSEventStreamRef` created via
+ * `streamCreate` must be stopped, invalidated, and released cleanly. Not
+ * `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - macOS (`#platform_macos`) only; stripped automatically on Linux and Windows.
+ * - Uses plain C function-pointer callbacks (zero Clang blocks).
+ *
+ * Example:
+ * ```vex
+ * u64 s = MacOSWatch.cfStringUtf8("/tmp");
+ * MacOSWatch.cfRelease(s);
+ * ```
+ *
+ * @see vex.io.OsWatch
+ * @see vex.sys.MacOS
+ */
+#platform_macos
+class MacOSWatch {
+    /**
+     * CoreFoundation UTF-8 string encoding (`kCFStringEncodingUTF8 = 0x08000100`).
+     */
+    #final u32 CF_ENCODING_UTF8 = 134217984;
+
+    /**
+     * `kFSEventStreamEventIdSinceNow` (`0xFFFFFFFFFFFFFFFF`).
+     */
+    #final u64 SINCE_NOW = 18446744073709551615;
+
+    /**
+     * `kFSEventStreamCreateFlagNoDefer` (`0x00000002`).
+     */
+    #final u32 CREATE_NO_DEFER = 2;
+
+    /**
+     * `kFSEventStreamCreateFlagFileEvents` (`0x00000010`).
+     */
+    #final u32 CREATE_FILE_EVENTS = 16;
+
+    /**
+     * `kFSEventStreamEventFlagMustScanSubDirs` (`0x00000001`).
+     */
+    #final u32 FLAG_MUST_SCAN = 1;
+
+    /**
+     * `kFSEventStreamEventFlagUserDropped` (`0x00000002`).
+     */
+    #final u32 FLAG_USER_DROPPED = 2;
+
+    /**
+     * `kFSEventStreamEventFlagKernelDropped` (`0x00000004`).
+     */
+    #final u32 FLAG_KERNEL_DROPPED = 4;
+
+    /**
+     * `kFSEventStreamEventFlagItemCreated` (`0x00000100`).
+     */
+    #final u32 FLAG_ITEM_CREATED = 256;
+
+    /**
+     * `kFSEventStreamEventFlagItemRemoved` (`0x00000200`).
+     */
+    #final u32 FLAG_ITEM_REMOVED = 512;
+
+    /**
+     * `kFSEventStreamEventFlagItemInodeMetaMod` (`0x00000400`).
+     */
+    #final u32 FLAG_ITEM_INODE_META = 1024;
+
+    /**
+     * `kFSEventStreamEventFlagItemRenamed` (`0x00000800`).
+     */
+    #final u32 FLAG_ITEM_RENAMED = 2048;
+
+    /**
+     * `kFSEventStreamEventFlagItemModified` (`0x00001000`).
+     */
+    #final u32 FLAG_ITEM_MODIFIED = 4096;
+
+    /**
+     * `kFSEventStreamEventFlagItemChangeOwner` (`0x00004000`).
+     */
+    #final u32 FLAG_ITEM_CHANGE_OWNER = 16384;
+
+    /**
+     * `kFSEventStreamEventFlagItemXattrMod` (`0x00008000`).
+     */
+    #final u32 FLAG_ITEM_XATTR_MOD = 32768;
+
+    /**
+     * `kFSEventStreamEventFlagItemIsDir` (`0x00020000`).
+     */
+    #final u32 FLAG_ITEM_IS_DIR = 131072;
+
+    #extern "CoreFoundation.framework/CoreFoundation" {
+        u64 CFStringCreateWithCString(u64 allocator, string cStr, u32 encoding);
+        u64 CFArrayCreate(u64 allocator, u64 valuesAddr, i64 numValues, u64 callBacksAddr);
+        fn CFRelease(u64 cfObj);
+    }
+
+    #extern "CoreServices.framework/CoreServices" {
+        u64 FSEventStreamCreate(u64 allocator, fn(u64, u64, bytes, u64, u64, u64) callback, u64 contextAddr, u64 pathsToWatch, u64 sinceWhen, f64 latency, u32 flags);
+        fn FSEventStreamSetDispatchQueue(u64 streamRef, u64 queue);
+        u8 FSEventStreamStart(u64 streamRef);
+        fn FSEventStreamStop(u64 streamRef);
+        fn FSEventStreamInvalidate(u64 streamRef);
+        fn FSEventStreamRelease(u64 streamRef);
+    }
+
+    /**
+     * Creates a retained UTF-8 `CFStringRef` from a Vex string.
+     *
+     * @param s input UTF-8 string
+     * @return opaque `CFStringRef`, or `0` on failure
+     */
+    u64 cfStringUtf8(string s) {
+        return CFStringCreateWithCString(0, s, CF_ENCODING_UTF8);
+    }
+
+    /**
+     * Creates a retained `CFArrayRef` from an array of pointer values at `valuesAddr`.
+     *
+     * @param valuesAddr raw address of pointer array (`numValues * 8` bytes)
+     * @param numValues  element count
+     * @return opaque `CFArrayRef`, or `0` on failure
+     */
+    u64 cfArray(u64 valuesAddr, i64 numValues) {
+        if (valuesAddr == 0 || numValues <= 0) return 0;
+        return CFArrayCreate(0, valuesAddr, numValues, 0);
+    }
+
+    /**
+     * Releases a retained CoreFoundation object (`CFRelease`).
+     *
+     * @param cfObj opaque CoreFoundation handle (no-op if `0`)
+     */
+    fn cfRelease(u64 cfObj) {
+        if (cfObj != 0) CFRelease(cfObj);
+    }
+
+    /**
+     * Creates a new macOS `FSEventStreamRef` targeting `pathsToWatch`.
+     *
+     * @param callback     plain function pointer invoked on the stream's dispatch queue
+     * @param contextAddr  raw address of 40-byte `FSEventStreamContext`
+     * @param pathsToWatch `CFArrayRef` of `CFStringRef` paths
+     * @param latencySec   coalescing latency in seconds
+     * @param flags        `CREATE_*` bitmask
+     * @return opaque `FSEventStreamRef`, or `0` on failure
+     */
+    u64 streamCreate(fn(u64, u64, bytes, u64, u64, u64) callback, u64 contextAddr, u64 pathsToWatch, f64 latencySec, u32 flags) {
+        if (!callback || pathsToWatch == 0) return 0;
+        return FSEventStreamCreate(0, callback, contextAddr, pathsToWatch, SINCE_NOW, latencySec, flags);
+    }
+
+    /**
+     * Binds an `FSEventStreamRef` to a Grand Central Dispatch queue.
+     *
+     * @param streamRef opaque `FSEventStreamRef`
+     * @param queue     opaque `dispatch_queue_t`
+     */
+    fn streamSetQueue(u64 streamRef, u64 queue) {
+        if (streamRef != 0) FSEventStreamSetDispatchQueue(streamRef, queue);
+    }
+
+    /**
+     * Starts event delivery on an `FSEventStreamRef`.
+     *
+     * @param streamRef opaque `FSEventStreamRef`
+     * @return true if started cleanly
+     */
+    bool streamStart(u64 streamRef) {
+        if (streamRef == 0) return false;
+        return FSEventStreamStart(streamRef) != 0;
+    }
+
+    /**
+     * Stops, invalidates, and releases an `FSEventStreamRef`.
+     *
+     * @param streamRef opaque `FSEventStreamRef` (no-op if `0`)
+     */
+    fn streamDestroy(u64 streamRef) {
+        if (streamRef == 0) return;
+        FSEventStreamStop(streamRef);
+        FSEventStreamInvalidate(streamRef);
+        FSEventStreamRelease(streamRef);
+    }
+}

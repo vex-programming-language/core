@@ -23,19 +23,20 @@
 #import vex.lang.String
 
 /**
- * Immutable filesystem change notification emitted by `core.io.FileWatcher`.
+ * Immutable filesystem change metadata record used internally and externally
+ * by `vex.io.DirectoryWatcher` and `vex.io.FileWatcher`.
  *
  * Use `FileWatchEvent` to inspect what changed on disk (`kind`), where it occurred
- * (`path` and `relativePath`), whether the target is a file or directory, when it was
- * observed (`timestampMs`), and its OS inode (`inode`).
+ * (`path`, `relativePath`, and `previousPath`), whether the target is a file or
+ * directory, when it was observed (`timestampMs`), and its OS inode (`inode`).
  *
  * How it works:
  * - Stores a typed `FileWatchKind` enum (`CREATED`, `MODIFIED`, `DELETED`, `RENAMED`,
- *   `METADATA`, `OVERFLOW`), absolute and root-relative paths, directory flag, Unix epoch
- *   millisecond timestamp, and 64-bit inode number.
+ *   `METADATA`, `OVERFLOW`, `ROOT_DELETED`, `ROOT_RENAMED`), absolute/relative/previous
+ *   paths, directory flag, Unix epoch millisecond timestamp, and 64-bit inode number.
  * - Provides predicate helpers (`isCreated`, `isModified`, `isDeleted`, `isRenamed`,
- *   `isMetadata`, `isOverflow`, `isFile`) and path-splitting helpers (`fileName`,
- *   `extension`, `parentPath`).
+ *   `isMetadata`, `isOverflow`, `isRootDeleted`, `isRootRenamed`, `isFile`) and
+ *   path-splitting helpers (`fileName`, `extension`, `parentPath`).
  *
  * Memory, Ownership & `#hotcode`:
  * - `construct`, `fileName`, `extension`, and `parentPath` may allocate in the active
@@ -46,7 +47,7 @@
  * Scope and Limitations:
  * - On macOS FSEvents, `DELETED` events may report `inode == 0` because the entry is
  *   already unlinked from the filesystem when the callback runs.
- * - `relativePath` is empty for `OVERFLOW` events or paths outside the watch root.
+ * - `relativePath` is empty for `OVERFLOW` and root-level events or paths outside root.
  * - Immutable after construction; no setters are exposed.
  *
  * Example:
@@ -58,11 +59,13 @@
  *
  * @field kind         filesystem event classification
  * @field path         absolute filesystem path reported by the OS
- * @field relativePath path relative to the watcher root (or "" if root/external)
+ * @field relativePath path relative to the watcher root (or `""` if root/external)
+ * @field previousPath previous path on rename/move events (or `""`)
  * @field isDir        true when the affected entry is a directory
  * @field timestampMs  Unix epoch timestamp in milliseconds when observed
- * @field inode        OS inode identifier (0 when unavailable or deleted)
+ * @field inode        OS inode identifier (`0` when unavailable or deleted)
  * @see vex.io.FileWatchKind
+ * @see vex.io.DirectoryWatcher
  * @see vex.io.FileWatcher
  * @see vex.io.FileWatchProps
  */
@@ -71,54 +74,97 @@ class FileWatchEvent {
         FileWatchKind kind,
         string path,
         string relativePath,
+        string previousPath,
         bool isDir,
         i64 timestampMs,
         u64 inode
     }
 
     /**
-     * Constructs a new `FileWatchEvent`.
+     * Constructs a `FileWatchEvent` with no previous path.
      *
      * @param kind         event kind
      * @param path         absolute filesystem path
      * @param relativePath watcher-root-relative path
      * @param isDir        true when target is a directory
      * @param timestampMs  observation timestamp in Unix epoch milliseconds
-     * @param inode        OS inode number (0 when unavailable)
+     * @param inode        OS inode number (`0` when unavailable)
      */
     construct(FileWatchKind kind, string path, string relativePath, bool isDir, i64 timestampMs, u64 inode) {
         self.kind = kind;
         self.path = path;
         self.relativePath = relativePath;
+        self.previousPath = "";
         self.isDir = isDir;
         self.timestampMs = timestampMs;
         self.inode = inode;
     }
 
     /**
-     * Maps a raw OS shim integer event code (`1..6`) to a `FileWatchKind` variant.
+     * Constructs a `FileWatchEvent` including a `previousPath` for rename/move events.
+     *
+     * @param kind         event kind
+     * @param path         absolute filesystem path
+     * @param relativePath watcher-root-relative path
+     * @param previousPath previous path before rename/move (or `""`)
+     * @param isDir        true when target is a directory
+     * @param timestampMs  observation timestamp in Unix epoch milliseconds
+     * @param inode        OS inode number (`0` when unavailable)
+     */
+    construct(FileWatchKind kind, string path, string relativePath, string previousPath, bool isDir, i64 timestampMs, u64 inode) {
+        self.kind = kind;
+        self.path = path;
+        self.relativePath = relativePath;
+        self.previousPath = previousPath;
+        self.isDir = isDir;
+        self.timestampMs = timestampMs;
+        self.inode = inode;
+    }
+
+    /**
+     * Maps a raw OS shim integer event code (`1..8`) to a `FileWatchKind` variant.
      *
      * Unknown codes default to `FileWatchKind.MODIFIED`. Zero allocations (`#hotcode`-safe).
      *
-     * @param rawCode integer code from `watch_os` (`1=CREATED..6=OVERFLOW`)
+     * @param rawCode integer code from `OsWatch` (`1=CREATED..8=ROOT_RENAMED`)
      * @return corresponding `FileWatchKind` variant
      */
     FileWatchKind kindFromCode(i32 rawCode) {
         switch (rawCode) {
-            case 1: { return FileWatchKind.CREATED; }
-            case 2: { return FileWatchKind.MODIFIED; }
-            case 3: { return FileWatchKind.DELETED; }
-            case 4: { return FileWatchKind.RENAMED; }
-            case 5: { return FileWatchKind.METADATA; }
-            case 6: { return FileWatchKind.OVERFLOW; }
-            else: { return FileWatchKind.MODIFIED; }
+            case 1: return FileWatchKind.CREATED;
+            case 2: return FileWatchKind.MODIFIED;
+            case 3: return FileWatchKind.DELETED;
+            case 4: return FileWatchKind.RENAMED;
+            case 5: return FileWatchKind.METADATA;
+            case 6: return FileWatchKind.OVERFLOW;
+            case 7: return FileWatchKind.ROOT_DELETED;
+            case 8: return FileWatchKind.ROOT_RENAMED;
+            else: return FileWatchKind.MODIFIED;
+        }
+    }
+
+    /**
+     * Maps a `FileWatchKind` variant back to its numeric code (`1..8`).
+     *
+     * @param k event kind variant
+     * @return numeric code (`1..8`)
+     */
+    u8 codeFromKind(FileWatchKind k) {
+        switch (k) {
+            case FileWatchKind.CREATED: return 1;
+            case FileWatchKind.MODIFIED: return 2;
+            case FileWatchKind.DELETED: return 3;
+            case FileWatchKind.RENAMED: return 4;
+            case FileWatchKind.METADATA: return 5;
+            case FileWatchKind.OVERFLOW: return 6;
+            case FileWatchKind.ROOT_DELETED: return 7;
+            case FileWatchKind.ROOT_RENAMED: return 8;
+            else: return 2;
         }
     }
 
     /**
      * Returns the event `FileWatchKind`.
-     *
-     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self event instance
      * @return event kind
@@ -130,27 +176,25 @@ class FileWatchEvent {
     /**
      * Returns a short uppercase ASCII name for this event's kind (`"CREATED"`, etc.).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
-     *
      * @param self event instance
      * @return static kind label string
      */
     string kindName(self) {
         switch (self.kind) {
-            case FileWatchKind.CREATED: { return "CREATED"; }
-            case FileWatchKind.MODIFIED: { return "MODIFIED"; }
-            case FileWatchKind.DELETED: { return "DELETED"; }
-            case FileWatchKind.RENAMED: { return "RENAMED"; }
-            case FileWatchKind.METADATA: { return "METADATA"; }
-            case FileWatchKind.OVERFLOW: { return "OVERFLOW"; }
-            else: { return "MODIFIED"; }
+            case FileWatchKind.CREATED: return "CREATED";
+            case FileWatchKind.MODIFIED: return "MODIFIED";
+            case FileWatchKind.DELETED: return "DELETED";
+            case FileWatchKind.RENAMED: return "RENAMED";
+            case FileWatchKind.METADATA: return "METADATA";
+            case FileWatchKind.OVERFLOW: return "OVERFLOW";
+            case FileWatchKind.ROOT_DELETED: return "ROOT_DELETED";
+            case FileWatchKind.ROOT_RENAMED: return "ROOT_RENAMED";
+            else: return "MODIFIED";
         }
     }
 
     /**
      * Returns the absolute filesystem path reported by the OS.
-     *
-     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self event instance
      * @return absolute path string
@@ -162,8 +206,6 @@ class FileWatchEvent {
     /**
      * Returns the path relative to the watcher root (without leading slash).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
-     *
      * @param self event instance
      * @return relative path string
      */
@@ -172,9 +214,17 @@ class FileWatchEvent {
     }
 
     /**
-     * Returns true when the affected filesystem entry is a directory.
+     * Returns the previous path for rename/move events, or `""` otherwise.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
+     * @param self event instance
+     * @return previous path string
+     */
+    string previousPath(self) {
+        return self.previousPath;
+    }
+
+    /**
+     * Returns true when the affected filesystem entry is a directory.
      *
      * @param self event instance
      * @return true if directory
@@ -186,8 +236,6 @@ class FileWatchEvent {
     /**
      * Returns true when the affected filesystem entry is not a directory.
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
-     *
      * @param self event instance
      * @return true if file/non-directory
      */
@@ -197,8 +245,6 @@ class FileWatchEvent {
 
     /**
      * Returns the observation timestamp in Unix epoch milliseconds.
-     *
-     * O(1) time, zero allocations (`#hotcode`-safe).
      *
      * @param self event instance
      * @return epoch milliseconds
@@ -210,8 +256,6 @@ class FileWatchEvent {
     /**
      * Returns the OS inode number of the affected entry (`0` when unavailable).
      *
-     * O(1) time, zero allocations (`#hotcode`-safe).
-     *
      * @param self event instance
      * @return 64-bit inode identifier
      */
@@ -219,70 +263,32 @@ class FileWatchEvent {
         return self.inode;
     }
 
-    /**
-     * Reports whether this event represents file or directory creation.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.CREATED`
-     */
-    bool isCreated(self) {
-        return self.kind == FileWatchKind.CREATED;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.CREATED` */
+    bool isCreated(self) { return self.kind == FileWatchKind.CREATED; }
 
-    /**
-     * Reports whether this event represents content modification.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.MODIFIED`
-     */
-    bool isModified(self) {
-        return self.kind == FileWatchKind.MODIFIED;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.MODIFIED` */
+    bool isModified(self) { return self.kind == FileWatchKind.MODIFIED; }
 
-    /**
-     * Reports whether this event represents deletion or removal.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.DELETED`
-     */
-    bool isDeleted(self) {
-        return self.kind == FileWatchKind.DELETED;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.DELETED` */
+    bool isDeleted(self) { return self.kind == FileWatchKind.DELETED; }
 
-    /**
-     * Reports whether this event represents a rename or move.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.RENAMED`
-     */
-    bool isRenamed(self) {
-        return self.kind == FileWatchKind.RENAMED;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.RENAMED` */
+    bool isRenamed(self) { return self.kind == FileWatchKind.RENAMED; }
 
-    /**
-     * Reports whether this event represents metadata/attribute changes only.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.METADATA`
-     */
-    bool isMetadata(self) {
-        return self.kind == FileWatchKind.METADATA;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.METADATA` */
+    bool isMetadata(self) { return self.kind == FileWatchKind.METADATA; }
 
-    /**
-     * Reports whether the OS event queue overflowed and a rescan is advised.
-     *
-     * @param self event instance
-     * @return true when `kind == FileWatchKind.OVERFLOW`
-     */
-    bool isOverflow(self) {
-        return self.kind == FileWatchKind.OVERFLOW;
-    }
+    /** @param self event instance @return true when `kind == FileWatchKind.OVERFLOW` */
+    bool isOverflow(self) { return self.kind == FileWatchKind.OVERFLOW; }
+
+    /** @param self event instance @return true when `kind == FileWatchKind.ROOT_DELETED` */
+    bool isRootDeleted(self) { return self.kind == FileWatchKind.ROOT_DELETED; }
+
+    /** @param self event instance @return true when `kind == FileWatchKind.ROOT_RENAMED` */
+    bool isRootRenamed(self) { return self.kind == FileWatchKind.ROOT_RENAMED; }
 
     /**
      * Extracts the base filename (the substring after the last `/` or `\`).
-     *
-     * Allocates a substring slice in the active arena (not `#hotcode`-safe).
      *
      * @param self event instance
      * @return base filename string
@@ -290,9 +296,7 @@ class FileWatchEvent {
     string fileName(self) {
         string p = self.path;
         bytes n = p.len;
-        if (n == 0) {
-            return "";
-        }
+        if (n == 0) return "";
         bytes start = 0;
         for (bytes i = n; i > 0; i--) {
             bytes idx = i - 1;
@@ -304,27 +308,20 @@ class FileWatchEvent {
                 }
             }
         }
-        if (start >= n) {
-            return "";
-        }
+        if (start >= n) return "";
         return String.substring(p, start, n);
     }
 
     /**
-     * Extracts the file extension without the leading dot (e.g., `"vex"` for `"a.vex"`),
-     * or `""` when the filename has no extension or starts with a leading dot only.
-     *
-     * Allocates a substring in the active arena (not `#hotcode`-safe).
+     * Extracts the file extension without the leading dot, or `""` when none exists.
      *
      * @param self event instance
-     * @return extension string without leading dot, or ""
+     * @return extension string without leading dot, or `""`
      */
     string extension(self) {
         string name = self.fileName();
         bytes n = name.len;
-        if (n < 2) {
-            return "";
-        }
+        if (n < 2) return "";
         for (bytes i = n; i > 1; i--) {
             bytes idx = i - 1;
             if (idx < name.len && (u8) name[idx] == 46) {
@@ -335,10 +332,7 @@ class FileWatchEvent {
     }
 
     /**
-     * Extracts the parent directory path (the substring before the last `/` or `\`),
-     * or `""` when no separator exists.
-     *
-     * Allocates a substring in the active arena (not `#hotcode`-safe).
+     * Extracts the parent directory path (the substring before the last `/` or `\`).
      *
      * @param self event instance
      * @return parent directory path
@@ -351,9 +345,7 @@ class FileWatchEvent {
             if (idx < p.len) {
                 u8 ch = (u8) p[idx];
                 if (ch == 47 || ch == 92) {
-                    if (i == 1) {
-                        return "/";
-                    }
+                    if (i == 1) return "/";
                     return String.substring(p, 0, idx);
                 }
             }
@@ -369,9 +361,7 @@ class FileWatchEvent {
      * @return true when kind, path, isDir, and inode match
      */
     bool equals(self, FileWatchEvent other) {
-        if (Object.isNull(other)) {
-            return false;
-        }
+        if (Object.isNull(other)) return false;
         return self.kind == other.kind &&
                self.isDir == other.isDir &&
                self.inode == other.inode &&

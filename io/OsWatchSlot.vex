@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+/**
+ * Raw OS filesystem event record stored inside `vex.io.OsWatch`'s bounded
+ * circular ring buffer.
+ *
+ * Use `vex.io.DirectoryWatcher` or `vex.io.FileWatcher` in application code.
+ *
+ * How it works: holds the numeric event kind (`1..8`), directory flag, Unix
+ * epoch millisecond timestamp, 64-bit OS inode, absolute path, and optional
+ * previous path for rename/move events.
+ *
+ * Memory, Ownership & `#hotcode`: allocated in the active arena and recycled
+ * inside `OsWatch`'s bounded ring buffer.
+ *
+ * Scope and Limitations:
+ * - Internal data carrier for `vex.io.OsWatch`.
+ *
+ * Example:
+ * ```vex
+ * OsWatchSlot slot = OsWatchSlot();
+ * deconstruct(slot);
+ * ```
+ *
+ * @field kind        numeric event kind (`1..8`)
+ * @field isDir       true when the entry is a directory
+ * @field timestampMs observation timestamp in Unix epoch milliseconds
+ * @field inode       OS inode identifier (`0` when unavailable)
+ * @field path        absolute filesystem path
+ * @field prevPath    previous absolute path on rename/move (or `""`)
+ * @see vex.io.OsWatch
+ */
+class OsWatchSlot {
+    struct {
+        i32 kind,
+        bool isDir,
+        i64 timestampMs,
+        u64 inode,
+        string path,
+        string prevPath
+    }
+
+    /**
+     * Constructs an empty `OsWatchSlot`.
+     */
+    construct() {
+        self.kind = 0;
+        self.isDir = false;
+        self.timestampMs = 0;
+        self.inode = 0;
+        self.path = "";
+        self.prevPath = "";
+    }
+}

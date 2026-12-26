@@ -1,0 +1,1796 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+#import vex.concurrent.Thread
+#import vex.io.Directory
+#import vex.io.File
+#import vex.io.FileEventSlot
+#import vex.io.MacOSWatch
+#import vex.io.OsWatchSlot
+#import vex.lang.String
+#import vex.lang.System
+#import vex.lang.UTF8
+#import vex.re.SpinLock
+#import vex.sys.Kevent
+#import vex.sys.Linux
+#import vex.sys.MacOS
+#import vex.sys.RawAbi
+#import vex.sys.Timespec
+#import vex.sys.Windows
+
+/**
+ * Pure-Vex, zero-C-shim OS filesystem watcher backend, kernel-parked wakeup
+ * hub, and copy-on-write snapshot helpers backing `vex.io.DirectoryWatcher`,
+ * `vex.io.FileWatcher`, `vex.io.FileEventThread`, and `vex.io.FileSnapshotHistory`.
+ *
+ * Use `vex.io.DirectoryWatcher` or `vex.io.FileWatcher` in application code;
+ * `OsWatch` is the internal OS integration layer built strictly on `vex.sys.*`
+ * and `vex.io.MacOSWatch` without any C shim files.
+ *
+ * How it works:
+ * - macOS (`#platform_macos`): drives `CoreServices` `FSEvents` directly via
+ *   `MacOSWatch` on a serial GCD queue with a plain function-pointer callback
+ *   (zero Clang blocks), paired with a `kqueue` `EVFILT_VNODE` + wakeup-pipe
+ *   monitor thread that detects watched root directory rename (`F_GETPATH`)
+ *   and deletion at 0% CPU.
+ * - Linux (`#platform_linux`): drives `inotify_init1` / `inotify_add_watch`
+ *   plus a wakeup `pipe2` blocked in `poll(2)`.
+ * - Windows (`#platform_windows`): drives `ReadDirectoryChangesW` on a
+ *   `FILE_FLAG_BACKUP_SEMANTICS` directory handle.
+ * - Shared OS-parked wakeup hub (`hubSeq`, `hubWait`, `hubWake`): parks
+ *   `FileEventThread` directly in the kernel via Darwin
+ *   `os_sync_wait_on_address_with_deadline` / `os_sync_wake_by_address_all`,
+ *   Linux `futex`, or Win32 `WaitOnAddress` / `WakeByAddressAll`.
+ * - Snapshot helpers (`cloneFile`, `openPinnedReadOnly`, `makePrivateDir`,
+ *   `removeTree`, `gcStaleSessions`): use Darwin `clonefile(2)` CoW cloning
+ *   with `chmod(0444)` and portable `File.copy` fallback.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Owns a bounded circular ring (`16..4096` `OsWatchSlot` entries) protected
+ *   by a `SpinLock`, plus native OS stream/descriptor handles.
+ * - Not `#hotcode`-safe. Always call `OsWatch.close(w)` then `deconstruct(w)`.
+ *
+ * Scope and Limitations:
+ * - Supports up to `256` simultaneously active `OsWatch` instances on macOS.
+ * - `removeTree` refuses any path that does not contain `"vex_watch_"`.
+ *
+ * Example:
+ * ```vex
+ * OsWatch w = OsWatch.createDir("/tmp", 50, true);
+ * OsWatch.close(w);
+ * deconstruct(w);
+ * ```
+ *
+ * @field valid          true when created on an existing target directory
+ * @field rootPath       live canonical watched root directory path
+ * @field targetFileName single-file filter basename (empty in directory mode)
+ * @field lastError      most recent OS error string (or `""`)
+ * @field latencyMs      event coalescing latency in milliseconds
+ * @field recursive      true when watching subdirectories recursively
+ * @field singleFileMode true when filtering to `targetFileName` only
+ * @field running        true while OS watch stream is active
+ * @field droppedCount   number of events dropped due to bounded ring overflow
+ * @field ring           bounded circular ring of `OsWatchSlot` records
+ * @field ringCap        current allocated ring capacity (`0..4096`)
+ * @field head           next read index in `ring`
+ * @field tail           next write index in `ring`
+ * @field count          unread event count in `ring`
+ * @field current        most recently polled `OsWatchSlot`
+ * @field hasCurrent     true after a successful `poll`
+ * @field lock           spinlock protecting ring state and `rootPath`
+ * @field cbSlot         macOS active-watcher callback table slot (`MAX_ACTIVE` if none)
+ * @field fsStream       macOS `FSEventStreamRef` (`0` when stopped)
+ * @field fsQueue        macOS `dispatch_queue_t` (`0` when stopped)
+ * @field rootDirFd      macOS `O_EVTONLY` root directory fd (`-1` if unused)
+ * @field rootKqFd       macOS `kqueue` fd for root vnode monitoring (`-1` if unused)
+ * @field wakePipeRd     wakeup pipe read fd (`-1` if unused)
+ * @field wakePipeWr     wakeup pipe write fd (`-1` if unused)
+ * @field inotifyFd      Linux `inotify` fd (`-1` if unused)
+ * @field watchDesc      Linux `inotify` watch descriptor (`-1` if unused)
+ * @field winDirHandle   Windows directory `HANDLE` (`0` if unused)
+ * @field bgThread       OS monitor thread (macOS root kqueue / Linux inotify / Windows)
+ * @field hasBgThread    true while `bgThread` is active and joinable
+ * @field stopReq        atomic stop flag observed by `bgThread`
+ * @field closed         idempotent close guard
+ * @see vex.io.DirectoryWatcher
+ * @see vex.io.FileWatcher
+ * @see vex.io.FileEventThread
+ * @see vex.io.FileSnapshotHistory
+ */
+class OsWatch {
+    #final bytes MAX_ACTIVE = 256;
+    #final bytes RING_INIT_CAP = 16;
+    #final bytes RING_MAX_CAP = 4096;
+
+    private atomic<u64> hubLockTicket = 0;
+    private atomic<u64> hubLockServing = 0;
+    private u64 hubGen = 0;
+    private array<u8> hubWord;
+    private atomic<u64> machNumer = 0;
+    private atomic<u64> machDenom = 0;
+
+    private atomic<u64> spawnLockTicket = 0;
+    private atomic<u64> spawnLockServing = 0;
+    private atomic<u64> spawnSlot = 0;
+    private atomic<i32> spawnPicked = 0;
+
+    private atomic<u64> tableLockTicket = 0;
+    private atomic<u64> tableLockServing = 0;
+    private array<FileEventSlot> activeWatchers;
+
+    struct {
+        bool valid,
+        string rootPath,
+        string targetFileName,
+        string lastError,
+        u32 latencyMs,
+        bool recursive,
+        bool singleFileMode,
+        bool running,
+        u64 droppedCount,
+        array<OsWatchSlot> ring,
+        bytes ringCap,
+        bytes head,
+        bytes tail,
+        bytes count,
+        OsWatchSlot current,
+        bool hasCurrent,
+        SpinLock lock,
+        bytes cbSlot,
+        u64 fsStream,
+        u64 fsQueue,
+        i32 rootDirFd,
+        i32 rootKqFd,
+        i32 wakePipeRd,
+        i32 wakePipeWr,
+        i32 inotifyFd,
+        i32 watchDesc,
+        u64 winDirHandle,
+        Thread bgThread,
+        bool hasBgThread,
+        atomic<i32> stopReq,
+        bool closed
+    }
+
+    /**
+     * Acquires the shared hub ticket spinlock.
+     */
+    private fn lockHub() {
+        u64 t = hubLockTicket++;
+        while (hubLockServing != t) {
+        }
+    }
+
+    /**
+     * Releases the shared hub ticket spinlock.
+     */
+    private fn unlockHub() {
+        hubLockServing++;
+    }
+
+    /**
+     * Acquires the active-watcher table ticket spinlock.
+     */
+    private fn lockTable() {
+        u64 t = tableLockTicket++;
+        while (tableLockServing != t) {
+        }
+    }
+
+    /**
+     * Releases the active-watcher table ticket spinlock.
+     */
+    private fn unlockTable() {
+        tableLockServing++;
+    }
+
+    /**
+     * Reads a little-endian 32-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u32`
+     */
+    private u32 readU32Le(u8[] buf, bytes off) {
+        if (off + 4 > buf.len) return 0;
+        return ((u32) buf[off])
+            | (((u32) buf[off + 1]) << 8)
+            | (((u32) buf[off + 2]) << 16)
+            | (((u32) buf[off + 3]) << 24);
+    }
+
+    /**
+     * Reads a little-endian 64-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u64`
+     */
+    private u64 readU64Le(u8[] buf, bytes off) {
+        u64 lo = (u64) OsWatch.readU32Le(buf, off);
+        u64 hi = (u64) OsWatch.readU32Le(buf, off + 4);
+        return lo | (hi << 32);
+    }
+
+    /**
+     * Writes a little-endian 32-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off starting byte offset
+     * @param val value to write
+     */
+    private fn writeU32Le(u8[] buf, bytes off, u32 val) {
+        if (off + 4 > buf.len) return;
+        buf[off] = (u8) (val & 255);
+        buf[off + 1] = (u8) ((val >> 8) & 255);
+        buf[off + 2] = (u8) ((val >> 16) & 255);
+        buf[off + 3] = (u8) ((val >> 24) & 255);
+    }
+
+    /**
+     * Writes a little-endian 64-bit unsigned integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off starting byte offset
+     * @param val value to write
+     */
+    private fn writeU64Le(u8[] buf, bytes off, u64 val) {
+        if (off + 8 > buf.len) return;
+        OsWatch.writeU32Le(buf, off, (u32) (val & 0xFFFFFFFF));
+        OsWatch.writeU32Le(buf, off + 4, (u32) ((val >> 32) & 0xFFFFFFFF));
+    }
+
+    /**
+     * Writes a little-endian 16-bit signed integer into `buf` at `off`.
+     *
+     * @param buf destination byte slice
+     * @param off starting byte offset
+     * @param val value to write
+     */
+    private fn writeI16Le(u8[] buf, bytes off, i16 val) {
+        if (off + 2 > buf.len) return;
+        u16 bits = (u16) val;
+        buf[off] = (u8) (bits & 255);
+        buf[off + 1] = (u8) ((bits >> 8) & 255);
+    }
+
+    /**
+     * Reads a little-endian 16-bit unsigned integer from `buf` at `off`.
+     *
+     * @param buf source byte slice
+     * @param off starting byte offset
+     * @return decoded `u16`
+     */
+    private u16 readU16Le(u8[] buf, bytes off) {
+        if (off + 2 > buf.len) return 0;
+        return ((u16) buf[off]) | (((u16) buf[off + 1]) << 8);
+    }
+
+    /**
+     * Copies `s` into a fresh NUL-terminated arena string safe for raw C `#extern` calls.
+     *
+     * @param s input string (possibly a zero-copy slice view from `String.substring`)
+     * @return NUL-terminated arena string
+     */
+    private string toCString(string s) {
+        if (s.len == 0) return "";
+        return UTF8.toString(UTF8.fromString(s));
+    }
+
+    /**
+     * Strips trailing `/` or `\` characters while preserving `"/"`.
+     *
+     * @param p input path
+     * @return normalized NUL-terminated path
+     */
+    private string trimTrailingSlash(string p) {
+        bytes n = p.len;
+        while (n > 1 && ((u8) p[n - 1] == 47 || (u8) p[n - 1] == 92)) {
+            n = n - 1;
+        }
+        if (n == p.len) return p;
+        return OsWatch.toCString(String.substring(p, 0, n));
+    }
+
+    /**
+     * Extracts the filename after the last `/` or `\`.
+     *
+     * @param p input path
+     * @return basename string
+     */
+    private string baseName(string p) {
+        bytes n = p.len;
+        if (n == 0) return "";
+        bytes start = 0;
+        for (bytes i = n; i > 0; i--) {
+            bytes idx = i - 1;
+            if (idx < p.len && ((u8) p[idx] == 47 || (u8) p[idx] == 92)) {
+                start = i;
+                break;
+            }
+        }
+        if (start >= n) return "";
+        return String.substring(p, start, n);
+    }
+
+    /**
+     * Joins `base` and `child` with a single `/`.
+     *
+     * @param base  parent directory path
+     * @param child child name
+     * @return joined path
+     */
+    private string joinPath(string base, string child) {
+        if (base.len == 0) return child;
+        if (child.len == 0) return base;
+        if (String.equals(base, "/")) return String.concatenate("/", child);
+        return String.concatenate(base, "/", child);
+    }
+
+    /**
+     * Converts a NUL-terminated byte range in `buf` into an arena `string`.
+     *
+     * @param buf    source byte slice
+     * @param off    starting byte offset
+     * @param maxLen maximum bytes to inspect
+     * @return decoded UTF-8 string
+     */
+    private string cstrFromBytes(u8[] buf, bytes off, bytes maxLen) {
+        bytes n = 0;
+        while (n < maxLen && (off + n) < buf.len && buf[off + n] != 0) {
+            n = n + 1;
+        }
+        if (n == 0) return "";
+        array<utf8> out = Array(n);
+        for (bytes i : [0, n]) {
+            if (i < out.len && (off + i) < buf.len) {
+                out[i] = (utf8) buf[off + i];
+            }
+        }
+        return UTF8.toString(out.view());
+    }
+
+    /**
+     * Copies a NUL-terminated C string at `cstrPtr` into an arena `string`.
+     *
+     * @param cstrPtr raw C `const char *` pointer
+     * @return decoded UTF-8 string
+     */
+    private string readCStringPtr(u64 cstrPtr) {
+        if (cstrPtr == 0) return "";
+        #platform_macos {
+            bytes len = MacOS.cstrLen(cstrPtr);
+            if (len == 0) return "";
+            if (len > 4096) len = 4096;
+            array<u8> raw = Array(len);
+            u64 dstAddr = RawAbi.bufferAddress(raw);
+            if (dstAddr == 0) return "";
+            (fn) MacOS.copyMemory(dstAddr, cstrPtr, len);
+            array<utf8> chars = Array(len);
+            for (bytes i : [0, len]) {
+                if (i < raw.len && i < chars.len) {
+                    chars[i] = (utf8) raw[i];
+                }
+            }
+            return UTF8.toString(chars.view());
+        }
+        return "";
+    }
+
+    /**
+     * Resolves a canonical absolute path via OS `realpath(3)` when available.
+     *
+     * @param path input directory path
+     * @return canonical trimmed path
+     */
+    private string canonicalDir(string path) {
+        #platform_macos {
+            array<u8> buf = Array(1024);
+            if (MacOS.realPath(path, RawAbi.bufferAddress(buf)) != 0) {
+                string res = OsWatch.cstrFromBytes(buf.view(), 0, 1024);
+                if (res.len > 0) return OsWatch.trimTrailingSlash(res);
+            }
+        }
+        #platform_linux {
+            array<u8> buf = Array(1024);
+            if (Linux.realPath(path, RawAbi.bufferAddress(buf)) != 0) {
+                string res = OsWatch.cstrFromBytes(buf.view(), 0, 1024);
+                if (res.len > 0) return OsWatch.trimTrailingSlash(res);
+            }
+        }
+        return OsWatch.trimTrailingSlash(path);
+    }
+
+    /**
+     * Reads the calling thread's raw POSIX `errno` value.
+     *
+     * @return raw `errno` integer (`0` when unavailable)
+     */
+    private i32 rawErrno() {
+        #platform_macos {
+            u64 lib = MacOS.loadLibrary("libSystem.B.dylib", MacOS.RTLD_LAZY);
+            u64 fnAddr = MacOS.errnoFunction(lib);
+            u64 ptr = RawAbi.callPtr(fnAddr, 0, 0, 0, 0, 0, 0);
+            return RawAbi.readI32(ptr);
+        }
+        #platform_linux {
+            u64 lib = Linux.loadLibrary("libc.so.6", Linux.RTLD_LAZY);
+            u64 fnAddr = Linux.errnoFunction(lib);
+            u64 ptr = RawAbi.callPtr(fnAddr, 0, 0, 0, 0, 0, 0);
+            return RawAbi.readI32(ptr);
+        }
+        return 0;
+    }
+
+    /**
+     * Lazily caches Darwin `mach_timebase_info` and converts milliseconds to Mach ticks.
+     *
+     * @param millis duration in milliseconds
+     * @return equivalent Mach tick count
+     */
+    private u64 millisToMachTicks(u64 millis) {
+        u64 nanos = millis * 1000000;
+        #platform_macos {
+            if (machDenom == 0) {
+                array<u8> info = Array(8);
+                if (MacOS.machTimebaseInfo(RawAbi.bufferAddress(info)) == 0) {
+                    u32 num = OsWatch.readU32Le(info.view(), 0);
+                    u32 den = OsWatch.readU32Le(info.view(), 4);
+                    if (num > 0 && den > 0) {
+                        machNumer = (u64) num;
+                        machDenom = (u64) den;
+                    }
+                }
+            }
+            u64 num = machNumer;
+            u64 den = machDenom;
+            if (num == 0 || den == 0 || num == den) {
+                return nanos;
+            }
+            return (nanos / num) * den + ((nanos % num) * den) / num;
+        }
+        return nanos;
+    }
+
+    /**
+     * Ensures the shared 8-byte kernel wait word is allocated (caller holds hub lock).
+     */
+    private fn ensureHubWordLocked() {
+        if (hubWord.len < 8) {
+            hubWord = Array(8);
+        }
+    }
+
+    /**
+     * Returns the current monotonic wakeup generation of the shared file-event hub.
+     *
+     * @return current hub generation counter
+     */
+    u64 hubSeq() {
+        OsWatch.lockHub();
+        u64 seq = hubGen;
+        OsWatch.unlockHub();
+        return seq;
+    }
+
+    /**
+     * Advances the shared hub generation and wakes all parked file-event threads.
+     */
+    fn hubWake() {
+        OsWatch.lockHub();
+        OsWatch.ensureHubWordLocked();
+        hubGen = hubGen + 1;
+        u32 lo = (u32) (hubGen & 0xFFFFFFFF);
+        OsWatch.writeU32Le(hubWord.view(), 0, lo);
+        u64 addr = RawAbi.bufferAddress(hubWord);
+        OsWatch.unlockHub();
+        if (addr == 0) return;
+        #platform_macos {
+            (fn) MacOS.wakeByAddressAll(addr, 4);
+        }
+        #platform_linux {
+            (fn) Linux.futexWake(addr, 2147483647);
+        }
+        #platform_windows {
+            Windows.wakeByAddressAll(addr);
+        }
+    }
+
+    /**
+     * Parks the calling thread directly in the OS kernel until the hub sequence
+     * advances past `lastSeq` or `timeoutMs` elapses.
+     *
+     * @param lastSeq   previously observed hub sequence
+     * @param timeoutMs maximum wait in milliseconds (`< 0` waits indefinitely, `0` non-blocking)
+     * @return updated hub sequence
+     */
+    u64 hubWait(u64 lastSeq, i32 timeoutMs) {
+        OsWatch.lockHub();
+        OsWatch.ensureHubWordLocked();
+        if (hubGen != lastSeq) {
+            u64 cur = hubGen;
+            OsWatch.unlockHub();
+            return cur;
+        }
+        u32 expected = (u32) (hubGen & 0xFFFFFFFF);
+        u64 addr = RawAbi.bufferAddress(hubWord);
+        OsWatch.unlockHub();
+
+        if (timeoutMs == 0 || addr == 0) {
+            return OsWatch.hubSeq();
+        }
+        #platform_macos {
+            if (timeoutMs < 0) {
+                (fn) MacOS.waitOnAddress(addr, (u64) expected, 4);
+            } else {
+                u64 delta = OsWatch.millisToMachTicks((u64) timeoutMs);
+                (fn) MacOS.waitOnAddressDeadline(addr, (u64) expected, 4, MacOS.machTicks() + delta);
+            }
+        }
+        #platform_linux {
+            if (timeoutMs < 0) {
+                (fn) Linux.futexWait(addr, expected, 0);
+            } else {
+                Timespec ts = Timespec();
+                ts.setMillis((i64) timeoutMs);
+                array<u8> raw = Array(Timespec.BYTE_SIZE);
+                (fn) ts.encodeInto(raw.view(), 0);
+                (fn) Linux.futexWait(addr, expected, RawAbi.bufferAddress(raw));
+            }
+        }
+        #platform_windows {
+            u32 waitMs = timeoutMs < 0 ? Windows.INFINITE : (u32) timeoutMs;
+            array<u8> cmp = Array(4);
+            OsWatch.writeU32Le(cmp.view(), 0, expected);
+            (fn) Windows.waitOnAddress(addr, RawAbi.bufferAddress(cmp), 4, waitMs);
+        }
+        return OsWatch.hubSeq();
+    }
+
+    /**
+     * Clones `srcPath` to read-only `dstPath` using APFS CoW `clonefile(2)` on
+     * macOS with portable copy fallback on non-CoW filesystems.
+     *
+     * @param srcPath source file path
+     * @param dstPath destination snapshot path
+     * @return true on success
+     */
+    bool cloneFile(string srcPath, string dstPath) {
+        if (srcPath.len == 0 || dstPath.len == 0) return false;
+        #platform_macos {
+            (fn) MacOS.chmodPath(dstPath, 384);
+            (fn) MacOS.removeFile(dstPath);
+            if (MacOS.cloneFile(srcPath, dstPath, 0) == 0) {
+                (fn) MacOS.chmodPath(dstPath, 292);
+                return true;
+            }
+        }
+        #platform_linux {
+            (fn) Linux.chmodPath(dstPath, 384);
+            (fn) Linux.removeFile(dstPath);
+        }
+        #platform_windows {
+            (fn) Windows.setFileAttributes(dstPath, 128);
+            (fn) Windows.removeFile(dstPath);
+            if (Windows.copyFile(srcPath, dstPath, false)) {
+                (fn) Windows.setFileAttributes(dstPath, 1);
+                return true;
+            }
+            return false;
+        }
+        bool ok = File.copy(srcPath, dstPath);
+        if (ok) {
+            #platform_macos {
+                (fn) MacOS.chmodPath(dstPath, 292);
+            }
+            #platform_linux {
+                (fn) Linux.chmodPath(dstPath, 292);
+            }
+        } else {
+            (fn) File.remove(dstPath);
+        }
+        return ok;
+    }
+
+    /**
+     * Opens `path` read-only (`O_RDONLY | O_CLOEXEC`) to pin the inode in the hot ring.
+     *
+     * @param path snapshot file path
+     * @return non-negative POSIX file descriptor, or `-1`
+     */
+    i32 openPinnedReadOnly(string path) {
+        if (path.len == 0) return -1;
+        #platform_macos {
+            return MacOS.openFile(path, MacOS.O_RDONLY | MacOS.O_CLOEXEC, 0);
+        }
+        #platform_linux {
+            return Linux.openFile(path, Linux.O_RDONLY | Linux.O_CLOEXEC, 0);
+        }
+        return -1;
+    }
+
+    /**
+     * Closes a pinned POSIX descriptor (`fd < 0` is a no-op).
+     *
+     * @param fd POSIX file descriptor
+     */
+    fn closeFd(i32 fd) {
+        if (fd < 0) return;
+        #platform_macos {
+            (fn) MacOS.closeFd(fd);
+        }
+        #platform_linux {
+            (fn) Linux.closeFd(fd);
+        }
+    }
+
+    /**
+     * Creates a private `0700` directory idempotently.
+     *
+     * @param path directory path
+     * @return true if created or already exists as a directory
+     */
+    bool makePrivateDir(string path) {
+        if (path.len == 0) return false;
+        #platform_macos {
+            if (MacOS.createDir(path, 448) == 0) return true;
+            if (Directory.exists(path)) {
+                (fn) MacOS.chmodPath(path, 448);
+                return true;
+            }
+            return false;
+        }
+        #platform_linux {
+            if (Linux.createDir(path, 448) == 0) return true;
+            if (Directory.exists(path)) {
+                (fn) Linux.chmodPath(path, 448);
+                return true;
+            }
+            return false;
+        }
+        #platform_windows {
+            if (Windows.createDir(path)) return true;
+            return Directory.exists(path);
+        }
+        return false;
+    }
+
+    /**
+     * Recursively resets permissions and deletes a `vex_watch_*` directory tree.
+     *
+     * @param path  path to remove
+     * @param depth recursion guard depth
+     * @return true on success
+     */
+    private bool removeTreeDepth(string path, u32 depth) {
+        if (path.len == 0 || depth > 16) return false;
+        bool isDir = Directory.exists(path);
+        if (!isDir) {
+            if (!File.exists(path)) return true;
+            #platform_macos {
+                (fn) MacOS.chmodPath(path, 384);
+            }
+            #platform_linux {
+                (fn) Linux.chmodPath(path, 384);
+            }
+            #platform_windows {
+                (fn) Windows.setFileAttributes(path, 128);
+            }
+            return File.remove(path);
+        }
+        #platform_macos {
+            (fn) MacOS.chmodPath(path, 448);
+        }
+        #platform_linux {
+            (fn) Linux.chmodPath(path, 448);
+        }
+        array<string> entries = Directory.listEntries(path);
+        for (bytes i : [0, entries.len]) {
+            string name = entries[i];
+            if (name.len == 0 || String.equals(name, ".") || String.equals(name, "..")) continue;
+            string child = OsWatch.joinPath(path, name);
+            (fn) OsWatch.removeTreeDepth(child, depth + 1);
+        }
+        return Directory.remove(path);
+    }
+
+    /**
+     * Safely deletes a private `vex_watch_*` session directory tree.
+     *
+     * @param path directory path containing `"vex_watch_"`
+     * @return true when removed cleanly
+     */
+    bool removeTree(string path) {
+        if (path.len == 0 || !String.contains(path, "vex_watch_")) return false;
+        return OsWatch.removeTreeDepth(path, 0);
+    }
+
+    /**
+     * Parses a positive decimal PID immediately following `"vex_watch_"`.
+     *
+     * @param name directory entry name
+     * @return parsed positive PID, or `0`
+     */
+    private i32 parsePidAfterPrefix(string name) {
+        if (name.len <= 10) return 0;
+        i64 acc = 0;
+        bool anyDigit = false;
+        for (bytes i : [10, name.len]) {
+            u8 ch = (u8) name[i];
+            if (ch < 48 || ch > 57) break;
+            anyDigit = true;
+            acc = acc * 10 + (i64) (ch - 48);
+            if (acc > 2147483647) return 0;
+        }
+        return anyDigit ? (i32) acc : 0;
+    }
+
+    /**
+     * Sweeps stale `vex_watch_<pid>_*` directories left behind by terminated processes.
+     *
+     * @param baseDir host temporary directory path
+     */
+    fn gcStaleSessions(string baseDir) {
+        if (baseDir.len == 0 || !Directory.exists(baseDir)) return;
+        i32 selfPid = OsWatch.pid();
+        array<string> entries = Directory.listEntries(baseDir);
+        for (bytes i : [0, entries.len]) {
+            string name = entries[i];
+            if (!String.startsWith(name, "vex_watch_")) continue;
+            i32 pidVal = OsWatch.parsePidAfterPrefix(name);
+            if (pidVal <= 0 || pidVal == selfPid) continue;
+            bool dead = false;
+            #platform_macos {
+                if (MacOS.killPid(pidVal, 0) != 0 && OsWatch.rawErrno() == MacOS.ESRCH) {
+                    dead = true;
+                }
+            }
+            #platform_linux {
+                if (Linux.killPid(pidVal, 0) != 0 && OsWatch.rawErrno() == Linux.ESRCH) {
+                    dead = true;
+                }
+            }
+            if (dead) {
+                (fn) OsWatch.removeTree(OsWatch.joinPath(baseDir, name));
+            }
+        }
+    }
+
+    /**
+     * Returns the host temporary directory path without trailing slashes.
+     *
+     * @return temporary directory path
+     */
+    string tempDir() {
+        #platform_macos {
+            string env = MacOS.getEnv("TMPDIR");
+            if (env.len > 0) return OsWatch.trimTrailingSlash(env);
+            return "/tmp";
+        }
+        #platform_linux {
+            string env = Linux.getEnv("TMPDIR");
+            if (env.len > 0) return OsWatch.trimTrailingSlash(env);
+            return "/tmp";
+        }
+        #platform_windows {
+            array<u8> buf = Array(1024);
+            u32 n = Windows.tempPath(1023, RawAbi.bufferAddress(buf));
+            if (n > 0) {
+                string s = OsWatch.cstrFromBytes(buf.view(), 0, (bytes) n);
+                if (s.len > 0) return OsWatch.trimTrailingSlash(s);
+            }
+            return "C:\\Temp";
+        }
+        return "/tmp";
+    }
+
+    /**
+     * Returns the current OS process ID.
+     *
+     * @return process ID
+     */
+    i32 pid() {
+        #platform_macos {
+            return MacOS.processId();
+        }
+        #platform_linux {
+            return Linux.processId();
+        }
+        #platform_windows {
+            return (i32) Windows.processId();
+        }
+        return 0;
+    }
+
+    /**
+     * Claims a slot in the macOS `FSEvents` active-watcher callback table.
+     *
+     * @param w watcher instance to register
+     * @return claimed slot index (`0..255`), or `MAX_ACTIVE` if full
+     */
+    private bytes registerWatcher(OsWatch w) {
+        OsWatch.lockTable();
+        if (activeWatchers.len == 0) {
+            activeWatchers = Array(MAX_ACTIVE);
+            for (bytes i : [0, MAX_ACTIVE]) {
+                if (i < activeWatchers.len) {
+                    activeWatchers[i] = FileEventSlot();
+                }
+            }
+        }
+        bytes chosen = MAX_ACTIVE;
+        for (bytes i : [0, MAX_ACTIVE]) {
+            if (i < activeWatchers.len) {
+                FileEventSlot s = activeWatchers[i];
+                if (s && s.active == 0) {
+                    s.target = (any) w;
+                    s.active = 1;
+                    chosen = i;
+                    break;
+                }
+            }
+        }
+        OsWatch.unlockTable();
+        return chosen;
+    }
+
+    /**
+     * Releases a previously claimed slot in the active-watcher table.
+     *
+     * @param slot slot index to clear
+     */
+    private fn releaseWatcher(bytes slot) {
+        if (slot >= MAX_ACTIVE) return;
+        OsWatch.lockTable();
+        if (slot < activeWatchers.len) {
+            FileEventSlot s = activeWatchers[slot];
+            if (s) {
+                s.active = 0;
+                s.target = null;
+            }
+        }
+        OsWatch.unlockTable();
+    }
+
+    /**
+     * Looks up a registered watcher from the active-watcher table.
+     *
+     * @param slot slot index
+     * @return registered `OsWatch`, or `null` if inactive
+     */
+    private OsWatch lookupWatcher(bytes slot) {
+        OsWatch found;
+        if (slot >= MAX_ACTIVE) return found;
+        OsWatch.lockTable();
+        if (slot < activeWatchers.len) {
+            FileEventSlot s = activeWatchers[slot];
+            if (s && s.active != 0 && s.target) {
+                found = (OsWatch) s.target;
+            }
+        }
+        OsWatch.unlockTable();
+        return found;
+    }
+
+    /**
+     * Hands the spawning watcher's table slot to a freshly started monitor
+     * thread (OS thread entry points cannot receive class handles directly).
+     *
+     * @return the watcher that spawned the calling thread, or `null`
+     */
+    private OsWatch takeSpawn() {
+        bytes slot = (bytes) spawnSlot;
+        OsWatch w = OsWatch.lookupWatcher(slot);
+        spawnPicked = 1;
+        return w;
+    }
+
+    /**
+     * Spawns `entry` as this watcher's background monitor thread and waits
+     * until the thread has resolved its watcher from the active-watcher table.
+     *
+     * @param self  watcher instance
+     * @param entry monitor loop entry point
+     * @return true when the thread was started
+     */
+    private bool spawnBg(self, fn(any) entry) {
+        if (self.cbSlot >= MAX_ACTIVE) {
+            self.cbSlot = OsWatch.registerWatcher(self);
+        }
+        if (self.cbSlot >= MAX_ACTIVE) {
+            self.lastError = "active watcher limit reached";
+            return false;
+        }
+        u64 t = spawnLockTicket++;
+        while (spawnLockServing != t) {
+        }
+        spawnSlot = (u64) self.cbSlot;
+        spawnPicked = 0;
+        self.bgThread = Thread(entry, null);
+        self.hasBgThread = true;
+        while ((i32) spawnPicked == 0 && self.bgThread.isAlive()) {
+            Thread.yield();
+        }
+        spawnLockServing++;
+        return true;
+    }
+
+    /**
+     * No-op function pointer passed to `MacOS.dispatchSyncFn` to drain a GCD queue.
+     *
+     * @param unused ignored context pointer
+     */
+    private fn noopDispatch(u64 unused) {
+        if (unused == 18446744073709551615) {
+            return;
+        }
+    }
+
+    /**
+     * Acquires this watcher's internal spinlock.
+     *
+     * @param self watcher instance
+     */
+    private fn acquireLock(self) {
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+    }
+
+    /**
+     * Releases this watcher's internal spinlock.
+     *
+     * @param self watcher instance
+     */
+    private fn releaseLock(self) {
+        SpinLock.unlock(self.lock);
+    }
+
+    /**
+     * Ensures the bounded circular ring has capacity for one more entry (caller holds lock).
+     *
+     * @param self watcher instance
+     * @return true if capacity is available
+     */
+    private bool ringEnsureLocked(self) {
+        if (self.ringCap > 0 && self.count < self.ringCap) {
+            return true;
+        }
+        if (self.ringCap >= RING_MAX_CAP) {
+            return false;
+        }
+        bytes oldCap = self.ringCap;
+        bytes nextCap = oldCap == 0 ? RING_INIT_CAP : oldCap * 2;
+        if (nextCap > RING_MAX_CAP) {
+            nextCap = RING_MAX_CAP;
+        }
+        if (nextCap == 0) {
+            return false;
+        }
+        array<OsWatchSlot> nextRing = Array(nextCap);
+        if (oldCap > 0) {
+            for (bytes i : [0, self.count]) {
+                bytes srcIdx = (self.head + i) % oldCap;
+                if (srcIdx < self.ring.len && i < nextRing.len) {
+                    nextRing[i] = self.ring[srcIdx];
+                }
+            }
+        }
+        for (bytes i : [self.count, nextCap]) {
+            if (i < nextRing.len) {
+                nextRing[i] = OsWatchSlot();
+            }
+        }
+        self.ring = nextRing;
+        self.ringCap = nextCap;
+        self.head = 0;
+        self.tail = self.count % nextCap;
+        return true;
+    }
+
+    /**
+     * Appends one raw OS event into the bounded circular ring (caller holds lock).
+     *
+     * @param self     watcher instance
+     * @param kind     numeric kind (`1..8`)
+     * @param isDir    true if directory
+     * @param tsMs     observation timestamp in Unix epoch ms
+     * @param inode    OS inode (`0` if unknown)
+     * @param path     affected absolute path
+     * @param prevPath previous absolute path on rename/move (or `""`)
+     * @return true if enqueued (caller should call `hubWake` after releasing lock)
+     */
+    private bool pushLocked(self, i32 kind, bool isDir, i64 tsMs, u64 inode, string path, string prevPath) {
+        if (self.singleFileMode && kind != 7 && kind != 8 && kind != 6) {
+            if (isDir || path.len == 0) {
+                return false;
+            }
+            string base = OsWatch.baseName(path);
+            if (!String.equals(base, self.targetFileName)) {
+                return false;
+            }
+        }
+        if (!self.ringEnsureLocked()) {
+            self.droppedCount = self.droppedCount + 1;
+            return false;
+        }
+        if (self.tail < self.ring.len) {
+            OsWatchSlot slot = self.ring[self.tail];
+            if (!slot) {
+                slot = OsWatchSlot();
+                self.ring[self.tail] = slot;
+            }
+            slot.kind = kind;
+            slot.isDir = isDir;
+            slot.timestampMs = tsMs;
+            slot.inode = inode;
+            slot.path = path;
+            slot.prevPath = prevPath;
+        }
+        bytes cap = self.ringCap;
+        if (cap == 0) {
+            return false;
+        }
+        self.tail = (self.tail + 1) % cap;
+        self.count = self.count + 1;
+        return true;
+    }
+
+    /**
+     * Plain C-ABI callback invoked directly by macOS `FSEvents` on the stream's GCD queue.
+     *
+     * @param streamRef  opaque `FSEventStreamRef`
+     * @param clientInfo 1-based slot index into `activeWatchers`
+     * @param numEvents  number of events in this batch
+     * @param pathsAddr  raw `char **` array of NUL-terminated UTF-8 paths
+     * @param flagsAddr  raw `uint32_t *` array of `FSEventStreamEventFlags`
+     * @param idsAddr    raw `uint64_t *` array of event IDs
+     */
+    private fn fsEventsCallback(u64 streamRef, u64 clientInfo, bytes numEvents, u64 pathsAddr, u64 flagsAddr, u64 idsAddr) {
+        if (streamRef == 0 && idsAddr == 0) return;
+        if (clientInfo == 0 || numEvents == 0 || pathsAddr == 0 || flagsAddr == 0) return;
+        bytes slot = (bytes) (clientInfo - 1);
+        OsWatch w = OsWatch.lookupWatcher(slot);
+        if (!w) return;
+
+        #platform_macos {
+            i64 nowMs = System.currentTimeMillis();
+            bool anyPushed = false;
+            array<u8> ptrScratch = Array(8);
+            u64 ptrScratchAddr = RawAbi.bufferAddress(ptrScratch);
+
+            w.acquireLock();
+            for (bytes i : [0, numEvents]) {
+                (fn) MacOS.copyMemory(ptrScratchAddr, pathsAddr + (u64) (i * 8), 8);
+                u64 cstrPtr = OsWatch.readU64Le(ptrScratch.view(), 0);
+                string p = OsWatch.readCStringPtr(cstrPtr);
+                u32 f = (u32) RawAbi.readI32(flagsAddr + (u64) (i * 4));
+
+                if (!w.recursive && p.len > 0) {
+                    bytes rlen = w.rootPath.len;
+                    if (p.len > rlen && String.startsWith(p, w.rootPath) && (u8) p[rlen] == 47) {
+                        bool hasSubSlash = false;
+                        for (bytes k : [rlen + 1, p.len]) {
+                            if ((u8) p[k] == 47) {
+                                hasSubSlash = true;
+                                break;
+                            }
+                        }
+                        if (hasSubSlash) continue;
+                    }
+                }
+
+                bool isDir = (f & MacOSWatch.FLAG_ITEM_IS_DIR) != 0;
+                bool exists = p.len > 0 && MacOS.accessPath(p, 0) == 0;
+                u64 ino = 0;
+                if (exists) {
+                    ino = System.fileInode(p);
+                    if (Directory.exists(p)) {
+                        isDir = true;
+                    }
+                }
+
+                i32 kind = 2;
+                u32 overflowMask = MacOSWatch.FLAG_MUST_SCAN | MacOSWatch.FLAG_USER_DROPPED | MacOSWatch.FLAG_KERNEL_DROPPED;
+                u32 metaMask = MacOSWatch.FLAG_ITEM_INODE_META | MacOSWatch.FLAG_ITEM_CHANGE_OWNER | MacOSWatch.FLAG_ITEM_XATTR_MOD;
+                if ((f & overflowMask) != 0) {
+                    kind = 6;
+                } else if ((f & MacOSWatch.FLAG_ITEM_RENAMED) != 0) {
+                    kind = exists ? 4 : 3;
+                } else if ((f & MacOSWatch.FLAG_ITEM_REMOVED) != 0 && !exists) {
+                    kind = 3;
+                } else if ((f & MacOSWatch.FLAG_ITEM_CREATED) != 0 && (f & MacOSWatch.FLAG_ITEM_MODIFIED) == 0) {
+                    kind = 1;
+                } else if ((f & MacOSWatch.FLAG_ITEM_MODIFIED) != 0) {
+                    kind = 2;
+                } else if ((f & MacOSWatch.FLAG_ITEM_CREATED) != 0) {
+                    kind = 1;
+                } else if ((f & metaMask) != 0) {
+                    kind = 5;
+                }
+
+                if (w.pushLocked(kind, isDir, nowMs, ino, p, "")) {
+                    anyPushed = true;
+                }
+            }
+            w.releaseLock();
+            if (anyPushed) {
+                OsWatch.hubWake();
+            }
+        }
+    }
+
+    /**
+     * macOS `kqueue` background loop watching the root directory vnode for
+     * delete, rename (`F_GETPATH`), and attribute changes at 0% CPU.
+     *
+     * @param raw opaque `OsWatch` instance
+     */
+    private fn macRootKqueueLoop(any raw) {
+        OsWatch w = OsWatch.takeSpawn();
+        if (!w) return;
+
+        #platform_macos {
+            array<u8> outBuf = Array(64);
+            array<u8> pathBuf = Array(1024);
+            u64 outAddr = RawAbi.bufferAddress(outBuf);
+            u64 pathAddr = RawAbi.bufferAddress(pathBuf);
+            Kevent ev = Kevent();
+
+            while ((i32) w.stopReq == 0) {
+                i32 n = MacOS.keventPoll(w.rootKqFd, 0, 0, outAddr, 2, 0);
+                if ((i32) w.stopReq != 0 || n < 0) break;
+                for (i32 i : [0, n]) {
+                    bytes off = (bytes) i * Kevent.BYTE_SIZE;
+                    if (!ev.decodeFrom(outBuf.view(), off)) continue;
+                    if (ev.getUdata() == 2) {
+                        return;
+                    }
+                    if (ev.getUdata() == 1) {
+                        u32 ff = ev.getFflags();
+                        i64 nowMs = System.currentTimeMillis();
+                        bool pushed = false;
+                        if ((ff & Kevent.NOTE_DELETE) != 0) {
+                            w.acquireLock();
+                            pushed = w.pushLocked(7, true, nowMs, 0, w.rootPath, "");
+                            w.releaseLock();
+                        } else if ((ff & Kevent.NOTE_RENAME) != 0) {
+                            w.acquireLock();
+                            string oldRoot = w.rootPath;
+                            if (pathBuf.len > 0) pathBuf[0] = 0;
+                            if (MacOS.fileControl(w.rootDirFd, MacOS.F_GETPATH, (i64) pathAddr) == 0) {
+                                string newRoot = OsWatch.cstrFromBytes(pathBuf.view(), 0, 1024);
+                                newRoot = OsWatch.trimTrailingSlash(newRoot);
+                                if (newRoot.len > 0) {
+                                    w.rootPath = newRoot;
+                                }
+                            }
+                            pushed = w.pushLocked(8, true, nowMs, 0, w.rootPath, oldRoot);
+                            w.releaseLock();
+                        } else if ((ff & Kevent.NOTE_ATTRIB) != 0) {
+                            w.acquireLock();
+                            pushed = w.pushLocked(5, true, nowMs, 0, w.rootPath, "");
+                            w.releaseLock();
+                        }
+                        if (pushed) {
+                            OsWatch.hubWake();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Linux `inotify` reader loop blocked in `poll(2)` at 0% CPU.
+     *
+     * @param raw opaque `OsWatch` instance
+     */
+    private fn linuxInotifyLoop(any raw) {
+        OsWatch w = OsWatch.takeSpawn();
+        if (!w) return;
+
+        #platform_linux {
+            array<u8> pfds = Array(16);
+            array<u8> buf = Array(8192);
+            u64 pfdsAddr = RawAbi.bufferAddress(pfds);
+            u64 bufAddr = RawAbi.bufferAddress(buf);
+
+            while ((i32) w.stopReq == 0) {
+                OsWatch.writeU32Le(pfds.view(), 0, (u32) w.inotifyFd);
+                OsWatch.writeI16Le(pfds.view(), 4, (i16) Linux.POLLIN);
+                OsWatch.writeI16Le(pfds.view(), 6, 0);
+                OsWatch.writeU32Le(pfds.view(), 8, (u32) w.wakePipeRd);
+                OsWatch.writeI16Le(pfds.view(), 12, (i16) Linux.POLLIN);
+                OsWatch.writeI16Le(pfds.view(), 14, 0);
+
+                i32 rc = Linux.pollFds(pfdsAddr, 2, 250);
+                if ((i32) w.stopReq != 0) break;
+                if (rc <= 0) continue;
+
+                u16 rev0 = OsWatch.readU16Le(pfds.view(), 6);
+                if ((rev0 & (u16) Linux.POLLIN) == 0) continue;
+
+                i64 got = Linux.readFd(w.inotifyFd, bufAddr, buf.len);
+                if (got <= 0) continue;
+
+                i64 nowMs = System.currentTimeMillis();
+                bool anyPushed = false;
+                w.acquireLock();
+                bytes off = 0;
+                bytes total = (bytes) got;
+                while (off + 16 <= total) {
+                    u32 mask = OsWatch.readU32Le(buf.view(), off + 4);
+                    u32 nameLen = OsWatch.readU32Le(buf.view(), off + 12);
+                    string full = w.rootPath;
+                    if (nameLen > 0 && off + 16 + (bytes) nameLen <= total) {
+                        string nm = OsWatch.cstrFromBytes(buf.view(), off + 16, (bytes) nameLen);
+                        if (nm.len > 0) {
+                            full = OsWatch.joinPath(w.rootPath, nm);
+                        }
+                    }
+                    off = off + 16 + (bytes) nameLen;
+
+                    bool isDir = (mask & Linux.IN_ISDIR) != 0;
+                    i32 kind = 2;
+                    if ((mask & Linux.IN_Q_OVERFLOW) != 0) {
+                        kind = 6;
+                    } else if ((mask & Linux.IN_DELETE_SELF) != 0) {
+                        kind = 7;
+                        isDir = true;
+                    } else if ((mask & Linux.IN_MOVE_SELF) != 0) {
+                        kind = 8;
+                        isDir = true;
+                    } else if ((mask & (Linux.IN_DELETE | Linux.IN_MOVED_FROM)) != 0) {
+                        kind = 3;
+                    } else if ((mask & Linux.IN_MOVED_TO) != 0) {
+                        kind = 4;
+                    } else if ((mask & Linux.IN_CREATE) != 0) {
+                        kind = 1;
+                    } else if ((mask & Linux.IN_ATTRIB) != 0) {
+                        kind = 5;
+                    }
+                    u64 ino = System.fileInode(full);
+                    if (w.pushLocked(kind, isDir, nowMs, ino, full, "")) {
+                        anyPushed = true;
+                    }
+                }
+                w.releaseLock();
+                if (anyPushed) {
+                    OsWatch.hubWake();
+                }
+            }
+        }
+    }
+
+    /**
+     * Windows `ReadDirectoryChangesW` monitor loop decoding `FILE_NOTIFY_INFORMATION`.
+     *
+     * @param raw opaque `OsWatch` instance
+     */
+    private fn winWatchLoop(any raw) {
+        OsWatch w = OsWatch.takeSpawn();
+        if (!w) return;
+
+        #platform_windows {
+            array<u8> buf = Array(16384);
+            array<u8> gotBuf = Array(4);
+            u64 bufAddr = RawAbi.bufferAddress(buf);
+            u64 gotAddr = RawAbi.bufferAddress(gotBuf);
+            u32 filter = 1 | 2 | 4 | 8 | 16 | 64;
+
+            while ((i32) w.stopReq == 0) {
+                bool ok = Windows.readDirectoryChanges(w.winDirHandle, bufAddr, 16384, w.recursive, filter, gotAddr);
+                if ((i32) w.stopReq != 0 || !ok) break;
+                u32 total = OsWatch.readU32Le(gotBuf.view(), 0);
+                if (total < 12) continue;
+
+                i64 nowMs = System.currentTimeMillis();
+                bool anyPushed = false;
+                w.acquireLock();
+                bytes off = 0;
+                while (off + 12 <= (bytes) total) {
+                    u32 nextOff = OsWatch.readU32Le(buf.view(), off);
+                    u32 action = OsWatch.readU32Le(buf.view(), off + 4);
+                    u32 nameBytes = OsWatch.readU32Le(buf.view(), off + 8);
+                    bytes charsN = (bytes) (nameBytes / 2);
+                    array<utf8> nameOut = Array(charsN > 0 ? charsN : 1);
+                    bytes written = 0;
+                    for (bytes ci : [0, charsN]) {
+                        bytes pOff = off + 12 + ci * 2;
+                        if (pOff + 2 > buf.len || written >= nameOut.len) break;
+                        u16 ch = OsWatch.readU16Le(buf.view(), pOff);
+                        u8 b = ch == 92 ? 47 : (ch < 128 ? (u8) ch : 63);
+                        nameOut[written] = (utf8) b;
+                        written = written + 1;
+                    }
+                    string rel = "";
+                    if (written > 0 && written <= nameOut.len) {
+                        rel = UTF8.toString(nameOut[0, written]);
+                    }
+                    string full = rel.len > 0 ? OsWatch.joinPath(w.rootPath, rel) : w.rootPath;
+                    bool isDir = Directory.exists(full);
+                    i32 kind = 2;
+                    switch (action) {
+                        case 1: kind = 1;
+                        case 2, 4: kind = 3;
+                        case 3: kind = 2;
+                        case 5: kind = 4;
+                        else: kind = 2;
+                    }
+                    if (w.pushLocked(kind, isDir, nowMs, 0, full, "")) {
+                        anyPushed = true;
+                    }
+                    if (nextOff == 0) break;
+                    off = off + (bytes) nextOff;
+                }
+                w.releaseLock();
+                if (anyPushed) {
+                    OsWatch.hubWake();
+                }
+            }
+        }
+    }
+
+    /**
+     * Private constructor initializing an `OsWatch` instance.
+     *
+     * @param valid          whether target directory exists
+     * @param rootPath       canonical root directory path
+     * @param targetFileName single-file basename filter (or `""`)
+     * @param latencyMs      coalescing latency in milliseconds
+     * @param recursive      true for recursive subtree watching
+     * @param singleFileMode true when watching a single file
+     */
+    private construct(bool valid, string rootPath, string targetFileName, u32 latencyMs, bool recursive, bool singleFileMode) {
+        self.valid = valid;
+        self.rootPath = rootPath;
+        self.targetFileName = targetFileName;
+        self.lastError = "";
+        self.latencyMs = latencyMs > 0 ? latencyMs : 80;
+        self.recursive = recursive;
+        self.singleFileMode = singleFileMode;
+        self.running = false;
+        self.droppedCount = 0;
+        self.ring = Array(0);
+        self.ringCap = 0;
+        self.head = 0;
+        self.tail = 0;
+        self.count = 0;
+        self.current = OsWatchSlot();
+        self.hasCurrent = false;
+        self.lock = SpinLock();
+        self.cbSlot = MAX_ACTIVE;
+        self.fsStream = 0;
+        self.fsQueue = 0;
+        self.rootDirFd = -1;
+        self.rootKqFd = -1;
+        self.wakePipeRd = -1;
+        self.wakePipeWr = -1;
+        self.inotifyFd = -1;
+        self.watchDesc = -1;
+        self.winDirHandle = 0;
+        self.hasBgThread = false;
+        self.stopReq = 0;
+        self.closed = false;
+    }
+
+    /**
+     * Creates an `OsWatch` configured to watch a directory tree.
+     *
+     * @param rootPath  existing directory path
+     * @param latencyMs OS event coalescing latency in milliseconds
+     * @param recursive true to watch subdirectories recursively
+     * @return new `OsWatch` instance (`isValid() == false` if `rootPath` is not a directory)
+     */
+    OsWatch createDir(string rootPath, u32 latencyMs, bool recursive) {
+        if (rootPath.len == 0 || !Directory.exists(rootPath)) {
+            return OsWatch(false, "", "", latencyMs, recursive, false);
+        }
+        string canon = OsWatch.canonicalDir(rootPath);
+        return OsWatch(true, canon, "", latencyMs, recursive, false);
+    }
+
+    /**
+     * Creates an `OsWatch` configured to watch a single file via its parent directory.
+     *
+     * @param filePath  path to the individual file to watch
+     * @param latencyMs OS event coalescing latency in milliseconds
+     * @return new `OsWatch` instance (`isValid() == false` if parent directory does not exist)
+     */
+    OsWatch createFile(string filePath, u32 latencyMs) {
+        if (filePath.len == 0) {
+            return OsWatch(false, "", "", latencyMs, false, true);
+        }
+        bytes n = filePath.len;
+        bool hasSlash = false;
+        bytes slashIdx = 0;
+        for (bytes i = n; i > 0; i--) {
+            bytes idx = i - 1;
+            if (idx < filePath.len && ((u8) filePath[idx] == 47 || (u8) filePath[idx] == 92)) {
+                hasSlash = true;
+                slashIdx = idx;
+                break;
+            }
+        }
+        string parent = ".";
+        string name = filePath;
+        if (hasSlash) {
+            parent = slashIdx == 0 ? "/" : OsWatch.toCString(String.substring(filePath, 0, slashIdx));
+            name = (slashIdx + 1 < n) ? OsWatch.toCString(String.substring(filePath, slashIdx + 1, n)) : "";
+        }
+        if (name.len == 0 || !Directory.exists(parent)) {
+            return OsWatch(false, "", "", latencyMs, false, true);
+        }
+        string canonParent = OsWatch.canonicalDir(parent);
+        return OsWatch(true, canonParent, name, latencyMs, false, true);
+    }
+
+    /** @param self watcher instance @return true when constructed on an existing directory and not closed */
+    bool isValid(self) { return self.valid && !self.closed; }
+
+    /** @param self watcher instance @return true while OS stream is actively delivering events */
+    bool isRunning(self) { return self.running && !self.closed; }
+
+    /** @param self watcher instance @return number of unread events currently queued in the ring */
+    u64 pendingCount(self) {
+        self.acquireLock();
+        u64 c = (u64) self.count;
+        self.releaseLock();
+        return c;
+    }
+
+    /** @param self watcher instance @return total number of events dropped due to ring overflow */
+    u64 droppedCount(self) {
+        self.acquireLock();
+        u64 d = self.droppedCount;
+        self.releaseLock();
+        return d;
+    }
+
+    /** @param self watcher instance @return current canonical watched root directory path */
+    string rootPath(self) {
+        self.acquireLock();
+        string r = self.rootPath;
+        self.releaseLock();
+        return r;
+    }
+
+    /** @param self watcher instance @return most recent OS error message or `""` */
+    string lastError(self) { return self.lastError; }
+
+    /**
+     * Pops the next queued OS event into `current` for inspection via `event*` getters.
+     *
+     * @param self watcher instance
+     * @return true if an event was popped, false if ring is empty
+     */
+    bool poll(self) {
+        self.acquireLock();
+        if (self.count == 0 || self.ringCap == 0) {
+            self.hasCurrent = false;
+            self.releaseLock();
+            return false;
+        }
+        if (self.head < self.ring.len) {
+            OsWatchSlot s = self.ring[self.head];
+            if (s) {
+                self.current.kind = s.kind;
+                self.current.isDir = s.isDir;
+                self.current.timestampMs = s.timestampMs;
+                self.current.inode = s.inode;
+                self.current.path = s.path;
+                self.current.prevPath = s.prevPath;
+            }
+        }
+        self.head = (self.head + 1) % self.ringCap;
+        self.count = self.count - 1;
+        self.hasCurrent = true;
+        self.releaseLock();
+        return true;
+    }
+
+    /** @param self watcher instance @return event kind code (`1..8`) of the last polled event */
+    i32 eventKind(self) { return self.hasCurrent ? self.current.kind : 0; }
+
+    /** @param self watcher instance @return absolute path of the last polled event */
+    string eventPath(self) { return self.hasCurrent ? self.current.path : ""; }
+
+    /** @param self watcher instance @return previous absolute path on rename/move (or `""`) */
+    string eventPrevPath(self) { return self.hasCurrent ? self.current.prevPath : ""; }
+
+    /** @param self watcher instance @return true when the last polled event targeted a directory */
+    bool eventIsDir(self) { return self.hasCurrent ? self.current.isDir : false; }
+
+    /** @param self watcher instance @return observation timestamp in epoch ms of the last polled event */
+    i64 eventTimestampMs(self) { return self.hasCurrent ? self.current.timestampMs : 0; }
+
+    /** @param self watcher instance @return OS inode of the last polled event (`0` if unavailable) */
+    u64 eventInode(self) { return self.hasCurrent ? self.current.inode : 0; }
+
+    /**
+     * Starts the native OS watcher stream and root-directory monitor.
+     *
+     * @param self watcher instance
+     * @return true when started cleanly (or already running)
+     */
+    bool start(self) {
+        if (!self.valid || self.closed) return false;
+        if (self.running) return true;
+
+        #platform_macos {
+            bytes slot = OsWatch.registerWatcher(self);
+            if (slot >= MAX_ACTIVE) {
+                self.lastError = "active watcher limit reached";
+                return false;
+            }
+            u64 cfPath = MacOSWatch.cfStringUtf8(self.rootPath);
+            if (cfPath == 0) {
+                OsWatch.releaseWatcher(slot);
+                self.lastError = "CFStringCreateWithCString failed";
+                return false;
+            }
+            array<u8> ptrBuf = Array(8);
+            OsWatch.writeU64Le(ptrBuf.view(), 0, cfPath);
+            u64 pathsArr = MacOSWatch.cfArray(RawAbi.bufferAddress(ptrBuf), 1);
+            if (pathsArr == 0) {
+                MacOSWatch.cfRelease(cfPath);
+                OsWatch.releaseWatcher(slot);
+                self.lastError = "CFArrayCreate failed";
+                return false;
+            }
+
+            array<u8> ctxBuf = Array(40);
+            OsWatch.writeU64Le(ctxBuf.view(), 8, (u64) (slot + 1));
+            f64 latSec = (f64) self.latencyMs / 1000.0;
+            u32 flags = MacOSWatch.CREATE_FILE_EVENTS | MacOSWatch.CREATE_NO_DEFER;
+            u64 stream = MacOSWatch.streamCreate(
+                OsWatch::fsEventsCallback,
+                RawAbi.bufferAddress(ctxBuf),
+                pathsArr,
+                latSec,
+                flags
+            );
+            MacOSWatch.cfRelease(pathsArr);
+            MacOSWatch.cfRelease(cfPath);
+            if (stream == 0) {
+                OsWatch.releaseWatcher(slot);
+                self.lastError = "FSEventStreamCreate failed";
+                return false;
+            }
+
+            u64 q = MacOS.dispatchQueueCreate("vex.io.oswatch", 0);
+            if (q == 0) {
+                MacOSWatch.streamDestroy(stream);
+                OsWatch.releaseWatcher(slot);
+                self.lastError = "dispatch_queue_create failed";
+                return false;
+            }
+            MacOSWatch.streamSetQueue(stream, q);
+            if (!MacOSWatch.streamStart(stream)) {
+                MacOSWatch.streamDestroy(stream);
+                MacOS.dispatchRelease(q);
+                OsWatch.releaseWatcher(slot);
+                self.lastError = "FSEventStreamStart failed";
+                return false;
+            }
+            self.cbSlot = slot;
+            self.fsStream = stream;
+            self.fsQueue = q;
+
+            if (!self.singleFileMode) {
+                i32 vfd = MacOS.openFile(self.rootPath, MacOS.O_EVTONLY | MacOS.O_CLOEXEC, 0);
+                i32 kq = vfd >= 0 ? MacOS.createKqueue() : -1;
+                array<u8> pFds = Array(8);
+                bool pipeOk = kq >= 0 && MacOS.createPipe(RawAbi.bufferAddress(pFds)) == 0;
+                if (pipeOk) {
+                    i32 pRd = (i32) OsWatch.readU32Le(pFds.view(), 0);
+                    i32 pWr = (i32) OsWatch.readU32Le(pFds.view(), 4);
+                    u32 vnodeNotes = Kevent.NOTE_DELETE | Kevent.NOTE_RENAME | Kevent.NOTE_ATTRIB;
+                    Kevent ev1 = Kevent((u64) vfd, Kevent.EVFILT_VNODE, Kevent.EV_ADD | Kevent.EV_CLEAR, vnodeNotes, 0, 1);
+                    Kevent ev2 = Kevent((u64) pRd, Kevent.EVFILT_READ, Kevent.EV_ADD | Kevent.EV_CLEAR, 0, 0, 2);
+                    array<u8> chg = Array(64);
+                    (fn) ev1.encodeInto(chg.view(), 0);
+                    (fn) ev2.encodeInto(chg.view(), Kevent.BYTE_SIZE);
+                    if (MacOS.keventPoll(kq, RawAbi.bufferAddress(chg), 2, 0, 0, 0) >= 0) {
+                        self.rootDirFd = vfd;
+                        self.rootKqFd = kq;
+                        self.wakePipeRd = pRd;
+                        self.wakePipeWr = pWr;
+                        self.stopReq = 0;
+                        (fn) self.spawnBg(OsWatch::macRootKqueueLoop);
+                    } else {
+                        (fn) MacOS.closeFd(pRd);
+                        (fn) MacOS.closeFd(pWr);
+                        (fn) MacOS.closeFd(kq);
+                        (fn) MacOS.closeFd(vfd);
+                    }
+                } else {
+                    if (kq >= 0) (fn) MacOS.closeFd(kq);
+                    if (vfd >= 0) (fn) MacOS.closeFd(vfd);
+                }
+            }
+
+            self.running = true;
+            self.lastError = "";
+            return true;
+        }
+
+        #platform_linux {
+            i32 ifd = Linux.createInotify(Linux.IN_NONBLOCK | Linux.IN_CLOEXEC);
+            if (ifd < 0) {
+                self.lastError = "inotify_init1 failed";
+                return false;
+            }
+            u32 mask = Linux.IN_CREATE | Linux.IN_MODIFY | Linux.IN_CLOSE_WRITE | Linux.IN_DELETE | Linux.IN_MOVED_FROM | Linux.IN_MOVED_TO | Linux.IN_ATTRIB | Linux.IN_DELETE_SELF | Linux.IN_MOVE_SELF;
+            i32 wd = Linux.inotifyAddWatch(ifd, self.rootPath, mask);
+            if (wd < 0) {
+                (fn) Linux.closeFd(ifd);
+                self.lastError = "inotify_add_watch failed";
+                return false;
+            }
+            array<u8> pFds = Array(8);
+            if (Linux.createPipe(RawAbi.bufferAddress(pFds), Linux.O_NONBLOCK | Linux.O_CLOEXEC) != 0) {
+                (fn) Linux.closeFd(ifd);
+                self.lastError = "pipe2 failed";
+                return false;
+            }
+            self.inotifyFd = ifd;
+            self.watchDesc = wd;
+            self.wakePipeRd = (i32) OsWatch.readU32Le(pFds.view(), 0);
+            self.wakePipeWr = (i32) OsWatch.readU32Le(pFds.view(), 4);
+            self.stopReq = 0;
+            (fn) self.spawnBg(OsWatch::linuxInotifyLoop);
+            self.running = true;
+            self.lastError = "";
+            return true;
+        }
+
+        #platform_windows {
+            u64 h = Windows.openDirHandle(self.rootPath);
+            if (h == 0 || h == Windows.INVALID_HANDLE_VALUE) {
+                self.lastError = "CreateFileA directory open failed";
+                return false;
+            }
+            self.winDirHandle = h;
+            self.stopReq = 0;
+            (fn) self.spawnBg(OsWatch::winWatchLoop);
+            self.running = true;
+            self.lastError = "";
+            return true;
+        }
+
+        self.lastError = "file watching unsupported on this platform";
+        return false;
+    }
+
+    /**
+     * Stops the OS watcher stream, drains all in-flight callbacks, and joins
+     * any background monitor thread cleanly.
+     *
+     * @param self watcher instance
+     */
+    fn stop(self) {
+        if (!self.running) return;
+
+        #platform_macos {
+            self.stopReq = 1;
+            if (self.wakePipeWr >= 0) {
+                array<u8> one = Array(1);
+                one[0] = 1;
+                (fn) MacOS.writeFd(self.wakePipeWr, RawAbi.bufferAddress(one), 1);
+            }
+            if (self.hasBgThread) {
+                self.hasBgThread = false;
+                (fn) self.bgThread.join();
+                Thread.close(self.bgThread);
+            }
+            if (self.wakePipeRd >= 0) {
+                (fn) MacOS.closeFd(self.wakePipeRd);
+                self.wakePipeRd = -1;
+            }
+            if (self.wakePipeWr >= 0) {
+                (fn) MacOS.closeFd(self.wakePipeWr);
+                self.wakePipeWr = -1;
+            }
+            if (self.rootDirFd >= 0) {
+                (fn) MacOS.closeFd(self.rootDirFd);
+                self.rootDirFd = -1;
+            }
+            if (self.rootKqFd >= 0) {
+                (fn) MacOS.closeFd(self.rootKqFd);
+                self.rootKqFd = -1;
+            }
+            if (self.fsStream != 0) {
+                MacOSWatch.streamDestroy(self.fsStream);
+                self.fsStream = 0;
+            }
+            if (self.fsQueue != 0) {
+                MacOS.dispatchSyncFn(self.fsQueue, 0, OsWatch::noopDispatch);
+                MacOS.dispatchRelease(self.fsQueue);
+                self.fsQueue = 0;
+            }
+        }
+
+        #platform_linux {
+            self.stopReq = 1;
+            if (self.wakePipeWr >= 0) {
+                array<u8> one = Array(1);
+                one[0] = 1;
+                (fn) Linux.writeFd(self.wakePipeWr, RawAbi.bufferAddress(one), 1);
+            }
+            if (self.hasBgThread) {
+                self.hasBgThread = false;
+                (fn) self.bgThread.join();
+                Thread.close(self.bgThread);
+            }
+            if (self.wakePipeRd >= 0) {
+                (fn) Linux.closeFd(self.wakePipeRd);
+                self.wakePipeRd = -1;
+            }
+            if (self.wakePipeWr >= 0) {
+                (fn) Linux.closeFd(self.wakePipeWr);
+                self.wakePipeWr = -1;
+            }
+            if (self.inotifyFd >= 0) {
+                (fn) Linux.closeFd(self.inotifyFd);
+                self.inotifyFd = -1;
+                self.watchDesc = -1;
+            }
+        }
+
+        #platform_windows {
+            self.stopReq = 1;
+            if (self.winDirHandle != 0 && self.winDirHandle != Windows.INVALID_HANDLE_VALUE) {
+                (fn) Windows.closeHandle(self.winDirHandle);
+                self.winDirHandle = 0;
+            }
+            if (self.hasBgThread) {
+                self.hasBgThread = false;
+                (fn) self.bgThread.join();
+                Thread.close(self.bgThread);
+            }
+        }
+
+        if (self.cbSlot < MAX_ACTIVE) {
+            OsWatch.releaseWatcher(self.cbSlot);
+            self.cbSlot = MAX_ACTIVE;
+        }
+        self.running = false;
+        OsWatch.hubWake();
+    }
+
+    /**
+     * Stops watching and releases owned ring and lock resources idempotently.
+     *
+     * @param self watcher instance
+     */
+    fn close(self) {
+        if (self.closed) return;
+        self.stop();
+        self.closed = true;
+        if (self.ring.len > 0) {
+            deconstruct(self.ring);
+            self.ring = Array(0);
+            self.ringCap = 0;
+        }
+        deconstruct(self.current);
+        deconstruct(self.lock);
+    }
+}

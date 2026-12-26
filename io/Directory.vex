@@ -53,16 +53,31 @@
  * deconstruct(dir);
  * ```
  *
- * @field path  filesystem path bound to this directory handle
- * @field valid true when the path existed as a directory when opened or created
+ * @field path           filesystem path bound to this directory handle
+ * @field valid          true when the path existed as a directory when opened or created
+ * @field relativePath   watcher-relative directory path on watch events (or `""`)
+ * @field previousPath   previous directory path on rename/move events (or `""`)
+ * @field inodeVal       recorded OS inode metadata (`0` if unpopulated)
+ * @field timestampMsVal event observation timestamp in Unix epoch ms (`0` if unpopulated)
+ * @field eventKindVal   watcher event kind code (`0` none, `1..8` `FileWatchKind` code)
+ * @field isRootDir      true when this event refers to the watched root directory itself
+ * @field deletedFlag    true when this directory was reported deleted
  * @see vex.io.File
+ * @see vex.io.DirectoryWatcher
  * @see vex.io.VexHome
  * @see vex.lang.System
  */
 class Directory {
     struct {
         string path,
-        bool valid
+        bool valid,
+        string relativePath,
+        string previousPath,
+        u64 inodeVal,
+        i64 timestampMsVal,
+        u8 eventKindVal,
+        bool isRootDir,
+        bool deletedFlag
     }
 
     /**
@@ -74,6 +89,40 @@ class Directory {
     private construct(string path, bool valid) {
         self.path = path;
         self.valid = valid;
+        self.relativePath = "";
+        self.previousPath = "";
+        self.inodeVal = 0;
+        self.timestampMsVal = 0;
+        self.eventKindVal = 0;
+        self.isRootDir = false;
+        self.deletedFlag = false;
+    }
+
+    /**
+     * Constructs a lightweight metadata-only `Directory` handle for a live
+     * directory change, rename/move, or deletion event.
+     *
+     * @param path           absolute directory path (new path on move/rename)
+     * @param relativePath   path relative to watch root (or `""` for root)
+     * @param previousPath   previous path on rename/move (or `""`)
+     * @param inodeVal       observed OS inode number
+     * @param timestampMsVal observation timestamp in Unix epoch ms
+     * @param eventKindVal   numeric watch event kind code
+     * @param isRootDir      true when this event targets the watched root directory
+     * @param deletedFlag    true when the directory was deleted
+     * @return metadata-only `Directory` handle
+     */
+    Directory fromEvent(string path, string relativePath, string previousPath, u64 inodeVal, i64 timestampMsVal, u8 eventKindVal, bool isRootDir, bool deletedFlag) {
+        bool alive = !deletedFlag && System.dirExists(path);
+        Directory d = Directory(path, alive);
+        d.relativePath = relativePath;
+        d.previousPath = previousPath;
+        d.inodeVal = inodeVal;
+        d.timestampMsVal = timestampMsVal;
+        d.eventKindVal = eventKindVal;
+        d.isRootDir = isRootDir;
+        d.deletedFlag = deletedFlag;
+        return d;
     }
 
     /**
@@ -118,6 +167,86 @@ class Directory {
      */
     string path(self) {
         return self.path;
+    }
+
+    /**
+     * Returns the watcher-relative directory path on watch events, or `""` for root/plain handles.
+     *
+     * @param self directory instance
+     * @return relative directory path string
+     */
+    string relativePath(self) {
+        return self.relativePath;
+    }
+
+    /**
+     * Returns the previous path when a directory was moved or renamed, or `""` otherwise.
+     *
+     * @param self directory instance
+     * @return previous directory path string
+     */
+    string previousPath(self) {
+        return self.previousPath;
+    }
+
+    /**
+     * Returns the recorded OS inode number for this directory event (`0` if unpopulated).
+     *
+     * @param self directory instance
+     * @return 64-bit inode identifier
+     */
+    u64 entryInode(self) {
+        return self.inodeVal;
+    }
+
+    /**
+     * Returns the observation timestamp in Unix epoch milliseconds (`0` for non-event handles).
+     *
+     * @param self directory instance
+     * @return observation timestamp in ms
+     */
+    i64 timestampMs(self) {
+        return self.timestampMsVal;
+    }
+
+    /**
+     * Returns the numeric watch event kind code (`0` for non-event handles).
+     *
+     * @param self directory instance
+     * @return watch event kind code
+     */
+    u8 eventKind(self) {
+        return self.eventKindVal;
+    }
+
+    /**
+     * Reports whether this directory handle represents the watched root directory itself.
+     *
+     * @param self directory instance
+     * @return true when targeting the watched root directory
+     */
+    bool isRoot(self) {
+        return self.isRootDir;
+    }
+
+    /**
+     * Reports whether this directory event represents deletion of the directory.
+     *
+     * @param self directory instance
+     * @return true when deleted
+     */
+    bool isDeleted(self) {
+        return self.deletedFlag;
+    }
+
+    /**
+     * Reports whether this directory event represents a move or rename.
+     *
+     * @param self directory instance
+     * @return true when moved or renamed
+     */
+    bool isMoved(self) {
+        return self.previousPath.len > 0 || self.eventKindVal == 4 || self.eventKindVal == 8;
     }
 
     /**

@@ -1,0 +1,68 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+/**
+ * Internal registration record stored inside `vex.io.FileEventThread` for a
+ * single active `DirectoryWatcher` or `FileWatcher`.
+ *
+ * Use `DirectoryWatcher` or `FileWatcher` rather than constructing
+ * `FileEventSlot` directly.
+ *
+ * How it works: holds the watcher's `bool(any)` pump trampoline, borrowed
+ * `any` target handle, active flag (`0`/`1`), and in-flight execution guard
+ * (`0`/`1`) so `FileEventThread.unregisterWatcher` can wait safely before
+ * watcher destruction.
+ *
+ * Memory, Ownership & `#hotcode`: allocated once per active slot in the
+ * bounded `FileEventThread` table; `target` is borrowed.
+ *
+ * Scope and Limitations:
+ * - Internal support record for `vex.io.FileEventThread`.
+ *
+ * Example:
+ * ```vex
+ * FileEventSlot slot = FileEventSlot();
+ * deconstruct(slot);
+ * ```
+ *
+ * @field pumpFn   watcher pump callback returning true while incremental seeding continues
+ * @field target   borrowed opaque watcher instance
+ * @field active   `1` when registered and eligible to run, `0` when free
+ * @field inFlight `1` while the dedicated file-event thread is executing `pumpFn`
+ * @see vex.io.FileEventThread
+ */
+class FileEventSlot {
+    struct {
+        bool(any) pumpFn,
+        any target,
+        u8 active,
+        i32 inFlight
+    }
+
+    /**
+     * Constructs an inactive `FileEventSlot`.
+     */
+    construct() {
+        self.pumpFn = null;
+        self.target = null;
+        self.active = 0;
+        self.inFlight = 0;
+    }
+}

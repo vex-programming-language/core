@@ -64,10 +64,24 @@
  * }
  * ```
  *
- * @field fd   OS file descriptor (`>= 0` when open, `-1` when closed)
- * @field path path string passed when opening the file
+ * @field fd              OS file descriptor (`>= 0` when open, `-1` when closed or lazy)
+ * @field path            filesystem path associated with this handle
+ * @field relativePath    watcher-relative path when emitted by a watcher (or `""`)
+ * @field previousPath    previous path on rename/move events (or `""`)
+ * @field oldSnapshotPath path to read-only `old` snapshot file on disk (or `""`)
+ * @field newSnapshotPath path to read-only `new` snapshot file on disk (or `""`)
+ * @field oldPinnedFd     borrowed pinned read-only fd for `old` snapshot (`-1` if unpinned)
+ * @field newPinnedFd     borrowed pinned read-only fd for `new` snapshot (`-1` if unpinned)
+ * @field historySeq      1-based snapshot history ID (`history<N>`, `0` if untracked)
+ * @field sizeBytes       recorded byte size metadata (`0` if unpopulated)
+ * @field inodeVal        recorded OS inode metadata (`0` if unpopulated)
+ * @field mtimeMsVal      recorded modification timestamp metadata in ms (`-1` if unpopulated)
+ * @field timestampMsVal  event observation timestamp in Unix epoch ms (`0` if unpopulated)
+ * @field eventKindVal    watcher event kind code (`0` none, `1..8` `FileWatchKind` code)
  * @see vex.error.IoError
  * @see vex.io.Directory
+ * @see vex.io.DirectoryWatcher
+ * @see vex.io.FileWatcher
  * @see vex.io.VexHome
  * @see vex.lang.System
  */
@@ -84,18 +98,95 @@ class File {
 
     struct {
         i32 fd,
-        string path
+        string path,
+        string relativePath,
+        string previousPath,
+        string oldSnapshotPath,
+        string newSnapshotPath,
+        i32 oldPinnedFd,
+        i32 newPinnedFd,
+        u64 historySeq,
+        u64 sizeBytes,
+        u64 inodeVal,
+        i64 mtimeMsVal,
+        i64 timestampMsVal,
+        u8 eventKindVal
     }
 
     /**
      * Private constructor backing `File.open`, `File.create`, and mode helpers.
      *
-     * @param fd   open OS file descriptor (or `-1` on failure)
+     * @param fd   open OS file descriptor (or `-1` on failure/lazy handle)
      * @param path filesystem path associated with this handle
      */
     private construct(i32 fd, string path) {
         self.fd = fd;
         self.path = path;
+        self.relativePath = "";
+        self.previousPath = "";
+        self.oldSnapshotPath = "";
+        self.newSnapshotPath = "";
+        self.oldPinnedFd = -1;
+        self.newPinnedFd = -1;
+        self.historySeq = 0;
+        self.sizeBytes = 0;
+        self.inodeVal = 0;
+        self.mtimeMsVal = -1;
+        self.timestampMsVal = 0;
+        self.eventKindVal = 0;
+    }
+
+    /**
+     * Creates a lightweight, lazy `File` reference for `path` without opening
+     * an OS file descriptor or reading file bytes into RAM.
+     *
+     * Call `getString(f)` to stream the contents lazily into a disk-backed
+     * `paged<string>`, or `File.openRead(f.path())` for streaming descriptor I/O.
+     *
+     * @param path filesystem path to reference
+     * @return lazy metadata-only `File` handle (`fd == -1`)
+     */
+    File fromPath(string path) {
+        return File(-1, path);
+    }
+
+    /**
+     * Constructs a lightweight metadata-only `File` handle representing a live
+     * filesystem watch event and its lazy disk-backed `old`/`new` snapshot paths.
+     *
+     * Zero file content bytes are loaded into RAM; callers inspect metadata in
+     * O(1) and invoke `getString`, `oldFile`, or `newFile` only when needed.
+     *
+     * @param path            absolute filesystem path
+     * @param relativePath    path relative to watch root
+     * @param previousPath    previous path on rename/move (or `""`)
+     * @param oldSnapshotPath disk path to `history<N>/old` snapshot (or `""`)
+     * @param newSnapshotPath disk path to `history<N>/new` snapshot (or `""`)
+     * @param oldPinnedFd     borrowed pinned read-only fd for `old` (`-1` if none)
+     * @param newPinnedFd     borrowed pinned read-only fd for `new` (`-1` if none)
+     * @param historySeq      1-based history sequence ID (`0` if untracked)
+     * @param sizeBytes       observed file size in bytes
+     * @param inodeVal        observed OS inode number
+     * @param mtimeMsVal      observed modification timestamp in epoch ms
+     * @param timestampMsVal  event observation timestamp in epoch ms
+     * @param eventKindVal    numeric watch event kind code
+     * @return metadata-only `File` handle
+     */
+    File fromEvent(string path, string relativePath, string previousPath, string oldSnapshotPath, string newSnapshotPath, i32 oldPinnedFd, i32 newPinnedFd, u64 historySeq, u64 sizeBytes, u64 inodeVal, i64 mtimeMsVal, i64 timestampMsVal, u8 eventKindVal) {
+        File f = File(-1, path);
+        f.relativePath = relativePath;
+        f.previousPath = previousPath;
+        f.oldSnapshotPath = oldSnapshotPath;
+        f.newSnapshotPath = newSnapshotPath;
+        f.oldPinnedFd = oldPinnedFd;
+        f.newPinnedFd = newPinnedFd;
+        f.historySeq = historySeq;
+        f.sizeBytes = sizeBytes;
+        f.inodeVal = inodeVal;
+        f.mtimeMsVal = mtimeMsVal;
+        f.timestampMsVal = timestampMsVal;
+        f.eventKindVal = eventKindVal;
+        return f;
     }
 
     /**
@@ -190,6 +281,266 @@ class File {
     }
 
     /**
+     * Returns the watcher-relative path for event-backed files, or `""` when unset.
+     *
+     * @param self file instance
+     * @return relative path string
+     */
+    string relativePath(self) {
+        return self.relativePath;
+    }
+
+    /**
+     * Returns the previous path for rename/move file events, or `""` otherwise.
+     *
+     * @param self file instance
+     * @return previous path string
+     */
+    string previousPath(self) {
+        return self.previousPath;
+    }
+
+    /**
+     * Returns the 1-based snapshot history ID (`history<N>`), or `0` if untracked.
+     *
+     * @param self file instance
+     * @return history sequence number
+     */
+    u64 historyId(self) {
+        return self.historySeq;
+    }
+
+    /**
+     * Returns the disk path to the read-only `old` snapshot file, or `""` if none.
+     *
+     * @param self file instance
+     * @return snapshot path string
+     */
+    string oldSnapshotPath(self) {
+        return self.oldSnapshotPath;
+    }
+
+    /**
+     * Returns the disk path to the read-only `new` snapshot file, or `""` if none.
+     *
+     * @param self file instance
+     * @return snapshot path string
+     */
+    string newSnapshotPath(self) {
+        return self.newSnapshotPath;
+    }
+
+    /**
+     * Reports whether this file handle carries a prior (`old`) disk snapshot.
+     *
+     * @param self file instance
+     * @return true when an `old` snapshot path or pinned fd is present
+     */
+    bool hasOldSnapshot(self) {
+        return self.oldSnapshotPath.len > 0 || self.oldPinnedFd >= 0;
+    }
+
+    /**
+     * Reports whether this file handle carries an updated (`new`) disk snapshot.
+     *
+     * @param self file instance
+     * @return true when a `new` snapshot path or pinned fd is present
+     */
+    bool hasNewSnapshot(self) {
+        return self.newSnapshotPath.len > 0 || self.newPinnedFd >= 0;
+    }
+
+    /**
+     * Returns the file size in bytes (using event metadata when present, or
+     * querying the OS otherwise).
+     *
+     * @param self file instance
+     * @return byte length (`0` if unavailable)
+     */
+    u64 size(self) {
+        if (self.eventKindVal != 0 || self.historySeq != 0) {
+            return self.sizeBytes;
+        }
+        string target = self.newSnapshotPath.len > 0 ? self.newSnapshotPath : self.path;
+        i64 sz = System.fileSize(target);
+        return sz > 0 ? (u64) sz : 0;
+    }
+
+    /**
+     * Returns the recorded OS inode metadata (or stats `path` if unpopulated).
+     *
+     * @param self file instance
+     * @return 64-bit OS inode number
+     */
+    u64 entryInode(self) {
+        if (self.inodeVal != 0) {
+            return self.inodeVal;
+        }
+        return System.fileInode(self.path);
+    }
+
+    /**
+     * Returns the recorded modification time in Unix epoch milliseconds (or
+     * stats `path` if unpopulated).
+     *
+     * @param self file instance
+     * @return modification time in milliseconds, or `-1` on error
+     */
+    i64 entryMtimeMs(self) {
+        if (self.mtimeMsVal >= 0) {
+            return self.mtimeMsVal;
+        }
+        return System.fileMtimeMs(self.path);
+    }
+
+    /**
+     * Returns the watch event observation timestamp in Unix epoch milliseconds.
+     *
+     * @param self file instance
+     * @return observation timestamp in milliseconds (`0` for non-event handles)
+     */
+    i64 timestampMs(self) {
+        return self.timestampMsVal;
+    }
+
+    /**
+     * Returns the numeric watch event kind code (`0` for non-event handles).
+     *
+     * @param self file instance
+     * @return watch event kind code
+     */
+    u8 eventKind(self) {
+        return self.eventKindVal;
+    }
+
+    /**
+     * Returns a lazy `File` handle pointing to the `old` disk snapshot captured
+     * before this modification (or a handle with empty path when none existed).
+     *
+     * @param self file instance
+     * @return lazy `File` handle for the previous version
+     */
+    File oldFile(self) {
+        File prev = File(-1, self.oldSnapshotPath);
+        prev.relativePath = self.relativePath;
+        prev.newSnapshotPath = self.oldSnapshotPath;
+        prev.newPinnedFd = self.oldPinnedFd;
+        prev.historySeq = self.historySeq;
+        return prev;
+    }
+
+    /**
+     * Returns a lazy `File` handle pointing to the `new` disk snapshot captured
+     * for this event (falling back to `self.path` when no snapshot path is set).
+     *
+     * @param self file instance
+     * @return lazy `File` handle for the updated version
+     */
+    File newFile(self) {
+        string target = self.newSnapshotPath.len > 0 ? self.newSnapshotPath : self.path;
+        File cur = File(-1, target);
+        cur.relativePath = self.relativePath;
+        cur.newSnapshotPath = self.newSnapshotPath;
+        cur.newPinnedFd = self.newPinnedFd;
+        cur.historySeq = self.historySeq;
+        cur.sizeBytes = self.sizeBytes;
+        cur.inodeVal = self.inodeVal;
+        cur.mtimeMsVal = self.mtimeMsVal;
+        return cur;
+    }
+
+    /**
+     * Converts the leading `count` bytes of `chunk` into a bounded transient UTF-8
+     * string so each chunk auto-releases on return without growing RAM.
+     *
+     * @param chunk source byte buffer
+     * @param count number of leading bytes in `chunk` to decode
+     * @return decoded UTF-8 chunk string
+     */
+    private string chunkToString(u8[] chunk, bytes count) {
+        if (count == 0 || count > chunk.len) {
+            return "";
+        }
+        array<utf8> chars = Array(count);
+        for (bytes i : [0, count]) {
+            if (i < chunk.len && i < chars.len) {
+                chars[i] = (utf8) chunk[i];
+            }
+        }
+        return UTF8.toString(chars.view());
+    }
+
+    /**
+     * Lazily loads this file (or its pinned disk snapshot) into an OS-paged
+     * `paged<string>` backed by an unlinked `MAP_SHARED` file, keeping bulk file
+     * bytes off the RAM heap until the caller reads or promotes them.
+     *
+     * Uses `newPinnedFd` when pinned (resilient even if external processes delete
+     * temporary directories), then an open `self.fd` via `pread` (without moving
+     * the descriptor cursor), and finally opens `newSnapshotPath` or `path`
+     * read-only. Returns `IoError` via `try<paged<string>>` on failure.
+     *
+     * @param self file instance
+     * @return `try<paged<string>>` holding disk-backed UTF-8 text or an `IoError`
+     */
+    try<paged<string>> getString(self) {
+        i64 srcFd = -1;
+        bool shouldClose = false;
+        string labelPath = self.newSnapshotPath.len > 0 ? self.newSnapshotPath : self.path;
+
+        if (self.newPinnedFd >= 0) {
+            srcFd = (i64) self.newPinnedFd;
+        } else if (self.fd >= 0) {
+            srcFd = (i64) self.fd;
+        } else {
+            if (labelPath.len == 0) {
+                return IoError(IoError.NOT_FOUND, "no file or snapshot path available", "");
+            }
+            srcFd = System.openFileMode(labelPath, 0);
+            if (srcFd < 0) {
+                i32 errCode = System.lastErrorCode();
+                return IoError.fromSystemCode(errCode, labelPath);
+            }
+            shouldClose = true;
+        }
+
+        paged<string> out;
+        array<u8> chunk = Array(65536);
+        i64 off = 0;
+        while (true) {
+            i64 got = System.preadFd(srcFd, chunk.view(), 65536, off);
+            if (got < 0) {
+                if (shouldClose) {
+                    System.closeFd(srcFd);
+                }
+                i32 errCode = System.lastErrorCode();
+                return IoError.fromSystemCode(errCode, labelPath);
+            }
+            if (got == 0) {
+                break;
+            }
+            (fn) Paged.append(out, File.chunkToString(chunk.view(), (bytes) got));
+            off = off + got;
+        }
+        if (shouldClose) {
+            System.closeFd(srcFd);
+        }
+        return out;
+    }
+
+    /**
+     * Convenience helper that reads `path` directly into a disk-backed
+     * `paged<string>` without loading the file onto the RAM heap.
+     *
+     * @param path filesystem path to read
+     * @return `try<paged<string>>` holding disk-backed UTF-8 text or an `IoError`
+     */
+    try<paged<string>> readPagedString(string path) {
+        File f = File.fromPath(path);
+        return f.getString();
+    }
+
+    /**
      * Reads up to `maxBytes` bytes from the current file offset into `buf`.
      *
      * @param self     open file instance
@@ -212,7 +563,6 @@ class File {
                 i = i + 1;
             }
         }
-        deconstruct(tmp);
         return n;
     }
 
@@ -248,6 +598,7 @@ class File {
      * @param data string payload to write
      * @return bytes written (`>= 0`), or negative on error
      */
+    #overload
     i64 write(self, string data) {
         if (self.fd < 0 || data.len == 0) {
             return 0;
@@ -259,7 +610,6 @@ class File {
             i = i + 1;
         }
         i64 n = System.writeFdMax((i64) self.fd, tmp.view(), data.len);
-        deconstruct(tmp);
         return n;
     }
 
@@ -281,7 +631,6 @@ class File {
             i = i + 1;
         }
         i64 n = System.writeFdMax((i64) self.fd, tmp.view(), data.len);
-        deconstruct(tmp);
         return n;
     }
 
@@ -424,7 +773,6 @@ class File {
             }
             off = off + n;
         }
-        deconstruct(chunk);
         System.closeFd(rawFd);
         return out;
     }
@@ -455,7 +803,6 @@ class File {
                 i = i + 1;
             }
         }
-        deconstruct(probe);
         return found;
     }
 
@@ -494,10 +841,8 @@ class File {
             }
             off = off + n;
         }
-        deconstruct(chunk);
         System.closeFd(rawFd);
         string s = UTF8.toString(chars.view());
-        deconstruct(chars);
         return s;
     }
 
@@ -597,7 +942,6 @@ class File {
         if (got < 0) {
             ok = false;
         }
-        deconstruct(buf);
         if (ok) {
             System.syncFd(dstFd);
         }

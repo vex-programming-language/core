@@ -1,0 +1,620 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+#import vex.io.Directory
+#import vex.io.File
+#import vex.io.OsWatch
+#import vex.lang.String
+#import vex.re.SpinLock
+#import vex.structures.ArrayList
+#import vex.structures.HashMap
+#import vex.structures.StringMap
+
+/**
+ * Disk-backed hybrid file snapshot and history store backing `vex.io.DirectoryWatcher`
+ * and `vex.io.FileWatcher` with zero RAM caching of file text.
+ *
+ * Use `FileSnapshotHistory` to record per-change `history1/{old, new}`,
+ * `history2/{old, new}`, ... up to `30000+` history directories inside a private
+ * `0700` session folder under the host temporary directory while keeping a bounded
+ * hot ring of pinned read-only file descriptors (`O_RDONLY`) for recent entries.
+ *
+ * How it works:
+ * - Creates `<tmpDir>/vex_watch_<pid>_<sessionId>/` (`0700`) and sweeps stale
+ *   dead-PID `vex_watch_*` directories once at process startup.
+ * - Maintains per-file read-only baselines inside 256 sharded `baseline/b<0..255>/`
+ *   buckets using OS copy-on-write cloning (`clonefile(2)` on macOS APFS, chunked
+ *   copy fallback on Linux/Windows) set to `0444`, consuming zero idle open file
+ *   descriptors and zero extra APFS disk blocks until modified.
+ * - On every edit, create, move, or delete, creates `history<seq>/old` and
+ *   `history<seq>/new` via CoW clone, pins their read-only descriptors inside the
+ *   bounded hot ring (`<= 128` pairs, preventing external `rm -rf` loss while never
+ *   hitting `EMFILE`), and returns a lightweight metadata-only `File` handle whose
+ *   `getString()`, `oldFile().getString()`, and `newFile().getString()` stream bytes
+ *   lazily into `try<paged<string>>`.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Stores only paths, inode numbers, sizes, and timestamps in `StringMap`/`HashMap`
+ *   and `ArrayList`; zero file content bytes live in RAM.
+ * - Internally guarded by a `SpinLock` so the dedicated `FileEventThread` and
+ *   caller threads can inspect history safely.
+ * - Performs OS filesystem I/O (not `#hotcode`-safe). Always call `close(self)` then
+ *   `deconstruct(self)` to close pinned descriptors and remove the private session tree.
+ *
+ * Scope and Limitations:
+ * - On APFS (macOS), `clonefile` is O(1) copy-on-write with zero extra disk blocks;
+ *   on non-CoW filesystems it falls back to a chunked read-only copy.
+ * - Only the most recent `pinnedRingSize` (default `64`, max `128`) history pairs hold
+ *   pinned open descriptors; older entries remain lazily readable by path on disk.
+ * - When `maxHistory > 0` and sequence exceeds `maxHistory`, the oldest `history<N>`
+ *   folder is removed automatically to bound disk usage.
+ *
+ * Example:
+ * ```vex
+ * FileSnapshotHistory hist = FileSnapshotHistory(30000, 64);
+ * hist.seedFile("main.vex", "/tmp/project/main.vex");
+ * File ev = hist.recordFileEvent(2, "main.vex", "/tmp/project/main.vex", "", 1000);
+ * FileSnapshotHistory.close(hist);
+ * deconstruct(hist);
+ * ```
+ *
+ * @field sessionDir        private `0700` session root directory path
+ * @field baselineDir       root directory for sharded baseline clones
+ * @field maxHistory        maximum retained `history<N>` folders (`0` = unlimited)
+ * @field pinnedCap         capacity of the circular pinned read-only fd ring
+ * @field pinnedOldFds      circular buffer of pinned `old` read-only descriptors
+ * @field pinnedNewFds      circular buffer of pinned `new` read-only descriptors
+ * @field pinnedCursor      next write slot in the circular pinned ring
+ * @field nextSeq           next 1-based history ID (`1`, `2`, `3`, ...)
+ * @field nextBaselineId    monotonic ID generator for sharded baseline filenames
+ * @field baselinePathByRel map of relative path to baseline snapshot path on disk
+ * @field sizeByRel         map of relative path to last observed byte size
+ * @field inodeByRel        map of relative path to last observed OS inode
+ * @field mtimeByRel        map of relative path to last observed mtime in ms
+ * @field relByInode        reverse map of OS inode to relative path for move detection
+ * @field historyOldPaths   recorded `history<N>/old` paths indexed by `N - 1`
+ * @field historyNewPaths   recorded `history<N>/new` paths indexed by `N - 1`
+ * @field historyRelPaths   recorded relative paths indexed by `N - 1`
+ * @field lock              spinlock protecting maps, history lists, and pinned fds
+ * @field closed            idempotent close guard
+ * @see vex.io.File
+ * @see vex.io.DirectoryWatcher
+ * @see vex.io.FileWatcher
+ */
+class FileSnapshotHistory {
+    private atomic<u64> sessionCounter = 0;
+    private atomic<i32> gcDone = 0;
+
+    struct {
+        string sessionDir,
+        string baselineDir,
+        u32 maxHistory,
+        bytes pinnedCap,
+        array<i32> pinnedOldFds,
+        array<i32> pinnedNewFds,
+        bytes pinnedCursor,
+        u64 nextSeq,
+        u64 nextBaselineId,
+        StringMap<string> baselinePathByRel,
+        StringMap<u64> sizeByRel,
+        StringMap<u64> inodeByRel,
+        StringMap<i64> mtimeByRel,
+        HashMap<u64, string> relByInode,
+        ArrayList<string> historyOldPaths,
+        ArrayList<string> historyNewPaths,
+        ArrayList<string> historyRelPaths,
+        SpinLock lock,
+        bool closed
+    }
+
+    /**
+     * Acquires the internal spinlock.
+     *
+     * @param self history instance
+     */
+    private fn acquire(self) {
+        while (!SpinLock.tryLock(self.lock, 0)) {
+        }
+    }
+
+    /**
+     * Releases the internal spinlock.
+     *
+     * @param self history instance
+     */
+    private fn release(self) {
+        SpinLock.unlock(self.lock);
+    }
+
+    /**
+     * Allocates a sharded baseline path (`baseline/b<bucket>/<id>`) and ensures
+     * its bucket folder exists.
+     *
+     * @param self history instance
+     * @return absolute path for a new baseline snapshot file
+     */
+    private string allocateBaselinePath(self) {
+        self.nextBaselineId = self.nextBaselineId + 1;
+        u64 id = self.nextBaselineId;
+        u64 bucket = id % 256;
+        string bDir = String.concatenate(self.baselineDir, "/b", String.parse(bucket));
+        (fn) OsWatch.makePrivateDir(bDir);
+        return String.concatenate(bDir, "/", String.parse(id));
+    }
+
+    /**
+     * Pins `(oldPath, newPath)` inside the bounded hot ring, closing whichever
+     * aged descriptor occupied that ring slot previously.
+     *
+     * @param self    history instance
+     * @param oldPath snapshot path for `old` (or `""`)
+     * @param newPath snapshot path for `new` (or `""`)
+     * @param outFds  2-element output slice receiving `[oldFd, newFd]`
+     */
+    private fn pinPairLocked(self, string oldPath, string newPath, i32[] outFds) {
+        if (outFds.len < 2) return;
+        outFds[0] = -1;
+        outFds[1] = -1;
+        if (self.pinnedCap == 0) return;
+
+        bytes slot = self.pinnedCursor % self.pinnedCap;
+        self.pinnedCursor = (slot + 1) % self.pinnedCap;
+        i32[] oldArr = self.pinnedOldFds.view();
+        i32[] newArr = self.pinnedNewFds.view();
+        if (slot < oldArr.len && oldArr[slot] >= 0) {
+            OsWatch.closeFd(oldArr[slot]);
+            oldArr[slot] = -1;
+        }
+        if (slot < newArr.len && newArr[slot] >= 0) {
+            OsWatch.closeFd(newArr[slot]);
+            newArr[slot] = -1;
+        }
+
+        i32 ofd = oldPath.len > 0 ? OsWatch.openPinnedReadOnly(oldPath) : -1;
+        i32 nfd = newPath.len > 0 ? OsWatch.openPinnedReadOnly(newPath) : -1;
+        if (slot < oldArr.len) oldArr[slot] = ofd;
+        if (slot < newArr.len) newArr[slot] = nfd;
+        outFds[0] = ofd;
+        outFds[1] = nfd;
+    }
+
+    /**
+     * Constructs a `FileSnapshotHistory` session under the host temporary
+     * directory with configurable history cap and hot-ring fd budget.
+     *
+     * @param maxHistory     maximum retained `history<N>` folders (`0` = unlimited)
+     * @param pinnedRingSize hot ring capacity for pinned read-only fds (`0..128`)
+     */
+    construct(u32 maxHistory, u32 pinnedRingSize) {
+        string baseTmp = OsWatch.tempDir();
+        if (baseTmp.len == 0) baseTmp = "/tmp";
+        if ((i32) gcDone == 0) {
+            gcDone = 1;
+            OsWatch.gcStaleSessions(baseTmp);
+        }
+
+        u64 sid = sessionCounter++ + 1;
+        i32 pid = OsWatch.pid();
+        string sDir = String.concatenate(baseTmp, "/vex_watch_", String.parse(pid), "_", String.parse(sid));
+        string bDir = String.concatenate(sDir, "/baseline");
+        (fn) OsWatch.makePrivateDir(sDir);
+        (fn) OsWatch.makePrivateDir(bDir);
+
+        u32 clampedPin = pinnedRingSize > 128 ? 128 : pinnedRingSize;
+        bytes cap = (bytes) clampedPin;
+        array<i32> oFds = Array(cap > 0 ? cap : 1);
+        array<i32> nFds = Array(cap > 0 ? cap : 1);
+        for (bytes i : [0, oFds.len]) {
+            if (i < oFds.len) oFds[i] = -1;
+            if (i < nFds.len) nFds[i] = -1;
+        }
+
+        StringMap<string> bMap = StringMap(256);
+        StringMap<u64> szMap = StringMap(256);
+        StringMap<u64> inoMap = StringMap(256);
+        StringMap<i64> mtMap = StringMap(256);
+        HashMap<u64, string> revMap = HashMap(256);
+        ArrayList<string> hOld = ArrayList();
+        ArrayList<string> hNew = ArrayList();
+        ArrayList<string> hRel = ArrayList();
+
+        self.sessionDir = sDir;
+        self.baselineDir = bDir;
+        self.maxHistory = maxHistory;
+        self.pinnedCap = cap;
+        self.pinnedOldFds = oFds;
+        self.pinnedNewFds = nFds;
+        self.pinnedCursor = 0;
+        self.nextSeq = 1;
+        self.nextBaselineId = 0;
+        self.baselinePathByRel = bMap;
+        self.sizeByRel = szMap;
+        self.inodeByRel = inoMap;
+        self.mtimeByRel = mtMap;
+        self.relByInode = revMap;
+        self.historyOldPaths = hOld;
+        self.historyNewPaths = hNew;
+        self.historyRelPaths = hRel;
+        self.lock = SpinLock();
+        self.closed = false;
+    }
+
+    /** @param self history instance @return private session root directory path */
+    string sessionDir(self) {
+        return self.sessionDir;
+    }
+
+    /** @param self history instance @return number of currently tracked baseline files */
+    u32 trackedCount(self) {
+        self.acquire();
+        u32 n = self.closed ? 0 : (u32) StringMap.count(self.baselinePathByRel);
+        self.release();
+        return n;
+    }
+
+    /** @param self history instance @return total number of recorded `history<N>` entries */
+    u64 historyCount(self) {
+        self.acquire();
+        u64 n = self.closed ? 0 : (u64) ArrayList.count(self.historyRelPaths);
+        self.release();
+        return n;
+    }
+
+    /**
+     * Returns a lazy `File` handle pointing to `history<historyId>/old` (or empty
+     * handle if out of bounds or no `old` snapshot existed for that entry).
+     *
+     * @param self      history instance
+     * @param historyId 1-based history ID (`1..historyCount`)
+     * @return lazy `File` handle for the `old` snapshot
+     */
+    File historyOldFile(self, u64 historyId) {
+        self.acquire();
+        if (self.closed || historyId == 0) {
+            self.release();
+            return File.fromPath("");
+        }
+        bytes idx = (bytes) (historyId - 1);
+        if (idx >= ArrayList.count(self.historyOldPaths)) {
+            self.release();
+            return File.fromPath("");
+        }
+        string p = ArrayList.get(self.historyOldPaths, idx);
+        string rel = ArrayList.get(self.historyRelPaths, idx);
+        self.release();
+        return File.fromEvent(p, rel, "", p, p, -1, -1, historyId, 0, 0, -1, 0, 0);
+    }
+
+    /**
+     * Returns a lazy `File` handle pointing to `history<historyId>/new` (or empty
+     * handle if out of bounds or the file was deleted in that entry).
+     *
+     * @param self      history instance
+     * @param historyId 1-based history ID (`1..historyCount`)
+     * @return lazy `File` handle for the `new` snapshot
+     */
+    File historyNewFile(self, u64 historyId) {
+        self.acquire();
+        if (self.closed || historyId == 0) {
+            self.release();
+            return File.fromPath("");
+        }
+        bytes idx = (bytes) (historyId - 1);
+        if (idx >= ArrayList.count(self.historyNewPaths)) {
+            self.release();
+            return File.fromPath("");
+        }
+        string p = ArrayList.get(self.historyNewPaths, idx);
+        string rel = ArrayList.get(self.historyRelPaths, idx);
+        self.release();
+        return File.fromEvent(p, rel, "", "", p, -1, -1, historyId, 0, 0, -1, 0, 0);
+    }
+
+    /**
+     * Captures a read-only disk baseline clone of `absPath` under `relPath` with
+     * zero file content read into RAM. Skips if already seeded or missing.
+     *
+     * @param self    history instance
+     * @param relPath normalized relative path key
+     * @param absPath absolute source file path on host disk
+     * @return true if a new baseline snapshot was created
+     */
+    bool seedFile(self, string relPath, string absPath) {
+        if (relPath.len == 0 || absPath.len == 0) return false;
+        if (!File.exists(absPath) || Directory.exists(absPath)) return false;
+
+        self.acquire();
+        if (self.closed || StringMap.containsKey(self.baselinePathByRel, relPath)) {
+            self.release();
+            return false;
+        }
+        string dst = self.allocateBaselinePath();
+        self.release();
+
+        if (!OsWatch.cloneFile(absPath, dst)) {
+            return false;
+        }
+        i64 szRaw = File.sizeOf(absPath);
+        u64 sz = szRaw > 0 ? (u64) szRaw : 0;
+        u64 ino = File.inode(absPath);
+        i64 mt = File.mtimeMs(absPath);
+
+        self.acquire();
+        if (!self.closed && !StringMap.containsKey(self.baselinePathByRel, relPath)) {
+            StringMap.put(self.baselinePathByRel, relPath, dst);
+            StringMap.put(self.sizeByRel, relPath, sz);
+            StringMap.put(self.inodeByRel, relPath, ino);
+            StringMap.put(self.mtimeByRel, relPath, mt);
+            if (ino != 0) {
+                HashMap.put(self.relByInode, ino, relPath);
+            }
+            self.release();
+            return true;
+        }
+        self.release();
+        return false;
+    }
+
+    /**
+     * Records a live file mutation into `history<seq>/{old, new}`, updates the
+     * disk baseline, pins active descriptors in the hot ring, and returns a
+     * lightweight metadata-only `File` handle (or `null` if no actual file change).
+     *
+     * @param self         history instance
+     * @param rawKind      raw OS watch kind code (`1..4`)
+     * @param relPath      relative path key
+     * @param absPath      absolute host file path
+     * @param rootPath     watcher root directory path (for move verification)
+     * @param timestampMs  observation timestamp in epoch ms
+     * @return lightweight event-backed `File` handle, or `null` if unchanged
+     */
+    File recordFileEvent(self, u8 rawKind, string relPath, string absPath, string rootPath, i64 timestampMs) {
+        File none;
+        if (relPath.len == 0 || absPath.len == 0) return none;
+
+        bool existsNow = File.exists(absPath) && !Directory.exists(absPath);
+        i64 nowMs = timestampMs > 0 ? timestampMs : System.currentTimeMillis();
+
+        self.acquire();
+        if (self.closed) {
+            self.release();
+            return none;
+        }
+
+        bool hadPrev = StringMap.containsKey(self.baselinePathByRel, relPath);
+        if (!existsNow) {
+            if (!hadPrev) {
+                self.release();
+                return none;
+            }
+            string oldBase = StringMap.get(self.baselinePathByRel, relPath);
+            u64 oldSz = StringMap.getOr(self.sizeByRel, relPath, 0);
+            u64 oldIno = StringMap.getOr(self.inodeByRel, relPath, 0);
+            i64 oldMt = StringMap.getOr(self.mtimeByRel, relPath, -1);
+
+            u64 seq = self.nextSeq;
+            self.nextSeq = seq + 1;
+            string hDir = String.concatenate(self.sessionDir, "/history", String.parse(seq));
+            string hOld = String.concatenate(hDir, "/old");
+            (fn) OsWatch.makePrivateDir(hDir);
+            string keptOld = "";
+            if (oldBase.len > 0 && OsWatch.cloneFile(oldBase, hOld)) {
+                keptOld = hOld;
+            }
+            (fn) StringMap.remove(self.baselinePathByRel, relPath);
+            (fn) StringMap.remove(self.sizeByRel, relPath);
+            (fn) StringMap.remove(self.inodeByRel, relPath);
+            (fn) StringMap.remove(self.mtimeByRel, relPath);
+            if (oldIno != 0) {
+                string mapped = HashMap.getOr(self.relByInode, oldIno, "");
+                if (String.equals(mapped, relPath)) {
+                    (fn) HashMap.remove(self.relByInode, oldIno);
+                }
+            }
+
+            array<i32> pinFds = Array(2);
+            self.pinPairLocked(keptOld, "", pinFds.view());
+            ArrayList.add(self.historyOldPaths, keptOld);
+            ArrayList.add(self.historyNewPaths, "");
+            ArrayList.add(self.historyRelPaths, relPath);
+            if (self.maxHistory > 0 && seq > (u64) self.maxHistory) {
+                u64 evictId = seq - (u64) self.maxHistory;
+                string evictDir = String.concatenate(self.sessionDir, "/history", String.parse(evictId));
+                (fn) OsWatch.removeTree(evictDir);
+            }
+            self.release();
+            return File.fromEvent(absPath, relPath, "", keptOld, "", pinFds[0], -1, seq, oldSz, oldIno, oldMt, nowMs, 3);
+        }
+
+        i64 szRaw = File.sizeOf(absPath);
+        u64 curSz = szRaw > 0 ? (u64) szRaw : 0;
+        u64 curIno = File.inode(absPath);
+        i64 curMt = File.mtimeMs(absPath);
+
+        if (hadPrev) {
+            u64 prevSz = StringMap.getOr(self.sizeByRel, relPath, 0);
+            u64 prevIno = StringMap.getOr(self.inodeByRel, relPath, 0);
+            i64 prevMt = StringMap.getOr(self.mtimeByRel, relPath, -1);
+            if (curSz == prevSz && curIno == prevIno && curMt == prevMt && rawKind == 2) {
+                self.release();
+                return none;
+            }
+            string oldBase = StringMap.get(self.baselinePathByRel, relPath);
+            u64 seq = self.nextSeq;
+            self.nextSeq = seq + 1;
+            string hDir = String.concatenate(self.sessionDir, "/history", String.parse(seq));
+            string hOld = String.concatenate(hDir, "/old");
+            string hNew = String.concatenate(hDir, "/new");
+            (fn) OsWatch.makePrivateDir(hDir);
+
+            string keptOld = "";
+            if (oldBase.len > 0 && OsWatch.cloneFile(oldBase, hOld)) {
+                keptOld = hOld;
+            }
+            string keptNew = "";
+            if (OsWatch.cloneFile(absPath, hNew)) {
+                keptNew = hNew;
+                if (oldBase.len > 0) {
+                    (fn) OsWatch.cloneFile(hNew, oldBase);
+                } else {
+                    string nb = self.allocateBaselinePath();
+                    if (OsWatch.cloneFile(hNew, nb)) {
+                        StringMap.put(self.baselinePathByRel, relPath, nb);
+                    }
+                }
+            }
+            if (prevIno != 0 && prevIno != curIno) {
+                string mapped = HashMap.getOr(self.relByInode, prevIno, "");
+                if (String.equals(mapped, relPath)) {
+                    (fn) HashMap.remove(self.relByInode, prevIno);
+                }
+            }
+            StringMap.put(self.sizeByRel, relPath, curSz);
+            StringMap.put(self.inodeByRel, relPath, curIno);
+            StringMap.put(self.mtimeByRel, relPath, curMt);
+            if (curIno != 0) {
+                HashMap.put(self.relByInode, curIno, relPath);
+            }
+
+            array<i32> pinFds = Array(2);
+            self.pinPairLocked(keptOld, keptNew, pinFds.view());
+            ArrayList.add(self.historyOldPaths, keptOld);
+            ArrayList.add(self.historyNewPaths, keptNew);
+            ArrayList.add(self.historyRelPaths, relPath);
+            if (self.maxHistory > 0 && seq > (u64) self.maxHistory) {
+                u64 evictId = seq - (u64) self.maxHistory;
+                string evictDir = String.concatenate(self.sessionDir, "/history", String.parse(evictId));
+                (fn) OsWatch.removeTree(evictDir);
+            }
+            self.release();
+            return File.fromEvent(absPath, relPath, "", keptOld, keptNew, pinFds[0], pinFds[1], seq, curSz, curIno, curMt, nowMs, 2);
+        }
+
+        string prevRel = "";
+        string oldBaseMove = "";
+        if (curIno != 0) {
+            string candRel = HashMap.getOr(self.relByInode, curIno, "");
+            if (candRel.len > 0 && !String.equals(candRel, relPath) && StringMap.containsKey(self.baselinePathByRel, candRel)) {
+                string candAbs = rootPath.len > 0 ? String.concatenate(rootPath, "/", candRel) : candRel;
+                if (!File.exists(candAbs)) {
+                    prevRel = candRel;
+                    oldBaseMove = StringMap.get(self.baselinePathByRel, candRel);
+                    (fn) StringMap.remove(self.baselinePathByRel, candRel);
+                    (fn) StringMap.remove(self.sizeByRel, candRel);
+                    (fn) StringMap.remove(self.inodeByRel, candRel);
+                    (fn) StringMap.remove(self.mtimeByRel, candRel);
+                }
+            }
+        }
+
+        u64 seq = self.nextSeq;
+        self.nextSeq = seq + 1;
+        string hDir = String.concatenate(self.sessionDir, "/history", String.parse(seq));
+        string hOld = String.concatenate(hDir, "/old");
+        string hNew = String.concatenate(hDir, "/new");
+        (fn) OsWatch.makePrivateDir(hDir);
+
+        string keptOld = "";
+        if (oldBaseMove.len > 0 && OsWatch.cloneFile(oldBaseMove, hOld)) {
+            keptOld = hOld;
+        }
+        string keptNew = "";
+        string newBase = oldBaseMove.len > 0 ? oldBaseMove : self.allocateBaselinePath();
+        if (OsWatch.cloneFile(absPath, hNew)) {
+            keptNew = hNew;
+            (fn) OsWatch.cloneFile(hNew, newBase);
+        }
+        StringMap.put(self.baselinePathByRel, relPath, newBase);
+        StringMap.put(self.sizeByRel, relPath, curSz);
+        StringMap.put(self.inodeByRel, relPath, curIno);
+        StringMap.put(self.mtimeByRel, relPath, curMt);
+        if (curIno != 0) {
+            HashMap.put(self.relByInode, curIno, relPath);
+        }
+
+        u8 finalKind = prevRel.len > 0 ? 4 : (rawKind == 4 ? 4 : 1);
+        array<i32> pinFds = Array(2);
+        self.pinPairLocked(keptOld, keptNew, pinFds.view());
+        ArrayList.add(self.historyOldPaths, keptOld);
+        ArrayList.add(self.historyNewPaths, keptNew);
+        ArrayList.add(self.historyRelPaths, relPath);
+        if (self.maxHistory > 0 && seq > (u64) self.maxHistory) {
+            u64 evictId = seq - (u64) self.maxHistory;
+            string evictDir = String.concatenate(self.sessionDir, "/history", String.parse(evictId));
+            (fn) OsWatch.removeTree(evictDir);
+        }
+        self.release();
+        return File.fromEvent(absPath, relPath, prevRel, keptOld, keptNew, pinFds[0], pinFds[1], seq, curSz, curIno, curMt, nowMs, finalKind);
+    }
+
+    /**
+     * Closes all pinned descriptors, deletes the private session directory tree,
+     * and releases all internal maps and lists idempotently.
+     *
+     * @param self history instance
+     */
+    fn close(self) {
+        self.acquire();
+        if (self.closed) {
+            self.release();
+            return;
+        }
+        self.closed = true;
+        i32[] oldArr = self.pinnedOldFds.view();
+        i32[] newArr = self.pinnedNewFds.view();
+        for (bytes i : [0, oldArr.len]) {
+            if (oldArr[i] >= 0) {
+                OsWatch.closeFd(oldArr[i]);
+                oldArr[i] = -1;
+            }
+        }
+        for (bytes i : [0, newArr.len]) {
+            if (newArr[i] >= 0) {
+                OsWatch.closeFd(newArr[i]);
+                newArr[i] = -1;
+            }
+        }
+        string dirToClean = self.sessionDir;
+        self.release();
+
+        if (dirToClean.len > 0) {
+            (fn) OsWatch.removeTree(dirToClean);
+        }
+        StringMap.close(self.baselinePathByRel);
+        deconstruct(self.baselinePathByRel);
+        StringMap.close(self.sizeByRel);
+        deconstruct(self.sizeByRel);
+        StringMap.close(self.inodeByRel);
+        deconstruct(self.inodeByRel);
+        StringMap.close(self.mtimeByRel);
+        deconstruct(self.mtimeByRel);
+        HashMap.close(self.relByInode);
+        deconstruct(self.relByInode);
+        ArrayList.close(self.historyOldPaths);
+        deconstruct(self.historyOldPaths);
+        ArrayList.close(self.historyNewPaths);
+        deconstruct(self.historyNewPaths);
+        ArrayList.close(self.historyRelPaths);
+        deconstruct(self.historyRelPaths);
+        deconstruct(self.pinnedOldFds);
+        deconstruct(self.pinnedNewFds);
+        deconstruct(self.lock);
+    }
+}

@@ -65,7 +65,11 @@
  * @field recursive       watch nested subdirectories recursively (default true)
  * @field emitDirectories emit events for directory entries themselves (default false)
  * @field ignoreHidden    skip paths with any `.`-prefixed segment (default true)
+ * @field maxHistory      maximum retained `history1..N` snapshot folders (`0` = unlimited, default `30000`)
+ * @field pinnedRingSize  hot ring size of pinned read-only snapshot fds (default `64`, max `128`)
+ * @field trackBaselines  seed and maintain disk-backed baselines for `old`/`new` snapshots (default `true`)
  * @field ignorePatterns  growable list of segment/glob ignore patterns
+ * @see vex.io.DirectoryWatcher
  * @see vex.io.FileWatcher
  * @see vex.io.FileWatchEvent
  */
@@ -76,12 +80,16 @@ class FileWatchProps {
         bool recursive,
         bool emitDirectories,
         bool ignoreHidden,
+        u32 maxHistory,
+        u32 pinnedRingSize,
+        bool trackBaselines,
         ArrayList<string> ignorePatterns
     }
 
     /**
      * Constructs default `FileWatchProps` (`latencyMs=80`, `debounceMs=60`,
-     * `recursive=true`, `emitDirectories=false`, `ignoreHidden=true`, empty ignore list).
+     * `recursive=true`, `emitDirectories=false`, `ignoreHidden=true`,
+     * `maxHistory=30000`, `pinnedRingSize=64`, `trackBaselines=true`, empty ignore list).
      */
     construct() {
         self.latencyMs = 80;
@@ -89,6 +97,9 @@ class FileWatchProps {
         self.recursive = true;
         self.emitDirectories = false;
         self.ignoreHidden = true;
+        self.maxHistory = 30000;
+        self.pinnedRingSize = 64;
+        self.trackBaselines = true;
         ArrayList<string> patterns = ArrayList();
         self.ignorePatterns = patterns;
     }
@@ -191,6 +202,66 @@ class FileWatchProps {
      */
     fn setIgnoreHidden(self, bool ignore) {
         self.ignoreHidden = ignore;
+    }
+
+    /**
+     * Returns the maximum number of retained `history<N>` snapshot directories (`0` = unlimited).
+     *
+     * @param self props instance
+     * @return maximum history folder count
+     */
+    u32 maxHistory(self) {
+        return self.maxHistory;
+    }
+
+    /**
+     * Sets the maximum number of retained `history<N>` snapshot directories (`0` = unlimited).
+     *
+     * @param self  props instance
+     * @param limit maximum history directories (default `30000`)
+     */
+    fn setMaxHistory(self, u32 limit) {
+        self.maxHistory = limit;
+    }
+
+    /**
+     * Returns the hot ring size of pinned read-only snapshot file descriptors.
+     *
+     * @param self props instance
+     * @return pinned ring capacity (`0..128`)
+     */
+    u32 pinnedRingSize(self) {
+        return self.pinnedRingSize;
+    }
+
+    /**
+     * Sets the hot ring size of pinned read-only snapshot fds (clamped to `<= 128`).
+     *
+     * @param self props instance
+     * @param size number of recent `(old, new)` history pairs kept open read-only
+     */
+    fn setPinnedRingSize(self, u32 size) {
+        self.pinnedRingSize = size > 128 ? 128 : size;
+    }
+
+    /**
+     * Reports whether baseline disk snapshots are maintained for `old`/`new` history.
+     *
+     * @param self props instance
+     * @return true when baseline snapshots are active
+     */
+    bool trackBaselines(self) {
+        return self.trackBaselines;
+    }
+
+    /**
+     * Enables or disables disk-backed baseline tracking for `old`/`new` snapshots.
+     *
+     * @param self  props instance
+     * @param track true to keep read-only disk baselines (default `true`)
+     */
+    fn setTrackBaselines(self, bool track) {
+        self.trackBaselines = track;
     }
 
     /**
@@ -449,6 +520,9 @@ class FileWatchProps {
         copy.recursive = self.recursive;
         copy.emitDirectories = self.emitDirectories;
         copy.ignoreHidden = self.ignoreHidden;
+        copy.maxHistory = self.maxHistory;
+        copy.pinnedRingSize = self.pinnedRingSize;
+        copy.trackBaselines = self.trackBaselines;
         bytes n = ArrayList.count(self.ignorePatterns);
         for (bytes i = 0; i < n; i++) {
             (fn) FileWatchProps.addIgnorePattern(copy, ArrayList.get(self.ignorePatterns, i));

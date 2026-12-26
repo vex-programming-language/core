@@ -1,0 +1,814 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+#import vex.io.Directory
+#import vex.io.File
+#import vex.io.FileEventThread
+#import vex.io.FileSnapshotHistory
+#import vex.io.FileWatchProps
+#import vex.io.OsWatch
+#import vex.lang.Object
+#import vex.lang.String
+#import vex.re.SpinLock
+#import vex.structures.ArrayList
+#import vex.structures.HashSet
+#import vex.structures.StringMap
+
+/**
+ * Recursive OS directory watcher backed by a single dedicated OS-parked file-event
+ * thread (`vex.io.FileEventThread`) and lazy disk-backed hybrid `history1..N`
+ * snapshots (`vex.io.FileSnapshotHistory`).
+ *
+ * Use `DirectoryWatcher` to watch an entire directory tree recursively -- including
+ * changes, renames/moves, and deletion of both nested files/subdirectories and the
+ * watched root directory itself -- with zero user polling `while` loops and zero
+ * file contents cached in RAM. Use `vex.io.FileWatcher` when watching a single file.
+ *
+ * How it works:
+ * - Delegates OS filesystem monitoring to pure-Vex `vex.io.OsWatch` (direct
+ *   macOS `CoreServices` `FSEvents` + `kqueue` root monitor, Linux `inotify`,
+ *   or Windows `ReadDirectoryChangesW` with zero C shims).
+ * - Calling `start(dw)` activates the OS stream and registers `dw` with the shared
+ *   dedicated `FileEventThread`, which parks in the kernel at 0% CPU until events
+ *   arrive, incrementally seeds read-only disk baselines (`clonefile` CoW on macOS),
+ *   records `history<seq>/{old, new}` snapshots on disk, and invokes registered
+ *   `fn(File)` and `fn(Directory)` callbacks on the dedicated file-event thread.
+ * - Every `File` delivered to a callback carries only lightweight metadata and lazy
+ *   disk snapshot references; callers invoke `file.getString()`,
+ *   `file.oldFile().getString()`, or `file.newFile().getString()` (`try<paged<string>>`)
+ *   only when they actually want file contents.
+ * - Optional thread-safe inbox retention (`setRetainEvents(true)` + `drainFiles` /
+ *   `drainDirectories`) lets main-thread UI loops (such as `difference`) pull
+ *   already-snapshotted `File` and `Directory` handles without stalling thread 0.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Owns its OS watcher handle, `FileWatchProps` clone, `FileSnapshotHistory`,
+ *   incremental seeder queues, and optional inbox lists. Zero file text bytes are
+ *   held in RAM.
+ * - Not `#hotcode`-safe. Always call `close(dw)` then `deconstruct(dw)` when done;
+ *   `close` unregisters from `FileEventThread`, waits for any in-flight callback to
+ *   complete, stops the OS stream, and deletes the private temp snapshot session.
+ *
+ * Scope and Limitations:
+ * - Callbacks execute on the single dedicated `FileEventThread` (not thread 0).
+ * - Automatically ignores its own private snapshot session directory even when
+ *   watching `/tmp`.
+ * - Root directory rename updates `rootPath(dw)` live and delivers a `Directory`
+ *   handle with `isRoot() == true` and `previousPath()` set.
+ *
+ * Example:
+ * ```vex
+ * DirectoryWatcher dw = DirectoryWatcher("/tmp/project");
+ * dw.setFileChanged(fn(File f) {});
+ * dw.setDirectoryDeleted(fn(Directory d) {});
+ * dw.start();
+ * DirectoryWatcher.close(dw);
+ * deconstruct(dw);
+ * ```
+ *
+ * @field osWatch         owned pure-Vex `OsWatch` native OS stream handle
+ * @field rootPath        live normalized watched root directory path
+ * @field props           owned `FileWatchProps` configuration clone
+ * @field history         owned hybrid disk snapshot history (`history1..N/{old, new}`)
+ * @field lastEventMs     per-relative-path debounce timestamps
+ * @field pendingDirs     incremental baseline seeder directory stack
+ * @field pendingFiles    incremental baseline seeder file queue
+ * @field batchSeen       reusable deduplication set for OS burst events
+ * @field fileInbox       optional retained `File` event inbox for UI thread draining
+ * @field dirInbox        optional retained `Directory` event inbox for UI thread draining
+ * @field inboxLock       spinlock guarding `fileInbox`, `dirInbox`, and `rootPath`
+ * @field eventSlot       slot index inside `FileEventThread` (`-1` when unregistered)
+ * @field onFileCreated   optional callback invoked on new files
+ * @field onFileChanged   optional callback invoked on modified files
+ * @field onFileDeleted   optional callback invoked on deleted files
+ * @field onFileRenamed   optional callback invoked on moved/renamed files
+ * @field onAnyFile       optional catch-all callback invoked on any file event
+ * @field onDirCreated    optional callback invoked on created subdirectories
+ * @field onDirChanged    optional callback invoked on changed/metadata directory events
+ * @field onDirMoved      optional callback invoked on moved/renamed directories (including root)
+ * @field onDirDeleted    optional callback invoked on deleted directories (including root)
+ * @field retainEvents    true to buffer delivered handles in `fileInbox`/`dirInbox`
+ * @field rootDeleted     true once watched root directory deletion is observed
+ * @field closed          idempotent close guard
+ * @see vex.io.FileWatcher
+ * @see vex.io.File
+ * @see vex.io.Directory
+ * @see vex.io.FileSnapshotHistory
+ * @see vex.io.FileEventThread
+ */
+class DirectoryWatcher {
+    struct {
+        OsWatch osWatch,
+        string rootPath,
+        FileWatchProps props,
+        FileSnapshotHistory history,
+        StringMap<i64> lastEventMs,
+        ArrayList<string> pendingDirs,
+        ArrayList<string> pendingFiles,
+        HashSet<string> batchSeen,
+        ArrayList<File> fileInbox,
+        ArrayList<Directory> dirInbox,
+        SpinLock inboxLock,
+        i32 eventSlot,
+        fn(File) onFileCreated,
+        fn(File) onFileChanged,
+        fn(File) onFileDeleted,
+        fn(File) onFileRenamed,
+        fn(File) onAnyFile,
+        fn(Directory) onDirCreated,
+        fn(Directory) onDirChanged,
+        fn(Directory) onDirMoved,
+        fn(Directory) onDirDeleted,
+        bool retainEvents,
+        bool rootDeleted,
+        bool closed
+    }
+
+    /**
+     * Strips trailing `/` or `\` separators (except `"/"`).
+     *
+     * @param p input path
+     * @return normalized path
+     */
+    private string trimTrailingSlash(string p) {
+        bytes n = p.len;
+        while (n > 1 && ((u8) p[n - 1] == 47 || (u8) p[n - 1] == 92)) {
+            n = n - 1;
+        }
+        if (n == p.len) return p;
+        return String.substring(p, 0, n);
+    }
+
+    /**
+     * Joins a base path and relative child path with a single `/`.
+     *
+     * @param base  parent path
+     * @param child relative child segment
+     * @return joined path
+     */
+    private string joinPath(string base, string child) {
+        if (base.len == 0) return child;
+        if (child.len == 0) return base;
+        if (String.equals(base, "/")) return String.concatenate("/", child);
+        return String.concatenate(base, "/", child);
+    }
+
+    /**
+     * Counts `/` separators in `rel` to cap recursion depth against symlink loops.
+     *
+     * @param rel relative path
+     * @return slash count
+     */
+    private u32 slashDepth(string rel) {
+        u32 d = 0;
+        for (bytes i : [0, rel.len]) {
+            if ((u8) rel[i] == 47) d = d + 1;
+        }
+        return d;
+    }
+
+    /**
+     * Acquires `self.inboxLock`.
+     *
+     * @param self watcher instance
+     */
+    private fn lockInbox(self) {
+        while (!SpinLock.tryLock(self.inboxLock, 0)) {
+        }
+    }
+
+    /**
+     * Releases `self.inboxLock`.
+     *
+     * @param self watcher instance
+     */
+    private fn unlockInbox(self) {
+        SpinLock.unlock(self.inboxLock);
+    }
+
+    /**
+     * Constructs a `DirectoryWatcher` on `rootPath` with default `FileWatchProps`.
+     *
+     * @param rootPath existing directory path to watch recursively
+     */
+    construct(string rootPath) {
+        FileWatchProps def = FileWatchProps();
+        construct(rootPath, def);
+        FileWatchProps.close(def);
+    }
+
+    /**
+     * Constructs a `DirectoryWatcher` on `rootPath` using a deep copy of `props`.
+     *
+     * Does not start watching until `start(dw)` is called.
+     *
+     * @param rootPath existing directory path to watch
+     * @param props    configuration and ignore rules (cloned internally)
+     */
+    construct(string rootPath, FileWatchProps props) {
+        string cleanRoot = DirectoryWatcher.trimTrailingSlash(rootPath);
+        FileWatchProps ownedProps = Object.isNull(props) ? FileWatchProps() : FileWatchProps.clone(props);
+        OsWatch ow = OsWatch.createDir(
+            cleanRoot,
+            FileWatchProps.latencyMs(ownedProps),
+            FileWatchProps.isRecursive(ownedProps)
+        );
+        if (ow.isValid()) {
+            string canonical = ow.rootPath();
+            if (canonical.len > 0) {
+                cleanRoot = DirectoryWatcher.trimTrailingSlash(canonical);
+            }
+        }
+        FileSnapshotHistory hist = FileSnapshotHistory(
+            FileWatchProps.maxHistory(ownedProps),
+            FileWatchProps.pinnedRingSize(ownedProps)
+        );
+        StringMap<i64> lastMs = StringMap(128);
+        ArrayList<string> pDirs = ArrayList();
+        ArrayList<string> pFiles = ArrayList();
+        HashSet<string> bSeen = HashSet(64);
+        ArrayList<File> fInbox = ArrayList();
+        ArrayList<Directory> dInbox = ArrayList();
+
+        self.osWatch = ow;
+        self.rootPath = cleanRoot;
+        self.props = ownedProps;
+        self.history = hist;
+        self.lastEventMs = lastMs;
+        self.pendingDirs = pDirs;
+        self.pendingFiles = pFiles;
+        self.batchSeen = bSeen;
+        self.fileInbox = fInbox;
+        self.dirInbox = dInbox;
+        self.inboxLock = SpinLock();
+        self.eventSlot = -1;
+        self.onFileCreated = null;
+        self.onFileChanged = null;
+        self.onFileDeleted = null;
+        self.onFileRenamed = null;
+        self.onAnyFile = null;
+        self.onDirCreated = null;
+        self.onDirChanged = null;
+        self.onDirMoved = null;
+        self.onDirDeleted = null;
+        self.retainEvents = false;
+        self.rootDeleted = false;
+        self.closed = false;
+
+        if (ow.isValid() && FileWatchProps.trackBaselines(ownedProps) && Directory.exists(cleanRoot)) {
+            ArrayList.add(self.pendingDirs, "");
+        }
+    }
+
+    /** @param self watcher instance @param cb callback invoked when a watched file is modified */
+    fn setFileChanged(self, fn(File) cb) { self.onFileChanged = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when a new file is created */
+    fn setFileCreated(self, fn(File) cb) { self.onFileCreated = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when a watched file is deleted */
+    fn setFileDeleted(self, fn(File) cb) { self.onFileDeleted = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when a watched file is moved or renamed */
+    fn setFileRenamed(self, fn(File) cb) { self.onFileRenamed = cb; }
+
+    /** @param self watcher instance @param cb catch-all callback invoked on every file event */
+    fn setAnyFileEvent(self, fn(File) cb) { self.onAnyFile = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when a subdirectory is created */
+    fn setDirectoryCreated(self, fn(Directory) cb) { self.onDirCreated = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when the watched directory or a subdirectory changes */
+    fn setDirectoryChanged(self, fn(Directory) cb) { self.onDirChanged = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when the watched directory or a subdirectory is moved or renamed */
+    fn setDirectoryMoved(self, fn(Directory) cb) { self.onDirMoved = cb; }
+
+    /** @param self watcher instance @param cb callback invoked when the watched directory or a subdirectory is deleted */
+    fn setDirectoryDeleted(self, fn(Directory) cb) { self.onDirDeleted = cb; }
+
+    /**
+     * Enables or disables retaining delivered `File` and `Directory` handles in
+     * the thread-safe inbox for main-thread draining via `drainFiles`/`drainDirectories`.
+     *
+     * @param self   watcher instance
+     * @param enable true to retain events in the inbox
+     */
+    fn setRetainEvents(self, bool enable) {
+        self.retainEvents = enable;
+    }
+
+    /** @param self watcher instance @return true when OS handle is valid and open */
+    bool isValid(self) { return !self.closed && self.osWatch.isValid(); }
+
+    /** @param self watcher instance @return true when OS stream and event thread registration are active */
+    bool isRunning(self) {
+        if (self.closed) return false;
+        return self.osWatch.isRunning();
+    }
+
+    /** @param self watcher instance @return current live watched root directory path */
+    string rootPath(self) {
+        self.lockInbox();
+        string r = self.rootPath;
+        self.unlockInbox();
+        return r;
+    }
+
+    /** @param self watcher instance @return true once deletion of the watched root directory has been observed */
+    bool isRootDeleted(self) { return self.rootDeleted; }
+
+    /** @param self watcher instance @return borrowed `FileWatchProps` configuration */
+    FileWatchProps props(self) { return self.props; }
+
+    /** @param self watcher instance @return private disk snapshot session directory path */
+    string sessionDir(self) { return FileSnapshotHistory.sessionDir(self.history); }
+
+    /** @param self watcher instance @return number of files currently tracked with disk baselines */
+    u32 watchedFileCount(self) { return FileSnapshotHistory.trackedCount(self.history); }
+
+    /** @param self watcher instance @return total number of recorded `history<N>` snapshot entries */
+    u64 historyCount(self) { return FileSnapshotHistory.historyCount(self.history); }
+
+    /** @param self watcher instance @param historyId 1-based history sequence ID @return lazy `File` for `history<id>/old` */
+    File historyOldFile(self, u64 historyId) { return FileSnapshotHistory.historyOldFile(self.history, historyId); }
+
+    /** @param self watcher instance @param historyId 1-based history sequence ID @return lazy `File` for `history<id>/new` */
+    File historyNewFile(self, u64 historyId) { return FileSnapshotHistory.historyNewFile(self.history, historyId); }
+
+    /** @param self watcher instance @return true while background baseline seeding still has queued entries */
+    bool isSeeding(self) {
+        self.lockInbox();
+        bool busy = ArrayList.count(self.pendingDirs) > 0 || ArrayList.count(self.pendingFiles) > 0;
+        self.unlockInbox();
+        return busy;
+    }
+
+    /** @param self watcher instance @return total OS events dropped due to ring overflow */
+    u64 droppedCount(self) {
+        if (self.closed) return 0;
+        return self.osWatch.droppedCount();
+    }
+
+    /** @param self watcher instance @return last OS error message or `""` */
+    string lastError(self) {
+        if (self.closed) return "";
+        return self.osWatch.lastError();
+    }
+
+    /**
+     * Converts an absolute OS path inside `rootPath` into a clean relative path
+     * without a leading slash, normalizing macOS `/private/var` symlinks.
+     *
+     * @param self    watcher instance
+     * @param absPath absolute OS path
+     * @return relative path or `absPath` if outside root
+     */
+    string toRelativePath(self, string absPath) {
+        string root = self.rootPath();
+        bytes rLen = root.len;
+        if (rLen > 0 && String.startsWith(absPath, root)) {
+            if (absPath.len == rLen) return "";
+            if (absPath.len > rLen && ((u8) absPath[rLen] == 47 || (u8) absPath[rLen] == 92)) {
+                return String.substring(absPath, rLen + 1, absPath.len);
+            }
+        }
+        if (String.startsWith(absPath, "/private") && absPath.len > 8) {
+            string stripped = String.substring(absPath, 8, absPath.len);
+            if (rLen > 0 && String.startsWith(stripped, root)) {
+                if (stripped.len == rLen) return "";
+                if (stripped.len > rLen && ((u8) stripped[rLen] == 47 || (u8) stripped[rLen] == 92)) {
+                    return String.substring(stripped, rLen + 1, stripped.len);
+                }
+            }
+        }
+        return absPath;
+    }
+
+    /**
+     * Expands one queued directory into `pendingDirs` and `pendingFiles`.
+     *
+     * @param self watcher instance
+     */
+    private fn expandOneSeedDir(self) {
+        self.lockInbox();
+        if (ArrayList.count(self.pendingDirs) == 0) {
+            self.unlockInbox();
+            return;
+        }
+        string relDir = ArrayList.pop(self.pendingDirs);
+        string root = self.rootPath;
+        self.unlockInbox();
+
+        string absDir = relDir.len == 0 ? root : DirectoryWatcher.joinPath(root, relDir);
+        string sessDir = FileSnapshotHistory.sessionDir(self.history);
+        if (sessDir.len > 0 && String.startsWith(absDir, sessDir)) {
+            return;
+        }
+        array<string> entries = Directory.listEntries(absDir);
+        u32 depth = DirectoryWatcher.slashDepth(relDir);
+        bool recursive = FileWatchProps.isRecursive(self.props);
+
+        self.lockInbox();
+        for (bytes i : [0, entries.len]) {
+            string name = entries[i];
+            if (name.len == 0 || String.equals(name, ".") || String.equals(name, "..")) continue;
+            string childRel = relDir.len == 0 ? name : DirectoryWatcher.joinPath(relDir, name);
+            if (FileWatchProps.matchesIgnore(self.props, childRel)) continue;
+            string childAbs = DirectoryWatcher.joinPath(absDir, name);
+            if (sessDir.len > 0 && String.startsWith(childAbs, sessDir)) continue;
+            if (Directory.exists(childAbs)) {
+                if (recursive && depth < 32) {
+                    ArrayList.add(self.pendingDirs, childRel);
+                }
+            } else {
+                ArrayList.add(self.pendingFiles, childRel);
+            }
+        }
+        self.unlockInbox();
+    }
+
+    /**
+     * Advances incremental baseline seeding by up to `budget` files.
+     *
+     * @param self   watcher instance
+     * @param budget maximum files to baseline-clone in this slice
+     * @return true if more baseline entries remain queued
+     */
+    private bool stepSeeding(self, u32 budget) {
+        if (self.closed || !FileWatchProps.trackBaselines(self.props) || budget == 0) {
+            return false;
+        }
+        u32 done = 0;
+        u32 dirOps = 0;
+        while (done < budget) {
+            self.lockInbox();
+            bytes fCount = ArrayList.count(self.pendingFiles);
+            bytes dCount = ArrayList.count(self.pendingDirs);
+            if (fCount == 0) {
+                self.unlockInbox();
+                if (dCount == 0) break;
+                self.expandOneSeedDir();
+                dirOps = dirOps + 1;
+                if (dirOps >= 8) break;
+                continue;
+            }
+            string rel = ArrayList.pop(self.pendingFiles);
+            string root = self.rootPath;
+            self.unlockInbox();
+
+            string absPath = DirectoryWatcher.joinPath(root, rel);
+            (fn) FileSnapshotHistory.seedFile(self.history, rel, absPath);
+            done = done + 1;
+        }
+        return self.isSeeding();
+    }
+
+    /**
+     * Synchronously seeds disk baselines for all non-ignored files currently
+     * under `rootPath` (useful for CLI commands and tests before mutating files).
+     *
+     * @param self watcher instance
+     */
+    fn seedNow(self) {
+        if (self.closed) return;
+        while (self.stepSeeding(128)) {
+        }
+    }
+
+    /**
+     * Dispatches a directory event to registered `fn(Directory)` callbacks and
+     * optionally appends it to `dirInbox`.
+     *
+     * @param self watcher instance
+     * @param code numeric event code (`1..8`)
+     * @param dir  event-backed `Directory` handle
+     */
+    private fn deliverDirectory(self, u8 code, Directory dir) {
+        if (self.retainEvents) {
+            self.lockInbox();
+            ArrayList.add(self.dirInbox, dir);
+            self.unlockInbox();
+        }
+        switch (code) {
+            case 1: {
+                if (self.onDirCreated != null) self.onDirCreated(dir);
+                if (self.onDirChanged != null) self.onDirChanged(dir);
+            }
+            case 3, 7: {
+                if (self.onDirDeleted != null) self.onDirDeleted(dir);
+                if (self.onDirChanged != null) self.onDirChanged(dir);
+            }
+            case 4, 8: {
+                if (self.onDirMoved != null) self.onDirMoved(dir);
+                if (self.onDirChanged != null) self.onDirChanged(dir);
+            }
+            else: {
+                if (self.onDirChanged != null) self.onDirChanged(dir);
+            }
+        }
+    }
+
+    /**
+     * Dispatches a file event to registered `fn(File)` callbacks and optionally
+     * appends it to `fileInbox`.
+     *
+     * @param self watcher instance
+     * @param f    event-backed `File` handle
+     */
+    private fn deliverFile(self, File f) {
+        if (self.retainEvents) {
+            self.lockInbox();
+            ArrayList.add(self.fileInbox, f);
+            self.unlockInbox();
+        }
+        u8 code = f.eventKind();
+        switch (code) {
+            case 1: {
+                if (self.onFileCreated != null) self.onFileCreated(f);
+            }
+            case 2: {
+                if (self.onFileChanged != null) self.onFileChanged(f);
+            }
+            case 3: {
+                if (self.onFileDeleted != null) self.onFileDeleted(f);
+            }
+            case 4: {
+                if (self.onFileRenamed != null) self.onFileRenamed(f);
+            }
+            else: {
+                if (self.onFileChanged != null) self.onFileChanged(f);
+            }
+        }
+        if (self.onAnyFile != null) {
+            self.onAnyFile(f);
+        }
+    }
+
+    /**
+     * Pumps pending OS events and a bounded incremental baseline seed slice on
+     * the dedicated `FileEventThread`.
+     *
+     * @param self watcher instance
+     * @return true when incremental baseline seeding still has more work
+     */
+    private bool pump(self) {
+        if (self.closed || !self.osWatch.isValid()) return false;
+        bool moreSeed = self.stepSeeding(32);
+
+        u32 debounce = FileWatchProps.debounceMs(self.props);
+        string sessDir = FileSnapshotHistory.sessionDir(self.history);
+        HashSet.clear(self.batchSeen);
+
+        bytes processed = 0;
+        while (processed < 128 && self.osWatch.poll()) {
+            processed = processed + 1;
+            i32 rawKind = self.osWatch.eventKind();
+            string absPath = self.osWatch.eventPath();
+            string prevAbs = self.osWatch.eventPrevPath();
+            bool isDir = self.osWatch.eventIsDir();
+            i64 tsMs = self.osWatch.eventTimestampMs();
+            u64 ino = self.osWatch.eventInode();
+
+            if (rawKind == 7) {
+                self.rootDeleted = true;
+                Directory rootDel = Directory.fromEvent(self.rootPath(), "", "", ino, tsMs, 7, true, true);
+                self.deliverDirectory(7, rootDel);
+                continue;
+            }
+            if (rawKind == 8) {
+                string updatedRoot = self.osWatch.rootPath();
+                if (updatedRoot.len == 0) updatedRoot = absPath;
+                updatedRoot = DirectoryWatcher.trimTrailingSlash(updatedRoot);
+                self.lockInbox();
+                string oldRoot = prevAbs.len > 0 ? prevAbs : self.rootPath;
+                self.rootPath = updatedRoot;
+                self.unlockInbox();
+                Directory rootMov = Directory.fromEvent(updatedRoot, "", oldRoot, ino, tsMs, 8, true, false);
+                self.deliverDirectory(8, rootMov);
+                continue;
+            }
+            if (rawKind == 6) {
+                continue;
+            }
+            if (sessDir.len > 0 && String.startsWith(absPath, sessDir)) {
+                continue;
+            }
+
+            string relPath = self.toRelativePath(absPath);
+            if (relPath.len == 0) {
+                if (isDir) {
+                    Directory rootChg = Directory.fromEvent(self.rootPath(), "", "", ino, tsMs, (u8) rawKind, true, false);
+                    self.deliverDirectory((u8) rawKind, rootChg);
+                }
+                continue;
+            }
+            if (FileWatchProps.matchesIgnore(self.props, relPath)) {
+                continue;
+            }
+
+            bool existsAsDir = Directory.exists(absPath);
+            if (isDir || existsAsDir) {
+                bool isDel = rawKind == 3 || (!existsAsDir && rawKind == 4);
+                string prevRel = prevAbs.len > 0 ? self.toRelativePath(prevAbs) : "";
+                Directory d = Directory.fromEvent(absPath, relPath, prevRel, ino, tsMs, (u8) rawKind, false, isDel);
+                self.deliverDirectory((u8) rawKind, d);
+                continue;
+            }
+
+            if (debounce > 0 && rawKind != 3 && rawKind != 4) {
+                i64 prevMs = StringMap.getOr(self.lastEventMs, relPath, -1);
+                if (prevMs >= 0 && (tsMs - prevMs) < (i64) debounce) {
+                    continue;
+                }
+            }
+            if (HashSet.contains(self.batchSeen, relPath)) {
+                continue;
+            }
+            (fn) HashSet.add(self.batchSeen, relPath);
+            StringMap.put(self.lastEventMs, relPath, tsMs);
+
+            File evFile = FileSnapshotHistory.recordFileEvent(
+                self.history, (u8) rawKind, relPath, absPath, self.rootPath(), tsMs
+            );
+            if (!Object.isNull(evFile)) {
+                self.deliverFile(evFile);
+            }
+        }
+        return moreSeed;
+    }
+
+    /**
+     * Static trampoline passed to `FileEventThread.registerWatcher`.
+     *
+     * @param raw opaque `DirectoryWatcher` handle
+     * @return true when incremental seeding still has queued entries
+     */
+    private bool pumpTrampoline(any raw) {
+        if (!raw) return false;
+        DirectoryWatcher dw = (DirectoryWatcher) raw;
+        if (!dw) return false;
+        return dw.pump();
+    }
+
+    /**
+     * Starts the OS directory stream and registers this watcher with the single
+     * dedicated OS-parked `FileEventThread`. Idempotent when already running.
+     *
+     * @param self watcher instance
+     * @return true if running cleanly
+     */
+    bool start(self) {
+        if (self.closed || !self.osWatch.isValid()) return false;
+        if (!self.osWatch.isRunning()) {
+            if (!self.osWatch.start()) {
+                return false;
+            }
+        }
+        if (self.eventSlot < 0) {
+            self.eventSlot = FileEventThread.registerWatcher(DirectoryWatcher::pumpTrampoline, (any) self);
+            if (self.eventSlot < 0) {
+                self.osWatch.stop();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Stops OS event delivery and unregisters from `FileEventThread` cleanly,
+     * waiting for any in-flight callback on this watcher to complete.
+     *
+     * @param self watcher instance
+     */
+    fn stop(self) {
+        if (self.eventSlot >= 0) {
+            i32 slot = self.eventSlot;
+            self.eventSlot = -1;
+            FileEventThread.unregisterWatcher(slot);
+        }
+        if (!self.closed) {
+            self.osWatch.stop();
+        }
+    }
+
+    /**
+     * Drains up to `maxEvents` retained `File` handles from the thread-safe
+     * inbox into `out` without blocking (requires `setRetainEvents(true)`).
+     *
+     * @param self      watcher instance
+     * @param out       destination list
+     * @param maxEvents maximum handles to transfer (`0` = unlimited)
+     * @return number of `File` handles appended to `out`
+     */
+    bytes drainFiles(self, ArrayList<File> out, bytes maxEvents) {
+        if (Object.isNull(out) || self.closed) return 0;
+        self.lockInbox();
+        bytes avail = ArrayList.count(self.fileInbox);
+        if (avail == 0) {
+            self.unlockInbox();
+            return 0;
+        }
+        bytes take = (maxEvents == 0 || avail < maxEvents) ? avail : maxEvents;
+        for (bytes i : [0, take]) {
+            ArrayList.add(out, ArrayList.get(self.fileInbox, i));
+        }
+        if (take == avail) {
+            ArrayList.clear(self.fileInbox);
+        } else {
+            bytes rem = avail - take;
+            for (bytes i : [0, rem]) {
+                ArrayList.set(self.fileInbox, i, ArrayList.get(self.fileInbox, take + i));
+            }
+            for (bytes i : [0, take]) {
+                (fn) ArrayList.pop(self.fileInbox);
+            }
+        }
+        self.unlockInbox();
+        return take;
+    }
+
+    /**
+     * Drains up to `maxEvents` retained `Directory` handles from the thread-safe
+     * inbox into `out` without blocking (requires `setRetainEvents(true)`).
+     *
+     * @param self      watcher instance
+     * @param out       destination list
+     * @param maxEvents maximum handles to transfer (`0` = unlimited)
+     * @return number of `Directory` handles appended to `out`
+     */
+    bytes drainDirectories(self, ArrayList<Directory> out, bytes maxEvents) {
+        if (Object.isNull(out) || self.closed) return 0;
+        self.lockInbox();
+        bytes avail = ArrayList.count(self.dirInbox);
+        if (avail == 0) {
+            self.unlockInbox();
+            return 0;
+        }
+        bytes take = (maxEvents == 0 || avail < maxEvents) ? avail : maxEvents;
+        for (bytes i : [0, take]) {
+            ArrayList.add(out, ArrayList.get(self.dirInbox, i));
+        }
+        if (take == avail) {
+            ArrayList.clear(self.dirInbox);
+        } else {
+            bytes rem = avail - take;
+            for (bytes i : [0, rem]) {
+                ArrayList.set(self.dirInbox, i, ArrayList.get(self.dirInbox, take + i));
+            }
+            for (bytes i : [0, take]) {
+                (fn) ArrayList.pop(self.dirInbox);
+            }
+        }
+        self.unlockInbox();
+        return take;
+    }
+
+    /**
+     * Stops watching, waits for any in-flight file-event callback, removes the
+     * private snapshot session directory, and releases all resources idempotently.
+     *
+     * @param self watcher instance
+     */
+    fn close(self) {
+        if (self.closed) return;
+        self.stop();
+        self.closed = true;
+        OsWatch.close(self.osWatch);
+        deconstruct(self.osWatch);
+        FileSnapshotHistory.close(self.history);
+        deconstruct(self.history);
+        StringMap.close(self.lastEventMs);
+        deconstruct(self.lastEventMs);
+        FileWatchProps.close(self.props);
+        deconstruct(self.props);
+        ArrayList.close(self.pendingDirs);
+        deconstruct(self.pendingDirs);
+        ArrayList.close(self.pendingFiles);
+        deconstruct(self.pendingFiles);
+        HashSet.close(self.batchSeen);
+        deconstruct(self.batchSeen);
+        ArrayList.close(self.fileInbox);
+        deconstruct(self.fileInbox);
+        ArrayList.close(self.dirInbox);
+        deconstruct(self.dirInbox);
+        deconstruct(self.inboxLock);
+    }
+}

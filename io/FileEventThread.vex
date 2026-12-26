@@ -1,0 +1,295 @@
+/*
+ * Copyright (c) 2026 vexgraph
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ */
+
+#package vex.io
+
+#import vex.concurrent.Thread
+#import vex.io.FileEventSlot
+#import vex.io.OsWatch
+
+/**
+ * Single dedicated OS-parked background thread responsible exclusively for
+ * driving all active `vex.io.DirectoryWatcher` and `vex.io.FileWatcher`
+ * instances without requiring callers to write polling `while` loops.
+ *
+ * Use `DirectoryWatcher` or `FileWatcher` directly; they register and
+ * unregister themselves with `FileEventThread` automatically on `start` / `stop`
+ * / `close`.
+ *
+ * How it works:
+ * - Maintains a bounded 256-slot registry of `FileEventSlot` watcher entries
+ *   guarded by an atomic ticket spinlock.
+ * - Spawns one native OS `vex.concurrent.Thread` lazily on the first active
+ *   watcher and joins it cleanly when the last watcher unregisters.
+ * - Between OS notifications, parks directly in the kernel via
+ *   `OsWatch.hubWait` (`os_sync_wait_on_address*` on macOS, `futex` on Linux,
+ *   `WaitOnAddress` on Windows) at 0% CPU. Whenever macOS FSEvents/kqueue,
+ *   Linux inotify, or Windows `ReadDirectoryChangesW` pushes an event, the hub
+ *   wakes this dedicated thread immediately.
+ * - Tracks per-slot `inFlight` counts so `unregisterWatcher` waits for any
+ *   in-progress callback on that watcher to finish before callers destroy it.
+ *
+ * Memory, Ownership & `#hotcode`:
+ * - Allocates the fixed 256-slot `FileEventSlot` table once on first registration.
+ * - All callbacks registered on `DirectoryWatcher` and `FileWatcher` execute
+ *   sequentially on this dedicated file-event thread (never on thread 0).
+ * - Not `#hotcode`-safe.
+ *
+ * Scope and Limitations:
+ * - At most `256` simultaneous active `DirectoryWatcher` + `FileWatcher`
+ *   instances may be registered at once.
+ * - Callbacks run sequentially on the single file-event thread; avoid blocking
+ *   indefinitely inside a file callback.
+ *
+ * Example:
+ * ```vex
+ * u64 tid = FileEventThread.threadId();
+ * ```
+ *
+ * @see vex.io.DirectoryWatcher
+ * @see vex.io.FileWatcher
+ * @see vex.io.FileEventSlot
+ * @see vex.concurrent.Thread
+ */
+class FileEventThread {
+    #final bytes MAX_WATCHERS = 256;
+
+    private atomic<u64> regTicket = 0;
+    private atomic<u64> regServing = 0;
+    private atomic<i32> workerRunning = 0;
+    private atomic<i32> activeCount = 0;
+    private atomic<u64> workerTid = 0;
+    private Thread workerThread;
+    private array<FileEventSlot> slots;
+
+    /**
+     * Acquires the registry ticket spinlock.
+     */
+    private fn lockRegistry() {
+        u64 t = regTicket++;
+        while (regServing != t) {
+        }
+    }
+
+    /**
+     * Releases the registry ticket spinlock.
+     */
+    private fn unlockRegistry() {
+        regServing++;
+    }
+
+    /**
+     * Ensures the 256-slot `FileEventSlot` registry is initialized (caller holds lock).
+     */
+    private fn ensureTablesLocked() {
+        if (slots.len == 0) {
+            slots = Array(MAX_WATCHERS);
+            for (bytes i : [0, MAX_WATCHERS]) {
+                if (i < slots.len) {
+                    slots[i] = FileEventSlot();
+                }
+            }
+        }
+    }
+
+    /**
+     * Dedicated file-event thread entry loop: pumps all active watchers and
+     * parks in the OS kernel hub until new filesystem events arrive.
+     *
+     * @param unused ignored thread entry argument
+     */
+    private fn workerLoop(any unused) {
+        if (unused) {
+            Thread.yield();
+        }
+        workerTid = Thread.currentId();
+        u64 lastSeq = OsWatch.hubSeq();
+
+        while ((i32) workerRunning == 1) {
+            bool moreWork = false;
+            for (bytes i : [0, MAX_WATCHERS]) {
+                FileEventThread.lockRegistry();
+                bool runSlot = false;
+                FileEventSlot activeSlot = null;
+                if (i < slots.len) {
+                    FileEventSlot s = slots[i];
+                    if (s && s.active == 1) {
+                        s.inFlight = 1;
+                        activeSlot = s;
+                        runSlot = true;
+                    }
+                }
+                FileEventThread.unlockRegistry();
+
+                if (runSlot) {
+                    if (activeSlot) {
+                        bool(any) pFn = activeSlot.pumpFn;
+                        any pTarget = activeSlot.target;
+                        if (pFn) {
+                            if (pFn(pTarget)) {
+                                moreWork = true;
+                            }
+                        }
+                    }
+                    FileEventThread.lockRegistry();
+                    if (i < slots.len) {
+                        FileEventSlot s2 = slots[i];
+                        if (s2) {
+                            s2.inFlight = 0;
+                        }
+                    }
+                    FileEventThread.unlockRegistry();
+                }
+            }
+
+            if ((i32) workerRunning != 1) {
+                break;
+            }
+            if (moreWork) {
+                lastSeq = OsWatch.hubWait(lastSeq, 5);
+            } else {
+                lastSeq = OsWatch.hubWait(lastSeq, 250);
+            }
+        }
+        workerTid = 0;
+    }
+
+    /**
+     * Registers an active watcher callback pump and ensures the single dedicated
+     * file-event thread is running.
+     *
+     * @param pumpFn watcher pump function returning true when incremental seeding has more work
+     * @param target watcher instance forwarded to `pumpFn`
+     * @return non-negative slot ID (`0..255`), or `-1` if the registry is full
+     */
+    i32 registerWatcher(bool(any) pumpFn, any target) {
+        if (!pumpFn) return -1;
+        FileEventThread.lockRegistry();
+        FileEventThread.ensureTablesLocked();
+        i32 chosen = -1;
+        for (bytes i : [0, MAX_WATCHERS]) {
+            if (i < slots.len) {
+                FileEventSlot s = slots[i];
+                if (s && s.active == 0 && s.inFlight == 0) {
+                    s.pumpFn = pumpFn;
+                    s.target = target;
+                    s.active = 1;
+                    chosen = (i32) i;
+                    break;
+                }
+            }
+        }
+        bool needStart = false;
+        if (chosen >= 0) {
+            activeCount++;
+            if ((i32) workerRunning == 0) {
+                workerRunning = 1;
+                needStart = true;
+            }
+        }
+        FileEventThread.unlockRegistry();
+
+        if (needStart) {
+            workerThread = Thread(FileEventThread::workerLoop, null);
+        }
+        if (chosen >= 0) {
+            OsWatch.hubWake();
+        }
+        return chosen;
+    }
+
+    /**
+     * Unregisters a watcher slot, waits for any in-flight callback on that slot
+     * to finish, and cleanly joins the dedicated thread when zero watchers remain.
+     *
+     * @param slotId slot ID previously returned by `registerWatcher`
+     */
+    fn unregisterWatcher(i32 slotId) {
+        if (slotId < 0) return;
+        bytes idx = (bytes) slotId;
+        bool wasActive = false;
+        bool needJoin = false;
+
+        FileEventThread.lockRegistry();
+        if (idx < slots.len) {
+            FileEventSlot s = slots[idx];
+            if (s && s.active == 1) {
+                s.active = 0;
+                wasActive = true;
+            }
+        }
+        FileEventThread.unlockRegistry();
+
+        if (!wasActive) return;
+        OsWatch.hubWake();
+
+        while (true) {
+            FileEventThread.lockRegistry();
+            bool busy = false;
+            if (idx < slots.len) {
+                FileEventSlot s2 = slots[idx];
+                if (s2) {
+                    if (s2.inFlight != 0) {
+                        busy = true;
+                    } else {
+                        s2.target = null;
+                        s2.pumpFn = null;
+                    }
+                }
+            }
+            FileEventThread.unlockRegistry();
+            if (!busy) break;
+            Thread.yield();
+        }
+
+        Thread joinTarget;
+        FileEventThread.lockRegistry();
+        i32 rem = activeCount--;
+        if (rem <= 1 && (i32) workerRunning == 1) {
+            workerRunning = 0;
+            joinTarget = workerThread;
+            needJoin = true;
+        }
+        FileEventThread.unlockRegistry();
+
+        if (needJoin) {
+            OsWatch.hubWake();
+            if (joinTarget) {
+                (fn) joinTarget.join();
+                Thread.close(joinTarget);
+            }
+        }
+    }
+
+    /**
+     * Wakes the parked dedicated file-event thread immediately.
+     */
+    fn wake() {
+        OsWatch.hubWake();
+    }
+
+    /**
+     * Returns the OS thread ID of the active dedicated file-event thread, or `0`
+     * when no watcher is running.
+     *
+     * @return dedicated file-event thread ID (`0` when stopped)
+     */
+    u64 threadId() {
+        return (u64) workerTid;
+    }
+}

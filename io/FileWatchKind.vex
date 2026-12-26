@@ -19,14 +19,16 @@
 #package vex.io
 
 /**
- * Exhaustive filesystem event kinds emitted by `core.io.FileWatcher` and carried
- * on every `core.io.FileWatchEvent`.
+ * Exhaustive filesystem event kinds emitted by `vex.io.DirectoryWatcher` and
+ * `vex.io.FileWatcher` and carried on `vex.io.FileWatchEvent`.
  *
  * Use `FileWatchKind` in `switch` statements or equality checks to branch on
- * creation, modification, deletion, rename/move, metadata change, or queue overflow.
+ * creation, modification, deletion, rename/move, metadata change, queue
+ * overflow, or watched-root deletion and rename.
  *
- * How it works: defines 6 compiler-hashed 4-byte `enum` variants (`CREATED`,
- * `MODIFIED`, `DELETED`, `RENAMED`, `METADATA`, `OVERFLOW`).
+ * How it works: defines 8 compiler-hashed 4-byte `enum` variants (`CREATED`,
+ * `MODIFIED`, `DELETED`, `RENAMED`, `METADATA`, `OVERFLOW`, `ROOT_DELETED`,
+ * `ROOT_RENAMED`).
  *
  * Memory, Ownership & `#hotcode`: 4-byte value enum with zero heap or arena
  * allocations; comparisons and `switch` dispatch are `#hotcode`-safe.
@@ -41,11 +43,13 @@
  * switch (k) {
  *     case FileWatchKind.CREATED: { }
  *     case FileWatchKind.MODIFIED: { }
+ *     case FileWatchKind.ROOT_DELETED: { }
  *     else: { }
  * }
  * ```
  *
  * @see vex.io.FileWatchEvent
+ * @see vex.io.DirectoryWatcher
  * @see vex.io.FileWatcher
  */
 class FileWatchKind {
@@ -55,4 +59,6 @@ class FileWatchKind {
     enum RENAMED;
     enum METADATA;
     enum OVERFLOW;
+    enum ROOT_DELETED;
+    enum ROOT_RENAMED;
 }
