@@ -99,6 +99,7 @@ class RawAbi {
      * @param buf byte slice whose backing address is requested
      * @return raw backing address as `u64`, or `0` if `buf` is empty
      */
+    #overload
     #intrinsic u64 bufferAddress(u8[] buf);
 
     /**
@@ -139,6 +140,28 @@ class RawAbi {
      * @return 64-bit return value from the C callee, or `0` if `fnAddr == 0`
      */
     #intrinsic u64 callPtr(u64 fnAddr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5);
+
+    /**
+     * Invokes a resolved C function pointer with up to eight `u64` arguments.
+     *
+     * Marshals `a0` through `a7` in the host platform's standard C-ABI
+     * integer/pointer argument slots (`x0..x7` on `AAPCS64`, `rdi..r9` + 2
+     * stack slots on `SysV AMD64`, or `rcx..r9` + 4 stack slots on `Win64`)
+     * and returns the callee's 64-bit integer/pointer return value. Returns
+     * `0` immediately without calling when `fnAddr` is `0`.
+     *
+     * @param fnAddr resolved C function address (for example from `vkGetDeviceProcAddr`)
+     * @param a0     first C-ABI argument (or `0` if unused)
+     * @param a1     second C-ABI argument (or `0` if unused)
+     * @param a2     third C-ABI argument (or `0` if unused)
+     * @param a3     fourth C-ABI argument (or `0` if unused)
+     * @param a4     fifth C-ABI argument (or `0` if unused)
+     * @param a5     sixth C-ABI argument (or `0` if unused)
+     * @param a6     seventh C-ABI argument (or `0` if unused)
+     * @param a7     eighth C-ABI argument (or `0` if unused)
+     * @return 64-bit return value from the C callee, or `0` if `fnAddr == 0`
+     */
+    #intrinsic u64 callPtr8(u64 fnAddr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7);
 
     /**
      * Reads one signed 32-bit integer from a raw memory address.
