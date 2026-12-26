@@ -15,7 +15,6 @@ cd "$ROOT_LANG"
 CC_FILES=(
     --cc-file "$ROOT_LANG/runtime/vex_os_shim.c"
     --cc-file "$CORE_DIR/shim/tls_apple.m"
-    --cc-file "$CORE_DIR/shim/vulkan.c"
 )
 
 FRAMEWORKS=(
