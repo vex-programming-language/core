@@ -131,6 +131,7 @@ class Math {
      * @param x angle in radians
      * @return sin(x)
      */
+    #overload
     #discrete
     f16 sin(f16 x) {
         return (f16) StrictMath.sinf((f32) x);
@@ -176,6 +177,7 @@ class Math {
      * @param x angle in radians
      * @return cos(x)
      */
+    #overload
     #discrete
     f16 cos(f16 x) {
         return (f16) StrictMath.cosf((f32) x);
@@ -221,6 +223,7 @@ class Math {
      * @param x angle in radians
      * @return tan(x)
      */
+    #overload
     #discrete
     f16 tan(f16 x) {
         return (f16) StrictMath.tanf((f32) x);
@@ -266,6 +269,7 @@ class Math {
      * @param x input value
      * @return tanh(x)
      */
+    #overload
     #discrete
     f16 tanh(f16 x) {
         return (f16) StrictMath.tanhf((f32) x);
@@ -311,6 +315,7 @@ class Math {
      * @param x value in [-1, 1]
      * @return asin(x) in radians
      */
+    #overload
     #discrete
     f16 asin(f16 x) {
         return (f16) StrictMath.asinf((f32) x);
@@ -356,6 +361,7 @@ class Math {
      * @param x value in [-1, 1]
      * @return acos(x) in radians
      */
+    #overload
     #discrete
     f16 acos(f16 x) {
         return (f16) StrictMath.acosf((f32) x);
@@ -401,6 +407,7 @@ class Math {
      * @param x input value
      * @return atan(x) in radians
      */
+    #overload
     #discrete
     f16 atan(f16 x) {
         return (f16) StrictMath.atanf((f32) x);
@@ -447,6 +454,7 @@ class Math {
      * @param x horizontal component
      * @return angle in [-PI, PI]
      */
+    #overload
     #discrete
     f16 atan2(f16 y, f16 x) {
         return (f16) StrictMath.atan2f((f32) y, (f32) x);
@@ -495,6 +503,7 @@ class Math {
      * @param x non-negative input
      * @return sqrt(x)
      */
+    #overload
     #discrete
     f16 sqrt(f16 x) {
         return (f16) StrictMath.sqrtf((f32) x);
@@ -540,6 +549,7 @@ class Math {
      * @param x input value
      * @return 1 / sqrt(x), or 0 if x <= 0
      */
+    #overload
     #discrete
     f16 invSqrt(f16 x) {
         return (f16) StrictMath.invSqrtf((f32) x);
@@ -586,6 +596,7 @@ class Math {
      * @param exp exponent value
      * @return base raised to exp
      */
+    #overload
     #discrete
     f16 pow(f16 base, f16 exp) {
         return (f16) StrictMath.powf((f32) base, (f32) exp);
@@ -634,6 +645,7 @@ class Math {
      * @param x exponent
      * @return e^x
      */
+    #overload
     #discrete
     f16 exp(f16 x) {
         return (f16) StrictMath.expf((f32) x);
@@ -679,6 +691,7 @@ class Math {
      * @param x positive input
      * @return ln(x)
      */
+    #overload
     #discrete
     f16 log(f16 x) {
         return (f16) StrictMath.logf((f32) x);
@@ -724,6 +737,7 @@ class Math {
      * @param x input value
      * @return |x|
      */
+    #overload
     #discrete
     f16 abs(f16 x) {
         return (f16) StrictMath.absf((f32) x);
@@ -769,6 +783,7 @@ class Math {
      * @param x input value
      * @return largest integer <= x
      */
+    #overload
     #discrete
     f16 floor(f16 x) {
         return (f16) StrictMath.floorf((f32) x);
@@ -814,6 +829,7 @@ class Math {
      * @param x input value
      * @return smallest integer >= x
      */
+    #overload
     #discrete
     f16 ceil(f16 x) {
         return (f16) StrictMath.ceilf((f32) x);
@@ -859,6 +875,7 @@ class Math {
      * @param x input value
      * @return rounded value
      */
+    #overload
     #discrete
     f16 round(f16 x) {
         return (f16) StrictMath.roundf((f32) x);
@@ -904,6 +921,7 @@ class Math {
      * @param x input value
      * @return truncated value
      */
+    #overload
     #discrete
     f16 trunc(f16 x) {
         return (f16) StrictMath.truncf((f32) x);
@@ -950,6 +968,7 @@ class Math {
      * @param b second operand
      * @return minimum of a and b
      */
+    #overload
     #discrete
     f16 min(f16 a, f16 b) {
         if (a < b) {
@@ -1011,6 +1030,7 @@ class Math {
      * @param b second operand
      * @return maximum of a and b
      */
+    #overload
     #discrete
     f16 max(f16 a, f16 b) {
         if (a > b) {
@@ -1073,6 +1093,7 @@ class Math {
      * @param hi inclusive upper bound
      * @return v constrained to [lo, hi]
      */
+    #overload
     #discrete
     f16 clamp(f16 v, f16 lo, f16 hi) {
         if (v < lo) {
@@ -1150,6 +1171,7 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
+    #overload
     #discrete
     f16 lerp(f16 a, f16 b, f16 t) {
         return a + (t * (b - a));
@@ -1201,6 +1223,7 @@ class Math {
      * @param v input value
      * @return unit sign of v (-1, 0, or 1)
      */
+    #overload
     #discrete
     f16 sign(f16 v) {
         if (v > ((f16) 0.0)) {
@@ -1272,6 +1295,7 @@ class Math {
      * @param x sample position
      * @return smoothly interpolated value in [0, 1]
      */
+    #overload
     #discrete
     f16 smoothstep(f16 edge0, f16 edge1, f16 x) {
         f16 span = edge1 - edge0;
@@ -1363,6 +1387,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     #discrete
     f16 toRadians(f16 deg) {
         return deg * ((f16) 0.017453292519943295);
@@ -1408,6 +1433,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     #discrete
     f16 toDegrees(f16 rad) {
         return rad * ((f16) 57.29577951308232);
@@ -1453,6 +1479,7 @@ class Math {
      * @param x angle in radians
      * @return approximate sin(x)
      */
+    #overload
     f16 fsin(f16 x) {
         return FastMath.sin(x);
     }
@@ -1485,6 +1512,7 @@ class Math {
      * @param x angle in radians
      * @return approximate cos(x)
      */
+    #overload
     f16 fcos(f16 x) {
         return FastMath.cos(x);
     }
@@ -1517,6 +1545,7 @@ class Math {
      * @param x angle in radians
      * @return approximate tan(x)
      */
+    #overload
     f16 ftan(f16 x) {
         return FastMath.tan(x);
     }
@@ -1549,6 +1578,7 @@ class Math {
      * @param x input value
      * @return approximate atan(x) in radians
      */
+    #overload
     f16 fatan(f16 x) {
         return FastMath.atan(x);
     }
@@ -1582,6 +1612,7 @@ class Math {
      * @param x horizontal component
      * @return approximate angle in [-PI, PI]
      */
+    #overload
     f16 fatan2(f16 y, f16 x) {
         return FastMath.atan2(y, x);
     }
@@ -1616,6 +1647,7 @@ class Math {
      * @param x input value
      * @return approximate 1 / sqrt(x)
      */
+    #overload
     f16 finvSqrt(f16 x) {
         return FastMath.invSqrt(x);
     }
@@ -1648,6 +1680,7 @@ class Math {
      * @param x input value
      * @return 1 / x, or 0 if x == 0
      */
+    #overload
     f16 finv(f16 x) {
         return FastMath.inv(x);
     }
@@ -1680,6 +1713,7 @@ class Math {
      * @param x input value
      * @return |x|
      */
+    #overload
     f16 fabs(f16 x) {
         return FastMath.abs(x);
     }
@@ -1712,6 +1746,7 @@ class Math {
      * @param x input value
      * @return rounded value
      */
+    #overload
     f16 fround(f16 x) {
         return FastMath.round(x);
     }
@@ -1746,6 +1781,7 @@ class Math {
      * @param max inclusive upper bound
      * @return clamped value
      */
+    #overload
     f16 fclamp(f16 val, f16 min, f16 max) {
         return FastMath.clamp(val, min, max);
     }
@@ -1784,6 +1820,7 @@ class Math {
      * @param t interpolation factor
      * @return a + t * (b - a)
      */
+    #overload
     f16 flerp(f16 a, f16 b, f16 t) {
         return FastMath.lerp(a, b, t);
     }
@@ -1822,6 +1859,7 @@ class Math {
      * @param epsilon maximum allowed difference
      * @return true if |a - b| <= epsilon
      */
+    #overload
     bool fapproxEqual(f16 a, f16 b, f16 epsilon) {
         return FastMath.approxEqual(a, b, epsilon);
     }
@@ -1858,6 +1896,7 @@ class Math {
      * @param deg angle in degrees
      * @return angle in radians
      */
+    #overload
     f16 ftoRadians(f16 deg) {
         return FastMath.toRadians(deg);
     }
@@ -1890,6 +1929,7 @@ class Math {
      * @param rad angle in radians
      * @return angle in degrees
      */
+    #overload
     f16 ftoDegrees(f16 rad) {
         return FastMath.toDegrees(rad);
     }
@@ -1922,6 +1962,7 @@ class Math {
      * @param x input value
      * @return approximate sqrt(x)
      */
+    #overload
     f16 fsqrt(f16 x) {
         return FastMath.sqrt(x);
     }
@@ -1954,6 +1995,7 @@ class Math {
      * @param x positive input value
      * @return approximate ln(x)
      */
+    #overload
     f16 flog(f16 x) {
         return FastMath.log(x);
     }
@@ -1986,6 +2028,7 @@ class Math {
      * @param x exponent value
      * @return approximate e^x
      */
+    #overload
     f16 fexp(f16 x) {
         return FastMath.exp(x);
     }
@@ -2019,6 +2062,7 @@ class Math {
      * @param exp exponent value
      * @return approximate base raised to exp
      */
+    #overload
     f16 fpow(f16 base, f16 exp) {
         return FastMath.pow(base, exp);
     }
@@ -2059,6 +2103,7 @@ class Math {
      * @param origin local camera or frame origin in Q32.32 fixed point
      * @return camera-relative delta as `vec2<f32>`
      */
+    #overload
     #discrete
     vec2<f32> rebase(vec2<fix64> pos, vec2<fix64> origin) {
         vec2<fix64> d = pos - origin;

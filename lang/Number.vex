@@ -107,6 +107,7 @@ class Number {
      * @return true when `value >= lo && value <= hi`
      */
     #hotcode
+    #overload
     bool between(i64 value, i64 lo, i64 hi) {
         return value >= lo && value <= hi;
     }
@@ -120,6 +121,7 @@ class Number {
      * @return true when `value < lo || value > hi`
      */
     #hotcode
+    #overload
     bool outside(i64 value, i64 lo, i64 hi) {
         return value < lo || value > hi;
     }

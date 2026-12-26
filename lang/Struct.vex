@@ -74,6 +74,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
+    #overload
     array<i64> innerJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
@@ -109,6 +110,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
+    #overload
     array<i64> join(i64[] leftKeys, i64[] rightKeys) {
         return innerJoin(leftKeys, rightKeys);
     }
@@ -122,6 +124,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
+    #overload
     array<i64> leftJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
@@ -176,6 +179,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
+    #overload
     array<i64> rightJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes j = 0; j < rightKeys.len; j++) {
@@ -231,6 +235,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return packed `(leftIdx, rightIdx)` pairs in a caller-owned `i64[]`
      */
+    #overload
     array<i64> fullJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
@@ -315,6 +320,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return matching left row indices in a caller-owned `i64[]`
      */
+    #overload
     array<i64> semiJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
@@ -349,6 +355,7 @@ class Struct {
      * @param rightKeys right-side key column
      * @return unmatched left row indices in a caller-owned `i64[]`
      */
+    #overload
     array<i64> antiJoin(i64[] leftKeys, i64[] rightKeys) {
         bytes count = 0;
         for (bytes i = 0; i < leftKeys.len; i++) {
