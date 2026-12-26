@@ -125,18 +125,98 @@ class MacOSWatch {
      */
     #final u32 FLAG_ITEM_IS_DIR = 131072;
 
+    /**
+     * macOS CoreFoundation container bindings (`CoreFoundation.framework/CoreFoundation`).
+     *
+     * Used to construct `CFStringRef` and `CFArrayRef` path lists passed into
+     * `FSEventStreamCreate` and to release retained CoreFoundation objects.
+     */
     #extern "CoreFoundation.framework/CoreFoundation" {
+        /**
+         * Allocates a retained `CFStringRef` from a NUL-terminated string.
+         *
+         * @param allocator `CFAllocatorRef` (`0` for `kCFAllocatorDefault`)
+         * @param cStr      NUL-terminated source string
+         * @param encoding  `CFStringEncoding` (e.g. `CF_ENCODING_UTF8 = 0x08000100`)
+         * @return retained `CFStringRef` pointer, or `0` on failure
+         */
         u64 CFStringCreateWithCString(u64 allocator, string cStr, u32 encoding);
+
+        /**
+         * Allocates a retained `CFArrayRef` copying `numValues` pointers from `valuesAddr`.
+         *
+         * @param allocator     `CFAllocatorRef` (`0` for default)
+         * @param valuesAddr    raw address of pointer array (`numValues * 8` bytes)
+         * @param numValues     number of elements in the array
+         * @param callBacksAddr `CFArrayCallBacks*` (`0` for raw pointer elements)
+         * @return retained `CFArrayRef` pointer, or `0` on failure
+         */
         u64 CFArrayCreate(u64 allocator, u64 valuesAddr, i64 numValues, u64 callBacksAddr);
+
+        /**
+         * Decrements the retain count of a CoreFoundation object (`CFRelease`).
+         *
+         * @param cfObj non-null CoreFoundation object pointer
+         */
         fn CFRelease(u64 cfObj);
     }
 
+    /**
+     * macOS FSEvents filesystem monitoring bindings (`CoreServices.framework/CoreServices`).
+     *
+     * Provides kernel-coalesced recursive directory event streams delivered onto
+     * a GCD dispatch queue without polling loops.
+     */
     #extern "CoreServices.framework/CoreServices" {
+        /**
+         * Creates an `FSEventStreamRef` watching every path in `pathsToWatch`.
+         *
+         * @param allocator    `CFAllocatorRef` (`0` for default)
+         * @param callback     C callback `(streamRef, clientInfo, numEvents, eventPaths, eventFlags, eventIds)`
+         * @param contextAddr  `FSEventStreamContext*` (`0` for default null context)
+         * @param pathsToWatch `CFArrayRef` of `CFStringRef` absolute directory paths
+         * @param sinceWhen    starting `FSEventStreamEventId` (`EVENT_ID_SINCE_NOW` for live events)
+         * @param latency      coalescing latency in seconds (e.g. `0.05`)
+         * @param flags        bitwise OR of `FLAG_*` (`kFSEventStreamCreateFlag*`) options
+         * @return `FSEventStreamRef` handle, or `0` on failure
+         */
         u64 FSEventStreamCreate(u64 allocator, fn(u64, u64, bytes, u64, u64, u64) callback, u64 contextAddr, u64 pathsToWatch, u64 sinceWhen, f64 latency, u32 flags);
+
+        /**
+         * Binds an FSEvents stream to a libdispatch serial queue (`dispatch_queue_t`).
+         *
+         * @param streamRef `FSEventStreamRef` returned by `FSEventStreamCreate`
+         * @param queue     `dispatch_queue_t` handle (or `0` to detach)
+         */
         fn FSEventStreamSetDispatchQueue(u64 streamRef, u64 queue);
+
+        /**
+         * Begins delivering filesystem events for `streamRef`.
+         *
+         * @param streamRef `FSEventStreamRef` bound to a dispatch queue
+         * @return non-zero (`1`) on success, `0` on failure
+         */
         u8 FSEventStreamStart(u64 streamRef);
+
+        /**
+         * Stops delivering filesystem events for `streamRef`.
+         *
+         * @param streamRef active `FSEventStreamRef`
+         */
         fn FSEventStreamStop(u64 streamRef);
+
+        /**
+         * Detaches `streamRef` from its dispatch queue prior to release.
+         *
+         * @param streamRef stopped `FSEventStreamRef`
+         */
         fn FSEventStreamInvalidate(u64 streamRef);
+
+        /**
+         * Releases an invalidated `FSEventStreamRef`.
+         *
+         * @param streamRef invalidated `FSEventStreamRef`
+         */
         fn FSEventStreamRelease(u64 streamRef);
     }
 

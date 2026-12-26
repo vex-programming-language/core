@@ -58,14 +58,81 @@
  * @see vex.net.WebSocket
  */
 class Tls {
+    /**
+     * Native Apple Security/Network TLS shim bindings (`shim/tls_apple.h`).
+     *
+     * Provides synchronous TLS connect, send, receive, readiness polling, and
+     * per-connection IO budget controls backed by Apple Network.framework.
+     */
     #extern "shim/tls_apple.h" {
+        /**
+         * Opens a TLS connection to `host:port` and completes the handshake.
+         *
+         * @param host target DNS hostname or IP string
+         * @param port target TCP port (`1..65535`)
+         * @return opaque native TLS handle (`u64`), or `0` on failure
+         */
         u64 tls_apple_connect(string host, i32 port);
+
+        /**
+         * Writes `len` bytes from `buf[offset..offset+len)` to an open TLS handle.
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         * @param buf        source byte slice
+         * @param offset     starting byte offset in `buf`
+         * @param len        byte count to transmit
+         * @return `true` if all bytes were written within the IO budget
+         */
         bool tls_apple_send(u64 connHandle, u8[] buf, bytes offset, bytes len);
+
+        /**
+         * Reads up to `cap` decrypted bytes into `buf[offset..offset+cap)`.
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         * @param buf        destination byte slice
+         * @param offset     starting byte offset in `buf`
+         * @param cap        maximum bytes to read
+         * @return positive byte count read, `0` on clean EOF, or `-1` on error
+         */
         i64 tls_apple_recv(u64 connHandle, u8[] buf, bytes offset, bytes cap);
+
+        /**
+         * Closes and releases a native TLS connection handle (idempotent for `0`).
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         */
         fn tls_apple_close(u64 connHandle);
+
+        /**
+         * Polls whether at least one decrypted byte is available within `budgetMs`.
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         * @param budgetMs   maximum wait timeout in milliseconds
+         * @return `true` if readable before timeout
+         */
         bool tls_apple_readable(u64 connHandle, u32 budgetMs);
+
+        /**
+         * Sets the per-operation IO timeout budget in milliseconds on `connHandle`.
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         * @param timeoutMs  timeout budget in milliseconds
+         */
         fn tls_apple_set_budget(u64 connHandle, u32 timeoutMs);
+
+        /**
+         * Returns the active per-operation IO timeout budget in milliseconds.
+         *
+         * @param connHandle native handle returned by `tls_apple_connect`
+         * @return timeout budget in milliseconds
+         */
         u32 tls_apple_get_budget(u64 connHandle);
+
+        /**
+         * Reports the compiled native TLS backend identifier (`1` = Apple Network/Security).
+         *
+         * @return numeric backend identifier
+         */
         i32 tls_apple_backend();
     }
 

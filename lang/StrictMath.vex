@@ -70,255 +70,1996 @@ class StrictMath {
     #final f64 DEG_TO_RAD = 0.01745329251994329577d;
     #final f64 RAD_TO_DEG = 57.2957795130823208768d;
 
+    /**
+     * macOS IEEE-754 C99 math library bindings (`libSystem.B.dylib`).
+     *
+     * Provides 40 single-precision (`f32`) and 40 double-precision (`f64`)
+     * transcendental, exponential, logarithmic, special, and rounding functions.
+     */
     #platform_macos
     #extern "libSystem.B.dylib" {
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f32`)
+         */
         f32 sinf(f32 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f32`)
+         */
         f32 cosf(f32 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f32`)
+         */
         f32 tanf(f32 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f32`)
+         */
         f32 sinhf(f32 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f32`)
+         */
         f32 coshf(f32 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f32`)
+         */
         f32 tanhf(f32 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 asinf(f32 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f32`)
+         */
         f32 acosf(f32 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 atanf(f32 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f32`)
+         */
         f32 atan2f(f32 y, f32 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f32`)
+         */
         f32 asinhf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f32`)
+         */
         f32 acoshf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f32`)
+         */
         f32 atanhf(f32 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f32`)
+         */
         f32 sqrtf(f32 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f32`)
+         */
         f32 cbrtf(f32 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f32`)
+         */
         f32 hypotf(f32 x, f32 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f32`)
+         */
         f32 fmaf(f32 a, f32 b, f32 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f32`)
+         */
         f32 powf(f32 base, f32 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f32`)
+         */
         f32 expf(f32 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f32`)
+         */
         f32 exp2f(f32 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f32`)
+         */
         f32 expm1f(f32 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f32`)
+         */
         f32 logf(f32 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f32`)
+         */
         f32 log10f(f32 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f32`)
+         */
         f32 log2f(f32 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f32`)
+         */
         f32 log1pf(f32 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f32`)
+         */
         f32 fabsf(f32 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f32`)
+         */
         f32 fmodf(f32 x, f32 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f32`)
+         */
         f32 remainderf(f32 x, f32 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f32`)
+         */
         f32 copysignf(f32 x, f32 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f32`)
+         */
         f32 erff(f32 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f32`)
+         */
         f32 erfcf(f32 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f32`)
+         */
         f32 tgammaf(f32 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f32`)
+         */
         f32 lgammaf(f32 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f32`)
+         */
         f32 floorf(f32 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f32`)
+         */
         f32 ceilf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f32`)
+         */
         f32 roundf(f32 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f32`)
+         */
         f32 truncf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f32`)
+         */
         f32 rintf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f32`)
+         */
         f32 nearbyintf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llroundf(f32 x);
+
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f64`)
+         */
         f64 sin(f64 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f64`)
+         */
         f64 cos(f64 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f64`)
+         */
         f64 tan(f64 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f64`)
+         */
         f64 sinh(f64 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f64`)
+         */
         f64 cosh(f64 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f64`)
+         */
         f64 tanh(f64 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 asin(f64 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f64`)
+         */
         f64 acos(f64 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 atan(f64 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f64`)
+         */
         f64 atan2(f64 y, f64 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f64`)
+         */
         f64 asinh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f64`)
+         */
         f64 acosh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f64`)
+         */
         f64 atanh(f64 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f64`)
+         */
         f64 sqrt(f64 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f64`)
+         */
         f64 cbrt(f64 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f64`)
+         */
         f64 hypot(f64 x, f64 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f64`)
+         */
         f64 fma(f64 a, f64 b, f64 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f64`)
+         */
         f64 pow(f64 base, f64 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f64`)
+         */
         f64 exp(f64 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f64`)
+         */
         f64 exp2(f64 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f64`)
+         */
         f64 expm1(f64 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f64`)
+         */
         f64 log(f64 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f64`)
+         */
         f64 log10(f64 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f64`)
+         */
         f64 log2(f64 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f64`)
+         */
         f64 log1p(f64 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f64`)
+         */
         f64 fabs(f64 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f64`)
+         */
         f64 fmod(f64 x, f64 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f64`)
+         */
         f64 remainder(f64 x, f64 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f64`)
+         */
         f64 copysign(f64 x, f64 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f64`)
+         */
         f64 erf(f64 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f64`)
+         */
         f64 erfc(f64 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f64`)
+         */
         f64 tgamma(f64 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f64`)
+         */
         f64 lgamma(f64 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f64`)
+         */
         f64 floor(f64 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f64`)
+         */
         f64 ceil(f64 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f64`)
+         */
         f64 round(f64 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f64`)
+         */
         f64 trunc(f64 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f64`)
+         */
         f64 rint(f64 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f64`)
+         */
         f64 nearbyint(f64 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llround(f64 x);
     }
 
+    /**
+     * Linux IEEE-754 C99 math library bindings (`libm.so.6`).
+     *
+     * Mirrors the 40 `f32` and 40 `f64` libm entry points for Linux targets.
+     */
     #platform_linux
     #extern "libm.so.6" {
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f32`)
+         */
         f32 sinf(f32 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f32`)
+         */
         f32 cosf(f32 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f32`)
+         */
         f32 tanf(f32 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f32`)
+         */
         f32 sinhf(f32 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f32`)
+         */
         f32 coshf(f32 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f32`)
+         */
         f32 tanhf(f32 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 asinf(f32 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f32`)
+         */
         f32 acosf(f32 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 atanf(f32 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f32`)
+         */
         f32 atan2f(f32 y, f32 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f32`)
+         */
         f32 asinhf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f32`)
+         */
         f32 acoshf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f32`)
+         */
         f32 atanhf(f32 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f32`)
+         */
         f32 sqrtf(f32 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f32`)
+         */
         f32 cbrtf(f32 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f32`)
+         */
         f32 hypotf(f32 x, f32 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f32`)
+         */
         f32 fmaf(f32 a, f32 b, f32 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f32`)
+         */
         f32 powf(f32 base, f32 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f32`)
+         */
         f32 expf(f32 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f32`)
+         */
         f32 exp2f(f32 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f32`)
+         */
         f32 expm1f(f32 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f32`)
+         */
         f32 logf(f32 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f32`)
+         */
         f32 log10f(f32 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f32`)
+         */
         f32 log2f(f32 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f32`)
+         */
         f32 log1pf(f32 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f32`)
+         */
         f32 fabsf(f32 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f32`)
+         */
         f32 fmodf(f32 x, f32 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f32`)
+         */
         f32 remainderf(f32 x, f32 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f32`)
+         */
         f32 copysignf(f32 x, f32 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f32`)
+         */
         f32 erff(f32 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f32`)
+         */
         f32 erfcf(f32 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f32`)
+         */
         f32 tgammaf(f32 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f32`)
+         */
         f32 lgammaf(f32 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f32`)
+         */
         f32 floorf(f32 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f32`)
+         */
         f32 ceilf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f32`)
+         */
         f32 roundf(f32 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f32`)
+         */
         f32 truncf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f32`)
+         */
         f32 rintf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f32`)
+         */
         f32 nearbyintf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llroundf(f32 x);
+
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f64`)
+         */
         f64 sin(f64 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f64`)
+         */
         f64 cos(f64 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f64`)
+         */
         f64 tan(f64 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f64`)
+         */
         f64 sinh(f64 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f64`)
+         */
         f64 cosh(f64 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f64`)
+         */
         f64 tanh(f64 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 asin(f64 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f64`)
+         */
         f64 acos(f64 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 atan(f64 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f64`)
+         */
         f64 atan2(f64 y, f64 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f64`)
+         */
         f64 asinh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f64`)
+         */
         f64 acosh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f64`)
+         */
         f64 atanh(f64 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f64`)
+         */
         f64 sqrt(f64 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f64`)
+         */
         f64 cbrt(f64 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f64`)
+         */
         f64 hypot(f64 x, f64 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f64`)
+         */
         f64 fma(f64 a, f64 b, f64 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f64`)
+         */
         f64 pow(f64 base, f64 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f64`)
+         */
         f64 exp(f64 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f64`)
+         */
         f64 exp2(f64 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f64`)
+         */
         f64 expm1(f64 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f64`)
+         */
         f64 log(f64 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f64`)
+         */
         f64 log10(f64 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f64`)
+         */
         f64 log2(f64 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f64`)
+         */
         f64 log1p(f64 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f64`)
+         */
         f64 fabs(f64 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f64`)
+         */
         f64 fmod(f64 x, f64 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f64`)
+         */
         f64 remainder(f64 x, f64 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f64`)
+         */
         f64 copysign(f64 x, f64 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f64`)
+         */
         f64 erf(f64 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f64`)
+         */
         f64 erfc(f64 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f64`)
+         */
         f64 tgamma(f64 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f64`)
+         */
         f64 lgamma(f64 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f64`)
+         */
         f64 floor(f64 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f64`)
+         */
         f64 ceil(f64 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f64`)
+         */
         f64 round(f64 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f64`)
+         */
         f64 trunc(f64 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f64`)
+         */
         f64 rint(f64 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f64`)
+         */
         f64 nearbyint(f64 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llround(f64 x);
     }
 
+    /**
+     * Windows Universal C Runtime IEEE-754 math bindings (`ucrtbase.dll`).
+     *
+     * Mirrors the 40 `f32` and 40 `f64` C99 math entry points for Windows targets.
+     */
     #platform_windows
     #extern "ucrtbase.dll" {
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f32`)
+         */
         f32 sinf(f32 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f32`)
+         */
         f32 cosf(f32 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f32`)
+         */
         f32 tanf(f32 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f32`)
+         */
         f32 sinhf(f32 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f32`)
+         */
         f32 coshf(f32 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f32`)
+         */
         f32 tanhf(f32 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 asinf(f32 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f32`)
+         */
         f32 acosf(f32 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f32`)
+         */
         f32 atanf(f32 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f32`)
+         */
         f32 atan2f(f32 y, f32 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f32`)
+         */
         f32 asinhf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f32`)
+         */
         f32 acoshf(f32 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f32`)
+         */
         f32 atanhf(f32 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f32`)
+         */
         f32 sqrtf(f32 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f32`)
+         */
         f32 cbrtf(f32 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f32`)
+         */
         f32 hypotf(f32 x, f32 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f32`)
+         */
         f32 fmaf(f32 a, f32 b, f32 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f32`)
+         */
         f32 powf(f32 base, f32 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f32`)
+         */
         f32 expf(f32 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f32`)
+         */
         f32 exp2f(f32 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f32`)
+         */
         f32 expm1f(f32 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f32`)
+         */
         f32 logf(f32 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f32`)
+         */
         f32 log10f(f32 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f32`)
+         */
         f32 log2f(f32 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f32`)
+         */
         f32 log1pf(f32 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f32`)
+         */
         f32 fabsf(f32 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f32`)
+         */
         f32 fmodf(f32 x, f32 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f32`)
+         */
         f32 remainderf(f32 x, f32 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f32`)
+         */
         f32 copysignf(f32 x, f32 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f32`)
+         */
         f32 erff(f32 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f32`)
+         */
         f32 erfcf(f32 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f32`)
+         */
         f32 tgammaf(f32 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f32`)
+         */
         f32 lgammaf(f32 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f32`)
+         */
         f32 floorf(f32 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f32`)
+         */
         f32 ceilf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f32`)
+         */
         f32 roundf(f32 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f32`)
+         */
         f32 truncf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f32`)
+         */
         f32 rintf(f32 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f32`)
+         */
         f32 nearbyintf(f32 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llroundf(f32 x);
+
+        /**
+         * Computes the sine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return sine of `x` (`f64`)
+         */
         f64 sin(f64 x);
+
+        /**
+         * Computes the cosine of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return cosine of `x` (`f64`)
+         */
         f64 cos(f64 x);
+
+        /**
+         * Computes the tangent of angle `x` in radians.
+         *
+         * @param x angle in radians
+         * @return tangent of `x` (`f64`)
+         */
         f64 tan(f64 x);
+
+        /**
+         * Computes the hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic sine of `x` (`f64`)
+         */
         f64 sinh(f64 x);
+
+        /**
+         * Computes the hyperbolic cosine of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic cosine of `x` (`f64`)
+         */
         f64 cosh(f64 x);
+
+        /**
+         * Computes the hyperbolic tangent of `x`.
+         *
+         * @param x input value
+         * @return hyperbolic tangent of `x` (`f64`)
+         */
         f64 tanh(f64 x);
+
+        /**
+         * Computes the principal arc sine of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc sine in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 asin(f64 x);
+
+        /**
+         * Computes the principal arc cosine of `x` in `[0, pi]`.
+         *
+         * @param x value in `[-1, 1]`
+         * @return principal arc cosine in `[0, pi]` (`f64`)
+         */
         f64 acos(f64 x);
+
+        /**
+         * Computes the principal arc tangent of `x` in `[-pi/2, pi/2]`.
+         *
+         * @param x input slope
+         * @return principal arc tangent in `[-pi/2, pi/2]` (`f64`)
+         */
         f64 atan(f64 x);
+
+        /**
+         * Computes the quadrant-aware arc tangent of `y / x` in `[-pi, pi]`.
+         *
+         * @param y vertical coordinate
+         * @param x horizontal coordinate
+         * @return quadrant-aware arc tangent in `[-pi, pi]` (`f64`)
+         */
         f64 atan2(f64 y, f64 x);
+
+        /**
+         * Computes the inverse hyperbolic sine of `x`.
+         *
+         * @param x input value
+         * @return inverse hyperbolic sine of `x` (`f64`)
+         */
         f64 asinh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic cosine of `x` (`x >= 1.0`).
+         *
+         * @param x value >= `1.0`
+         * @return inverse hyperbolic cosine of `x` (`f64`)
+         */
         f64 acosh(f64 x);
+
+        /**
+         * Computes the inverse hyperbolic tangent of `x` (`|x| < 1.0`).
+         *
+         * @param x value in `(-1, 1)`
+         * @return inverse hyperbolic tangent of `x` (`f64`)
+         */
         f64 atanh(f64 x);
+
+        /**
+         * Computes the principal square root of non-negative `x`.
+         *
+         * @param x non-negative value
+         * @return principal square root of `x` (`f64`)
+         */
         f64 sqrt(f64 x);
+
+        /**
+         * Computes the real cube root of `x`.
+         *
+         * @param x input value
+         * @return real cube root of `x` (`f64`)
+         */
         f64 cbrt(f64 x);
+
+        /**
+         * Computes the overflow-safe Euclidean norm `sqrt(x*x + y*y)`.
+         *
+         * @param x first leg
+         * @param y second leg
+         * @return overflow-safe `sqrt(x*x + y*y)` (`f64`)
+         */
         f64 hypot(f64 x, f64 y);
+
+        /**
+         * Computes single-rounding fused multiply-add `a * b + c`.
+         *
+         * @param a first multiplicand
+         * @param b second multiplicand
+         * @param c addend
+         * @return single-rounding fused `a * b + c` (`f64`)
+         */
         f64 fma(f64 a, f64 b, f64 c);
+
+        /**
+         * Raises `base` to the power `exp`.
+         *
+         * @param base base value
+         * @param exp  exponent value
+         * @return `base` raised to `exp` (`f64`)
+         */
         f64 pow(f64 base, f64 exp);
+
+        /**
+         * Computes the natural exponential `e^x`.
+         *
+         * @param x exponent
+         * @return `e^x` (`f64`)
+         */
         f64 exp(f64 x);
+
+        /**
+         * Computes the base-2 exponential `2^x`.
+         *
+         * @param x exponent
+         * @return `2^x` (`f64`)
+         */
         f64 exp2(f64 x);
+
+        /**
+         * Computes `e^x - 1` accurately for small `x`.
+         *
+         * @param x exponent
+         * @return accurate `e^x - 1` near zero (`f64`)
+         */
         f64 expm1(f64 x);
+
+        /**
+         * Computes the natural logarithm `ln(x)`.
+         *
+         * @param x positive input
+         * @return natural logarithm `ln(x)` (`f64`)
+         */
         f64 log(f64 x);
+
+        /**
+         * Computes the base-10 logarithm `log10(x)`.
+         *
+         * @param x positive input
+         * @return base-10 logarithm `log10(x)` (`f64`)
+         */
         f64 log10(f64 x);
+
+        /**
+         * Computes the base-2 logarithm `log2(x)`.
+         *
+         * @param x positive input
+         * @return base-2 logarithm `log2(x)` (`f64`)
+         */
         f64 log2(f64 x);
+
+        /**
+         * Computes `ln(1 + x)` accurately for small `x`.
+         *
+         * @param x value > `-1.0`
+         * @return accurate `ln(1 + x)` near zero (`f64`)
+         */
         f64 log1p(f64 x);
+
+        /**
+         * Computes the absolute magnitude `|x|`.
+         *
+         * @param x input value
+         * @return absolute magnitude `|x|` (`f64`)
+         */
         f64 fabs(f64 x);
+
+        /**
+         * Computes the floating-point remainder of `x / y` truncated toward zero.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return floating-point remainder truncated toward zero (`f64`)
+         */
         f64 fmod(f64 x, f64 y);
+
+        /**
+         * Computes the IEEE-754 remainder of `x / y` rounded to nearest even.
+         *
+         * @param x dividend
+         * @param y divisor
+         * @return IEEE-754 remainder rounded to nearest even (`f64`)
+         */
         f64 remainder(f64 x, f64 y);
+
+        /**
+         * Composes a value with the magnitude of `x` and the sign bit of `y`.
+         *
+         * @param x magnitude source
+         * @param y sign bit source
+         * @return value with magnitude `|x|` and sign of `y` (`f64`)
+         */
         f64 copysign(f64 x, f64 y);
+
+        /**
+         * Computes the Gauss error function `erf(x)`.
+         *
+         * @param x input value
+         * @return Gauss error function `erf(x)` (`f64`)
+         */
         f64 erf(f64 x);
+
+        /**
+         * Computes the complementary error function `1 - erf(x)`.
+         *
+         * @param x input value
+         * @return complementary error function `1 - erf(x)` (`f64`)
+         */
         f64 erfc(f64 x);
+
+        /**
+         * Computes the Gamma function `Gamma(x)`.
+         *
+         * @param x input value
+         * @return Gamma function `Gamma(x)` (`f64`)
+         */
         f64 tgamma(f64 x);
+
+        /**
+         * Computes the natural logarithm of `|Gamma(x)|`.
+         *
+         * @param x input value
+         * @return natural log of `|Gamma(x)|` (`f64`)
+         */
         f64 lgamma(f64 x);
+
+        /**
+         * Rounds `x` downward to the largest integral value `<= x`.
+         *
+         * @param x input value
+         * @return largest integral value <= `x` (`f64`)
+         */
         f64 floor(f64 x);
+
+        /**
+         * Rounds `x` upward to the smallest integral value `>= x`.
+         *
+         * @param x input value
+         * @return smallest integral value >= `x` (`f64`)
+         */
         f64 ceil(f64 x);
+
+        /**
+         * Rounds `x` to the nearest integer with halfway cases away from zero.
+         *
+         * @param x input value
+         * @return nearest integer with halfway cases away from zero (`f64`)
+         */
         f64 round(f64 x);
+
+        /**
+         * Truncates `x` toward zero by dropping its fractional part.
+         *
+         * @param x input value
+         * @return integral part truncated toward zero (`f64`)
+         */
         f64 trunc(f64 x);
+
+        /**
+         * Rounds `x` to an integral value using the active IEEE-754 rounding mode.
+         *
+         * @param x input value
+         * @return rounded integral value using current rounding mode (`f64`)
+         */
         f64 rint(f64 x);
+
+        /**
+         * Rounds `x` to an integral value without raising `FE_INEXACT`.
+         *
+         * @param x input value
+         * @return rounded integral value without raising `FE_INEXACT` (`f64`)
+         */
         f64 nearbyint(f64 x);
+
+        /**
+         * Rounds `x` to the nearest 64-bit signed integer (`i64`), halfway away from zero.
+         *
+         * @param x input value
+         * @return nearest 64-bit signed integer (`i64`), halfway away from zero
+         */
         i64 llround(f64 x);
     }
 
