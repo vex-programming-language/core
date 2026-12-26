@@ -133,6 +133,54 @@ class MacOS {
      * Close descriptor automatically on `exec` (`0x1000000`; differs from Linux `0x80000`).
      */
     #final i32 O_CLOEXEC = 16777216;
+    /**
+     * Open descriptor for event notifications only without reading contents (`0x8000`; Darwin-only).
+     */
+    #final i32 O_EVTONLY = 32768;
+    /**
+     * `fcntl` command retrieving the live canonical path of an open descriptor (`50`; Darwin-only).
+     */
+    #final i32 F_GETPATH = 50;
+    /**
+     * No such process (`3`; same on Linux).
+     */
+    #final i32 ESRCH = 3;
+    /**
+     * `ioctl` request querying terminal window dimensions (`TIOCGWINSZ = 0x40087468`).
+     */
+    #final u64 TIOCGWINSZ = 1074295912;
+    /**
+     * Apply `tcsetattr` immediately (`0`).
+     */
+    #final i32 TCSANOW = 0;
+    /**
+     * Drain output and flush unread input before applying `tcsetattr` (`2`).
+     */
+    #final i32 TCSAFLUSH = 2;
+    /**
+     * Hangup signal (`1`).
+     */
+    #final i32 SIGHUP = 1;
+    /**
+     * Abort signal (`6`).
+     */
+    #final i32 SIGABRT = 6;
+    /**
+     * Bus error signal (`10`; Darwin-specific).
+     */
+    #final i32 SIGBUS = 10;
+    /**
+     * Segmentation fault signal (`11`).
+     */
+    #final i32 SIGSEGV = 11;
+    /**
+     * Termination signal (`15`).
+     */
+    #final i32 SIGTERM = 15;
+    /**
+     * Terminal window-size change signal (`28`).
+     */
+    #final i32 SIGWINCH = 28;
 
     /**
      * Seek relative to start of file (`0`; same on Linux).
@@ -431,6 +479,22 @@ class MacOS {
         i32 os_sync_wait_on_address(u64 addr, u64 value, bytes size, u32 flags);
         i32 os_sync_wait_on_address_with_deadline(u64 addr, u64 value, bytes size, u32 flags, u32 clockId, u64 deadline);
         i32 os_sync_wake_by_address_any(u64 addr, bytes size, u32 flags);
+        i32 os_sync_wake_by_address_all(u64 addr, bytes size, u32 flags);
+        i32 clonefile(string src, string dst, u32 flags);
+        i32 chmod(string path, u32 mode);
+        i32 kill(i32 pid, i32 sig);
+        u64 realpath(string path, u64 resolvedOutAddr);
+        bytes strlen(u64 cstrAddr);
+        u64 dispatch_queue_create(string label, u64 attr);
+        fn dispatch_sync_f(u64 queue, u64 ctx, fn(u64) work);
+        fn dispatch_release(u64 obj);
+        i32 isatty(i32 fd);
+        i32 tcgetattr(i32 fd, u64 termiosAddr);
+        i32 tcsetattr(i32 fd, i32 action, u64 termiosAddr);
+        i32 ioctl(i32 fd, u64 request, u64 argAddr);
+        u64 signal(i32 sig, fn(i32) handler);
+        i32 raise(i32 sig);
+        i32 atexit(fn() handler);
     }
 
     #extern "libobjc.A.dylib" {
@@ -1534,5 +1598,188 @@ class MacOS {
             return 0.0;
         }
         return strtod(nptrAddr, endptrAddr);
+    }
+
+    /**
+     * Creates an APFS copy-on-write clone of `src` at `dst` via Darwin `clonefile(2)`.
+     *
+     * @param src   source file path
+     * @param dst   destination file path (must not already exist)
+     * @param flags clone flags (`0` for default)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 cloneFile(string src, string dst, u32 flags) {
+        return clonefile(src, dst, flags);
+    }
+
+    /**
+     * Updates POSIX file permission bits on `path` via `chmod(2)`.
+     *
+     * @param path target path
+     * @param mode POSIX permission bits (for example `292` for `0444`, `448` for `0700`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 chmodPath(string path, u32 mode) {
+        return chmod(path, mode);
+    }
+
+    /**
+     * Sends signal `sig` to `pid` (pass `sig = 0` to probe process liveness) via `kill(2)`.
+     *
+     * @param pid target process ID
+     * @param sig POSIX signal number (`0` for liveness probe)
+     * @return `0` if alive/signaled, or `-1` on error
+     */
+    i32 killPid(i32 pid, i32 sig) {
+        return kill(pid, sig);
+    }
+
+    /**
+     * Resolves symlinks and relative segments of `path` into `resolvedOutAddr` (`PATH_MAX` bytes).
+     *
+     * @param path            input path
+     * @param resolvedOutAddr writable buffer of at least `1024` bytes
+     * @return `resolvedOutAddr` on success, or `0` on error
+     */
+    u64 realPath(string path, u64 resolvedOutAddr) {
+        if (resolvedOutAddr == 0) return 0;
+        return realpath(path, resolvedOutAddr);
+    }
+
+    /**
+     * Returns the byte length of a NUL-terminated C string at `cstrAddr`.
+     *
+     * @param cstrAddr raw pointer to NUL-terminated bytes
+     * @return byte length excluding NUL (`0` if `cstrAddr == 0`)
+     */
+    bytes cstrLen(u64 cstrAddr) {
+        if (cstrAddr == 0) return 0;
+        return strlen(cstrAddr);
+    }
+
+    /**
+     * Wakes all threads blocked on `addr` via `os_sync_wake_by_address_all`.
+     *
+     * @param addr raw address of wait word
+     * @param size width of wait word in bytes (`4` or `8`)
+     * @return `0` on success, or `-1` on error
+     */
+    i32 wakeByAddressAll(u64 addr, bytes size) {
+        if (addr == 0) return -1;
+        return os_sync_wake_by_address_all(addr, size, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+    }
+
+    /**
+     * Creates a Grand Central Dispatch queue (`attr = 0` for serial).
+     *
+     * @param label queue label string
+     * @param attr  dispatch queue attributes (`0` for `DISPATCH_QUEUE_SERIAL`)
+     * @return opaque `dispatch_queue_t` handle
+     */
+    u64 dispatchQueueCreate(string label, u64 attr) {
+        return dispatch_queue_create(label, attr);
+    }
+
+    /**
+     * Synchronously drains a Grand Central Dispatch queue with a plain function pointer.
+     *
+     * @param queue opaque `dispatch_queue_t` handle
+     * @param ctx   opaque context forwarded to `work`
+     * @param work  plain function pointer callback
+     */
+    fn dispatchSyncFn(u64 queue, u64 ctx, fn(u64) work) {
+        if (queue == 0 || !work) return;
+        dispatch_sync_f(queue, ctx, work);
+    }
+
+    /**
+     * Releases a Grand Central Dispatch object handle (`dispatch_release`).
+     *
+     * @param obj opaque dispatch object (no-op if `0`)
+     */
+    fn dispatchRelease(u64 obj) {
+        if (obj == 0) return;
+        dispatch_release(obj);
+    }
+
+    /**
+     * Reports whether `fd` refers to a terminal (`isatty(3)`).
+     *
+     * @param fd POSIX file descriptor (`0` stdin, `1` stdout)
+     * @return true when `fd` is a TTY
+     */
+    bool isTty(i32 fd) {
+        if (fd < 0) return false;
+        return isatty(fd) != 0;
+    }
+
+    /**
+     * Reads POSIX terminal attributes into a 72-byte Darwin `struct termios` buffer.
+     *
+     * @param fd          TTY descriptor
+     * @param termiosAddr writable 72-byte buffer address
+     * @return `0` on success, or `-1` on error
+     */
+    i32 termGetAttr(i32 fd, u64 termiosAddr) {
+        if (fd < 0 || termiosAddr == 0) return -1;
+        return tcgetattr(fd, termiosAddr);
+    }
+
+    /**
+     * Applies a 72-byte Darwin `struct termios` buffer to `fd`.
+     *
+     * @param fd          TTY descriptor
+     * @param action      `TCSANOW` or `TCSAFLUSH`
+     * @param termiosAddr readable 72-byte buffer address
+     * @return `0` on success, or `-1` on error
+     */
+    i32 termSetAttr(i32 fd, i32 action, u64 termiosAddr) {
+        if (fd < 0 || termiosAddr == 0) return -1;
+        return tcsetattr(fd, action, termiosAddr);
+    }
+
+    /**
+     * Issues a POSIX `ioctl(2)` device control request on `fd`.
+     *
+     * @param fd      open descriptor
+     * @param request ioctl request code (for example `TIOCGWINSZ`)
+     * @param argAddr raw pointer argument
+     * @return `0` on success, or `-1` on error
+     */
+    i32 ioControl(i32 fd, u64 request, u64 argAddr) {
+        if (fd < 0) return -1;
+        return ioctl(fd, request, argAddr);
+    }
+
+    /**
+     * Installs a signal handler via `signal(3)` (pass `null` for `SIG_DFL`).
+     *
+     * @param sig     POSIX signal number
+     * @param handler callback function pointer, or `null` to restore default disposition
+     * @return previous handler address
+     */
+    u64 setSignal(i32 sig, fn(i32) handler) {
+        return signal(sig, handler);
+    }
+
+    /**
+     * Sends signal `sig` to the calling process (`raise(3)`).
+     *
+     * @param sig POSIX signal number
+     * @return `0` on success, or non-zero on error
+     */
+    i32 raiseSignal(i32 sig) {
+        return raise(sig);
+    }
+
+    /**
+     * Registers a process-exit cleanup callback (`atexit(3)`).
+     *
+     * @param handler callback invoked on normal process exit
+     * @return `0` on success, or non-zero on error
+     */
+    i32 atExit(fn() handler) {
+        if (!handler) return -1;
+        return atexit(handler);
     }
 }

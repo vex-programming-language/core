@@ -361,11 +361,16 @@ class Windows {
         i32 SetThreadPriority(u64 threadHandle, i32 priority);
         u64 CreateWaitableTimerExW(u64 secAttrs, u64 nameAddr, u32 flags, u32 desiredAccess);
         i32 SetWaitableTimerEx(u64 timerHandle, u64 dueTimeAddr, i32 periodMs, u64 completionRoutine, u64 arg, u64 reason, u32 tolerableDelayMs);
+        i32 CopyFileA(string existingFileName, string newFileName, i32 failIfExists);
+        u32 GetTempPathA(u32 bufLen, u64 bufAddr);
+        i32 SetFileAttributesA(string fileName, u32 fileAttributes);
+        i32 ReadDirectoryChangesW(u64 hDirectory, u64 lpBuffer, u32 nBufferLength, i32 bWatchSubtree, u32 dwNotifyFilter, u64 lpBytesReturned, u64 lpOverlapped, u64 lpCompletionRoutine);
     }
 
     #extern "API-MS-Win-Core-Synch-l1-2-0.dll" {
         i32 WaitOnAddress(u64 addr, u64 compareAddr, bytes size, u32 timeoutMs);
         fn WakeByAddressSingle(u64 addr);
+        fn WakeByAddressAll(u64 addr);
     }
 
     #extern "bcrypt.dll" {
@@ -1408,5 +1413,77 @@ class Windows {
             return 0;
         }
         return memcpy(dstAddr, srcAddr, count);
+    }
+
+    /**
+     * Copies `src` to `dst` via Win32 `CopyFileA`.
+     *
+     * @param src          source file path
+     * @param dst          destination file path
+     * @param failIfExists true to fail when `dst` already exists
+     * @return true on success
+     */
+    bool copyFile(string src, string dst, bool failIfExists) {
+        return CopyFileA(src, dst, failIfExists ? 1 : 0) != 0;
+    }
+
+    /**
+     * Writes the Windows temp directory path into `bufAddr` via `GetTempPathA`.
+     *
+     * @param bufLen  capacity of `bufAddr` in bytes
+     * @param bufAddr writable output buffer address
+     * @return bytes written excluding NUL, or `0` on failure
+     */
+    u32 tempPath(u32 bufLen, u64 bufAddr) {
+        if (bufLen == 0 || bufAddr == 0) return 0;
+        return GetTempPathA(bufLen, bufAddr);
+    }
+
+    /**
+     * Updates Win32 file attributes (`FILE_ATTRIBUTE_READONLY = 1`, `NORMAL = 128`).
+     *
+     * @param path  file path
+     * @param attrs Win32 attribute bitmask
+     * @return true on success
+     */
+    bool setFileAttributes(string path, u32 attrs) {
+        return SetFileAttributesA(path, attrs) != 0;
+    }
+
+    /**
+     * Wakes all threads waiting on `addr` via Win32 `WakeByAddressAll`.
+     *
+     * @param addr raw address of wait word
+     */
+    fn wakeByAddressAll(u64 addr) {
+        if (addr == 0) return;
+        WakeByAddressAll(addr);
+    }
+
+    /**
+     * Opens a directory handle suitable for `ReadDirectoryChangesW` (`CreateFileA`
+     * with `FILE_LIST_DIRECTORY` and `FILE_FLAG_BACKUP_SEMANTICS`).
+     *
+     * @param path directory path
+     * @return valid Win32 `HANDLE`, or `INVALID_HANDLE_VALUE` on failure
+     */
+    u64 openDirHandle(string path) {
+        return CreateFileA(path, 1, 7, 0, OPEN_EXISTING, 33554432, 0);
+    }
+
+    /**
+     * Synchronously reads directory change notifications via Win32 `ReadDirectoryChangesW`.
+     *
+     * @param dirHandle         open directory handle
+     * @param bufAddr           output `FILE_NOTIFY_INFORMATION` buffer address
+     * @param bufLen            buffer length in bytes
+     * @param watchSubtree      true for recursive subtree watching
+     * @param notifyFilter      Win32 `FILE_NOTIFY_CHANGE_*` mask
+     * @param bytesReturnedAddr address of `u32` receiving bytes written
+     * @return true on success
+     */
+    bool readDirectoryChanges(u64 dirHandle, u64 bufAddr, u32 bufLen, bool watchSubtree, u32 notifyFilter, u64 bytesReturnedAddr) {
+        if (dirHandle == 0 || bufAddr == 0 || bufLen == 0) return false;
+        return ReadDirectoryChangesW(dirHandle, bufAddr, bufLen, watchSubtree ? 1 : 0, notifyFilter, bytesReturnedAddr, 0, 0) != 0;
     }
 }

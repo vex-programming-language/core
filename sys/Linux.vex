@@ -392,6 +392,90 @@ class Linux {
      * Linux `arm64` `SYS_futex` syscall number (`98`).
      */
     #final i64 SYS_FUTEX_ARM64 = 98;
+    /**
+     * No such process (`3`).
+     */
+    #final i32 ESRCH = 3;
+    /**
+     * Inotify file modified mask (`0x2`).
+     */
+    #final u32 IN_MODIFY = 2;
+    /**
+     * Inotify metadata attribute changed mask (`0x4`).
+     */
+    #final u32 IN_ATTRIB = 4;
+    /**
+     * Inotify writable file closed mask (`0x8`).
+     */
+    #final u32 IN_CLOSE_WRITE = 8;
+    /**
+     * Inotify file moved out of watched dir mask (`0x40`).
+     */
+    #final u32 IN_MOVED_FROM = 64;
+    /**
+     * Inotify file moved into watched dir mask (`0x80`).
+     */
+    #final u32 IN_MOVED_TO = 128;
+    /**
+     * Inotify entry created in watched dir mask (`0x100`).
+     */
+    #final u32 IN_CREATE = 256;
+    /**
+     * Inotify entry deleted from watched dir mask (`0x200`).
+     */
+    #final u32 IN_DELETE = 512;
+    /**
+     * Inotify watched path itself deleted mask (`0x400`).
+     */
+    #final u32 IN_DELETE_SELF = 1024;
+    /**
+     * Inotify watched path itself moved mask (`0x800`).
+     */
+    #final u32 IN_MOVE_SELF = 2048;
+    /**
+     * Inotify kernel queue overflow flag (`0x4000`).
+     */
+    #final u32 IN_Q_OVERFLOW = 16384;
+    /**
+     * Inotify subject is a directory flag (`0x40000000`).
+     */
+    #final u32 IN_ISDIR = 1073741824;
+    /**
+     * Linux `ioctl` request querying terminal window dimensions (`TIOCGWINSZ = 0x5413`).
+     */
+    #final u64 TIOCGWINSZ = 21523;
+    /**
+     * Apply `tcsetattr` immediately (`0`).
+     */
+    #final i32 TCSANOW = 0;
+    /**
+     * Drain output and flush unread input before applying `tcsetattr` (`2`).
+     */
+    #final i32 TCSAFLUSH = 2;
+    /**
+     * Hangup signal (`1`).
+     */
+    #final i32 SIGHUP = 1;
+    /**
+     * Abort signal (`6`).
+     */
+    #final i32 SIGABRT = 6;
+    /**
+     * Bus error signal (`7`; Linux-specific).
+     */
+    #final i32 SIGBUS = 7;
+    /**
+     * Segmentation fault signal (`11`).
+     */
+    #final i32 SIGSEGV = 11;
+    /**
+     * Termination signal (`15`).
+     */
+    #final i32 SIGTERM = 15;
+    /**
+     * Terminal window-size change signal (`28`).
+     */
+    #final i32 SIGWINCH = 28;
 
     #extern "libc.so" {
         i32 open(string path, i32 flags, u32 mode);
@@ -459,6 +543,17 @@ class Linux {
         i32 prctl(i32 option, u64 arg2, u64 arg3, u64 arg4, u64 arg5);
         i32 pthread_setschedparam(u64 threadHandle, i32 policy, u64 paramAddr);
         i64 syscall(i64 number, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6);
+        i32 chmod(string path, u32 mode);
+        i32 kill(i32 pid, i32 sig);
+        u64 realpath(string path, u64 resolvedOutAddr);
+        bytes strlen(u64 cstrAddr);
+        i32 isatty(i32 fd);
+        i32 tcgetattr(i32 fd, u64 termiosAddr);
+        i32 tcsetattr(i32 fd, i32 action, u64 termiosAddr);
+        i32 ioctl(i32 fd, u64 request, u64 argAddr);
+        u64 signal(i32 sig, fn(i32) handler);
+        i32 raise(i32 sig);
+        i32 atexit(fn() handler);
     }
 
     #extern "libvulkan.so" {
@@ -1458,5 +1553,131 @@ class Linux {
             return 0.0;
         }
         return strtod(nptrAddr, endptrAddr);
+    }
+
+    /**
+     * Updates POSIX file permission bits on `path` via `chmod(2)`.
+     *
+     * @param path target path
+     * @param mode POSIX permission bits
+     * @return `0` on success, or `-1` on error
+     */
+    i32 chmodPath(string path, u32 mode) {
+        return chmod(path, mode);
+    }
+
+    /**
+     * Sends signal `sig` to `pid` (pass `sig = 0` to probe liveness) via `kill(2)`.
+     *
+     * @param pid target process ID
+     * @param sig POSIX signal number (`0` for liveness probe)
+     * @return `0` if alive/signaled, or `-1` on error
+     */
+    i32 killPid(i32 pid, i32 sig) {
+        return kill(pid, sig);
+    }
+
+    /**
+     * Resolves symlinks and relative segments of `path` into `resolvedOutAddr`.
+     *
+     * @param path            input path
+     * @param resolvedOutAddr writable buffer of at least `1024` bytes
+     * @return `resolvedOutAddr` on success, or `0` on error
+     */
+    u64 realPath(string path, u64 resolvedOutAddr) {
+        if (resolvedOutAddr == 0) return 0;
+        return realpath(path, resolvedOutAddr);
+    }
+
+    /**
+     * Returns the byte length of a NUL-terminated C string at `cstrAddr`.
+     *
+     * @param cstrAddr raw pointer to NUL-terminated bytes
+     * @return byte length excluding NUL (`0` if `cstrAddr == 0`)
+     */
+    bytes cstrLen(u64 cstrAddr) {
+        if (cstrAddr == 0) return 0;
+        return strlen(cstrAddr);
+    }
+
+    /**
+     * Reports whether `fd` refers to a terminal (`isatty(3)`).
+     *
+     * @param fd POSIX file descriptor
+     * @return true when `fd` is a TTY
+     */
+    bool isTty(i32 fd) {
+        if (fd < 0) return false;
+        return isatty(fd) != 0;
+    }
+
+    /**
+     * Reads POSIX terminal attributes into a 60-byte Linux `struct termios` buffer.
+     *
+     * @param fd          TTY descriptor
+     * @param termiosAddr writable 60-byte buffer address
+     * @return `0` on success, or `-1` on error
+     */
+    i32 termGetAttr(i32 fd, u64 termiosAddr) {
+        if (fd < 0 || termiosAddr == 0) return -1;
+        return tcgetattr(fd, termiosAddr);
+    }
+
+    /**
+     * Applies a 60-byte Linux `struct termios` buffer to `fd`.
+     *
+     * @param fd          TTY descriptor
+     * @param action      `TCSANOW` or `TCSAFLUSH`
+     * @param termiosAddr readable 60-byte buffer address
+     * @return `0` on success, or `-1` on error
+     */
+    i32 termSetAttr(i32 fd, i32 action, u64 termiosAddr) {
+        if (fd < 0 || termiosAddr == 0) return -1;
+        return tcsetattr(fd, action, termiosAddr);
+    }
+
+    /**
+     * Issues a Linux `ioctl(2)` device control request on `fd`.
+     *
+     * @param fd      open descriptor
+     * @param request ioctl request code (for example `TIOCGWINSZ`)
+     * @param argAddr raw pointer argument
+     * @return `0` on success, or `-1` on error
+     */
+    i32 ioControl(i32 fd, u64 request, u64 argAddr) {
+        if (fd < 0) return -1;
+        return ioctl(fd, request, argAddr);
+    }
+
+    /**
+     * Installs a signal handler via `signal(2)` (pass `null` for `SIG_DFL`).
+     *
+     * @param sig     POSIX signal number
+     * @param handler callback function pointer, or `null` to restore default
+     * @return previous handler address
+     */
+    u64 setSignal(i32 sig, fn(i32) handler) {
+        return signal(sig, handler);
+    }
+
+    /**
+     * Sends signal `sig` to the calling process (`raise(3)`).
+     *
+     * @param sig POSIX signal number
+     * @return `0` on success, or non-zero on error
+     */
+    i32 raiseSignal(i32 sig) {
+        return raise(sig);
+    }
+
+    /**
+     * Registers a process-exit cleanup callback (`atexit(3)`).
+     *
+     * @param handler callback invoked on normal process exit
+     * @return `0` on success, or non-zero on error
+     */
+    i32 atExit(fn() handler) {
+        if (!handler) return -1;
+        return atexit(handler);
     }
 }
