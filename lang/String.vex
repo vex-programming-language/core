@@ -68,6 +68,12 @@
  */
 class String {
 
+    /**
+     * Short alias for `String.concatenate(parts)`.
+     *
+     * @param parts variadic string arguments
+     * @return concatenated string
+     */
     string cat(string... parts) {
         return concatenate(parts);
     }
